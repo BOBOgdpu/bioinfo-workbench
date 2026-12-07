@@ -1,0 +1,186 @@
+'use strict';
+
+// Dense GSVA with direct empirical CDFs, tau=1, maxDiff=TRUE, absRanking=FALSE.
+function empiricalGsva(matrix, sets) {
+  const count=matrix.length,samples=matrix[0].length;
+  const cdf=matrix.map(values=>{
+    const sorted=values.map((_,i)=>i).sort((a,b)=>values[a]-values[b]);
+    const transformed=new Uint32Array(samples);
+    for(let i=0;i<samples;){
+      let end=i+1;
+      while(end<samples&&values[sorted[end]]===values[sorted[i]])end++;
+      for(;i<end;i++)transformed[sorted[i]]=end;
+    }
+    return transformed;
+  });
+  const result=sets.map(()=>[]);
+  for(let sample=0;sample<samples;sample++){
+    const order=Array.from({length:count},(_,i)=>i).sort((a,b)=>cdf[b][sample]-cdf[a][sample]||a-b);
+    const ranks=new Int32Array(count);
+    order.forEach((gene,i)=>{ranks[gene]=i;});
+    for(const [index,set] of sets.entries()){
+      const hits=set.map(gene=>ranks[gene]).sort((a,b)=>a-b);
+      const weight=rank=>Math.abs(count/2-(count-rank));
+      const total=hits.reduce((sum,rank)=>sum+weight(rank),0);
+      if(!total||hits.length===count){result[index].push(NaN);continue;}
+      let score=0,previous=-1,high=0,low=0;
+      for(const rank of hits){
+        score-=(rank-previous-1)/(count-hits.length);
+        low=Math.min(low,score);
+        score+=weight(rank)/total;
+        high=Math.max(high,score);
+        previous=rank;
+      }
+      result[index].push(high+low);
+    }
+  }
+  return result;
+}
+
+async function runGsva(r,genes) {
+  const library=$('gsvaLibrary').value;
+  const sets=advancedGmt(await response(libraries[library][1]).then(res=>res.text()));
+  const features=new Map(state.matrix.rows.map(row=>[row.id,row]));
+  const totals=r.method==='limma'?null:sampleTotals(r.indices);
+  const matrix=[],positions=new Map();
+  for(const row of genes){
+    const feature=features.get(row.id);
+    if(!feature)continue;
+    const values=normalizedValues(feature.values,r.indices,totals);
+    if(!values.every(Number.isFinite)||values.every(value=>value===values[0]))continue;
+    positions.set(row.gene,matrix.length);
+    matrix.push(values);
+  }
+  const eligible=sets.map(([name,members])=>[name,[...members].filter(gene=>positions.has(gene)).map(gene=>positions.get(gene))])
+    .filter(([,members])=>members.length>=10&&members.length<=500&&members.length<matrix.length);
+  if(!eligible.length)throw Error(lng('没有通路满足 10–500 个可用基因的条件。','No pathways had 10–500 usable genes.'));
+  await new Promise(resolve=>setTimeout(resolve,0));
+  const scores=empiricalGsva(matrix,eligible.map(row=>row[1]));
+  const mean=values=>values.reduce((sum,value)=>sum+value,0)/values.length;
+  const ranked=eligible.map(([name,genes],i)=>{
+    const values=scores[i];
+    const reference=mean(values.slice(0,r.nA)),comparison=mean(values.slice(r.nA));
+    return {name,count:genes.length,reference,comparison,delta:comparison-reference,values};
+  }).filter(row=>Number.isFinite(row.delta)).sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta));
+  if(!ranked.length)throw Error(lng('当前数据的通路得分无法估计。','Pathway scores could not be estimated for these inputs.'));
+  const pValues=await scoreGroupPValues(ranked.map(row=>row.values),r.nA);
+  for(const [index,row] of ranked.entries())row.p=pValues[index];
+  adjust([...ranked]);
+  const top=ranked[0];
+  const figureData={library,rows:ranked.slice(0,15),nA:r.nA,reference:r.ref,comparison:r.test};
+  drawGsva(figureData);
+  return {flow:matrix.length+' variable genes → '+ranked.length+' pathways',figureData,
+    method:`Dense GSVA used the ${libraries[library][0]} library and empirical CDFs (kcdf = none, tau = 1, maxDiff = TRUE, absRanking = FALSE) across the ${r.indices.length} selected samples. Constant or incomplete genes were excluded and 10–500 mapped genes per set were required. Group scores were compared using two-sided Wilcoxon rank-sum tests, with BH correction across eligible pathways.`,
+    caption:'Mean GSVA score differences (comparison minus reference) for pathways with the largest absolute differences.',
+    rows:[['pathway','genes','mean_reference','mean_comparison','difference','wilcoxon_p','BH_FDR'],...ranked.map(o=>[o.name,o.count,o.reference,o.comparison,o.delta,o.p,o.q])],
+    extra:[['pathway',...r.indices.map(i=>state.samples[i].id)],...ranked.map(row=>[row.name,...row.values])],
+    summary:[
+      `从 ${matrix.length} 个可用基因计算出 ${ranked.length} 条通路的样本 GSVA 得分。差值最大的 ${top.name} 在 ${r.test} 中均值为 ${fmt(top.comparison)}，在 ${r.ref} 中为 ${fmt(top.reference)}（差值 ${fmt(top.delta)}）。图中标注双侧 Wilcoxon P 值及 BH FDR。`,
+      `GSVA produced scores for ${ranked.length} pathways from ${matrix.length} usable genes. ${top.name} had the largest absolute mean difference (${fmt(top.delta)}), with means of ${fmt(top.comparison)} in ${r.test} and ${fmt(top.reference)} in ${r.ref}. Plots annotate two-sided Wilcoxon P values and BH FDR.`
+    ]
+  };
+}
+function drawGsva({library,rows,nA,reference,comparison}){
+  advancedBars('gsvaAdvancedPlot','Gene set variation analysis',libraries[library][0]+' · comparison − reference',
+    rows.map(row=>[row.name,row.delta]),'Difference in mean GSVA score');
+  drawScoreHeatmap('gsvaHeatmap','GSVA scores by sample','Top pathways by absolute mean difference · row Z-scores',rows,nA,reference,comparison);
+  drawScoreBoxplots('gsvaBoxplots','GSVA pathway distributions','Top pathways by absolute mean difference · raw GSVA scores','GSVA score',rows.slice(0,3),nA,reference,comparison);
+}
+
+async function scoreGroupPValues(scores,nReference){
+  const {compareScores}=await import('./webr-engine.mjs');
+  return compareScores(scores,nReference);
+}
+const plotPValue=value=>Number.isFinite(value)?(value===0?'< 1e−300':value<.001?value.toExponential(2):value.toFixed(3)):'NA';
+
+const scoreReferenceColor='#267c94',scoreComparisonColor='#b45c45';
+function drawScoreHeatmap(id,title,subtitle,rows,nA,reference,comparison){
+  const ctx=frame(id,title,subtitle,Boolean(state.cleanFigures));
+  const n=rows[0].values.length;
+  const left=465,top=270,width=875;
+  const dx=width/n,dy=Math.min(106,860/rows.length);
+  const mean=values=>values.reduce((sum,value)=>sum+value,0)/values.length;
+  const fill=z=>{
+    const stop=z<0?[42,105,159]:[176,64,76];
+    const weight=Math.min(1,Math.abs(z)/2);
+    return 'rgb('+stop.map(value=>Math.round(247+(value-247)*weight)).join(',')+')';
+  };
+  ctx.font='25px Arial';
+  rows.forEach(({name,values},i)=>{
+    const observed=values.filter(Number.isFinite);
+    const y=top+i*dy,avg=mean(observed),sd=Math.sqrt(mean(observed.map(v=>(v-avg)**2)));
+    ctx.fillStyle='#192e46';ctx.textAlign='right';ctx.fillText(name,left-18,y+dy*.57,395);
+    values.forEach((value,j)=>{
+      ctx.fillStyle=Number.isFinite(value)?fill(sd?(value-avg)/sd:0):'#b6bcc5';
+      ctx.fillRect(left+j*dx,y,dx+.5,dy+.5);
+    });
+  });
+  const split=left+nA*dx;
+  ctx.fillStyle=scoreReferenceColor;ctx.fillRect(left,top-28,nA*dx,17);
+  ctx.fillStyle=scoreComparisonColor;ctx.fillRect(split,top-28,(n-nA)*dx,17);
+  ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(split,top-28);ctx.lineTo(split,top+dy*rows.length);ctx.stroke();
+  ctx.textAlign='left';ctx.fillStyle=scoreReferenceColor;ctx.fillText(reference+' (n='+nA+')',left,198,410);
+  ctx.fillStyle=scoreComparisonColor;ctx.fillText(comparison+' (n='+(n-nA)+')',left+445,198,430);
+  ctx.textAlign='center';
+  for(let i=0;i<200;i++){
+    ctx.fillStyle=fill(-2+4*i/199);ctx.fillRect(710+i*2,1210,2,24);
+  }
+  ctx.fillStyle='#192e46';ctx.fillText('−2',710,1275);ctx.fillText('0',910,1275);ctx.fillText('+2',1110,1275);
+  ctx.fillText('Within-row Z-score',910,1320);ctx.textAlign='left';
+  if(rows.some(row=>row.values.some(value=>!Number.isFinite(value)))){
+    ctx.fillStyle='#b6bcc5';ctx.fillRect(475,1210,24,24);
+    ctx.fillStyle='#192e46';ctx.fillText('Missing score',510,1230);
+  }
+}
+function drawScoreBoxplots(id,title,subtitle,axis,rows,nA,reference,comparison){
+  const ctx=frame(id,title,subtitle,Boolean(state.cleanFigures));
+  const data=rows.flatMap(row=>row.values.filter(Number.isFinite));
+  const min=Math.min(...data),max=Math.max(...data);
+  const pad=(max-min||1)*.07;
+  const hasTests=rows.some(row=>row.p!==undefined);
+  const top=hasTests?350:292,bottom=1102,left=175,right=1325;
+  const y=value=>bottom-(value-min+pad)/(max-min+2*pad)*(bottom-top);
+  ctx.textAlign='right';ctx.font='24px Arial';
+  for(let i=0;i<=5;i++){
+    const v=min+(max-min)*i/5;
+    ctx.fillStyle='#192e46';ctx.fillText(v.toFixed(2),left-12,y(v)+8);
+    ctx.strokeStyle='#e2e8ef';ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(right,y(v));ctx.stroke();
+  }
+  ctx.strokeStyle='#283e52';ctx.lineWidth=2;ctx.strokeRect(left,top,right-left,bottom-top);
+  const width=(right-left)/rows.length;
+  const colors=[scoreReferenceColor,scoreComparisonColor];
+  for(const [i,row] of rows.entries()){
+    const center=left+(i+.5)*width;
+    ctx.textAlign='center';ctx.fillStyle='#192e46';ctx.font='bold 27px Arial';ctx.fillText(row.name,center,249,width-30);
+    if(hasTests){
+      ctx.font='25px Arial';ctx.fillText('P '+(row.p===0?'':'= ')+plotPValue(row.p),center,289,width-30);
+      ctx.fillStyle='#4e6476';ctx.fillText('FDR '+(row.q===0?'':'= ')+plotPValue(row.q),center,321,width-30);
+    }
+    [row.values.slice(0,nA),row.values.slice(nA)].forEach((group,j)=>{
+      const values=group.filter(Number.isFinite);
+      const x=center+(j-.5)*width*.36,[q1,median,q3]=scoreQuartiles(values),iqr=q3-q1;
+      const inside=values.filter(v=>v>=q1-1.5*iqr&&v<=q3+1.5*iqr);
+      const lo=inside.length?Math.min(...inside):q1,hi=inside.length?Math.max(...inside):q3;
+      ctx.fillStyle=colors[j];ctx.strokeStyle=colors[j];ctx.lineWidth=3;
+      ctx.beginPath();ctx.moveTo(x,y(lo));ctx.lineTo(x,y(hi));
+      for(const v of [hi,lo]){ctx.moveTo(x-15,y(v));ctx.lineTo(x+15,y(v));}
+      ctx.stroke();
+      ctx.fillStyle='#fff';ctx.fillRect(x-36,y(q3),72,Math.max(1,y(q1)-y(q3)));
+      ctx.strokeRect(x-36,y(q3),72,Math.max(1,y(q1)-y(q3)));
+      ctx.beginPath();ctx.moveTo(x-36,y(median));ctx.lineTo(x+36,y(median));ctx.stroke();
+      ctx.fillStyle=colors[j];ctx.globalAlpha=.48;
+      values.forEach((value,k)=>{
+        ctx.beginPath();ctx.arc(x+(k*37%59)-29,y(value),5,0,Math.PI*2);ctx.fill();
+      });
+      ctx.globalAlpha=1;
+    });
+  }
+  ctx.font='26px Arial';ctx.textAlign='left';
+  for(const [i,label] of [reference,comparison].entries()){
+    const x=218+i*555;
+    ctx.fillStyle=colors[i];ctx.fillRect(x,1190,22,22);
+    ctx.fillStyle='#192e46';ctx.fillText(label,x+36,1211,465);
+  }
+  ctx.save();ctx.translate(59,680);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText(axis,0,0);ctx.restore();
+}
+if(typeof module!=='undefined')module.exports={empiricalGsva};
