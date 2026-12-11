@@ -97,3 +97,13 @@ def deg(req:DegRequest):
 @app.get("/api/projects/{pid}/files")
 def files(pid:str):
     p=project(pid); return {"files":[{"name":x.name,"size":x.stat().st_size} for x in p.iterdir() if x.is_file()]}
+
+
+@app.get("/api/projects/{pid}/files/{filename}")
+def download_file(pid:str,filename:str):
+    from fastapi.responses import FileResponse
+    p=project(pid)
+    target=(p/filename).resolve()
+    if target.parent!=p.resolve() or not target.is_file():
+        raise HTTPException(404,"File not found")
+    return FileResponse(target,filename=target.name)
