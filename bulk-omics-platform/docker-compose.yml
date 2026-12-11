@@ -1,0 +1,14 @@
+services:
+  bulkomics:
+    build: .
+    ports:
+      - "8000:8000"
+      - "8501:8501"
+    environment:
+      DATA_DIR: /data
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+    volumes:
+      - bulkomics_data:/data
+    restart: unless-stopped
+volumes:
+  bulkomics_data:
