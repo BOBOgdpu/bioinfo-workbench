@@ -1,0 +1,17 @@
+Human regulons and ESTIMATE reference tables · 21 December 2026
+dorothea-ab.tsv · DoRothEA human regulons 1.7.4, Garcia-Alonso et al. doi:10.1101/gr.240663.118. Confidence A and B records exported as text from https://github.com/saezlab/dorothea/blob/master/data/dorothea_hs.rda (GPL-3).
+estimate-signatures.tsv and estimate-common.txt · tidyestimate 1.1.1, Yoshihara et al. doi:10.1038/ncomms3612. Signature sets and unique HGNC symbols exported from https://github.com/cran/tidyestimate/tree/master/data (GPL-2 or later).
+GPL version 3 is included as GPL-3.txt.
+
+Optional studies · 21 December 2026
+tide-reference.json.gz · Model coefficients, symbol mappings and calibration constants from Jingxin Fu et al., TIDEpy, commit 594d483cc847fc17975c1bf2224fdf175f906f87 (GPL-3). https://github.com/jingxinfu/TIDEpy
+cerna-edges.json.gz · GDCRNATools v1.11.1 (Artistic-2.0), filtered human multi-source edges. https://github.com/Jialab-UCR/GDCRNATools
+lincs.bin.gz · LINCS chemical perturbation consensus signatures, directional crisp sets converted to indexed arrays, Harmonizome. https://maayanlab.cloud/Harmonizome/
+6gu6 PDBQT files · CDK1 / dinaciclib reference coordinates from RCSB PDB 6GU6. Input preparation and Vina settings are documented in the matching analysis archive. https://www.rcsb.org/structure/6GU6
+
+Networks and structural screening · 21 December 2026
+STRING 12.0 human protein.links + protein.info, preferred symbols, score ≥400. https://string-db.org/cgi/download
+DGIdb human drug records, https://dgidb.org/data/latest/interactions.tsv
+Reviewed human UniProt proteome UP000005640, PDB cross-references. https://www.uniprot.org/
+Archived inputs from RCSB PDB 6GU6, 3HCM, 1ZXM, 4ZS0 and PubChem 3D SDF conformers. Runtime inputs are documented in the results archive.
+Open Babel and Vina notices in docking/docking-licenses.txt and docking/vina-cpu-source.txt.

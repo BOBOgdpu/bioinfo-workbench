@@ -1,0 +1,209 @@
+'use strict';
+
+if(personalWorkspace){
+  const specs={
+    estimate:['ESTIMATE 基质/免疫评分','ESTIMATE',[],['tumor'],['immune','expression']],
+    activity:['TF 活性推断','DoRothEA TF activity',['minTargets','tfQ'],[],['tf','expression']],
+    dgidb:['DGIdb 药物互作','DGIdb',[''],['genes','drugFile'],['ppi','docking']],
+    tide:[...optionalStudies.tide,['tideCut'],['tumor','cancer'],['immune','expression']],
+    cmap:[...optionalStudies.cmap,['cmapN','cmapQ'],[],['dgidb','docking']],
+    ceRNA:[...optionalStudies.ceRNA,['ceSources'],['genes'],['tf','expression']],
+    consensus:[...optionalStudies.consensus,['clusterK','clusterReps','clusterGenes'],['scope'],['gsva','immune']],
+    docking:[...optionalStudies.docking,['dockCut'],['genes','drugFile','dockFile','dockTarget','dockDrug','dockSource','full'],['dgidb','expression']],
+    association:['Hub–免疫关联','Hub–immune association',['rho','immP'],['genes','tumor'],['immune','gsva']]
+  };
+  specs.dgidb[2]=[];
+  const panel=document.createElement('section');
+  panel.id='personalAdditional';
+  panel.hidden=true;
+  panel.innerHTML='<h2 id="personalExtraTitle"></h2><p id="personalExtraIntro"></p><form id="personalExtraForm"><div class="personal-extra-controls" id="personalExtraFields"></div><button>运行分析 / Run</button></form><p id="personalExtraStatus" role="status"></p><div id="personalExtraResult" class="personal-extra-result"></div>';
+  $('history').after(panel);
+  const tabs=document.createElement('div');
+  tabs.className='module-buttons personal-extra-tabs';
+  const heading=document.createElement('span');
+  heading.className='module-label';heading.textContent=lng('扩展分析','Additional analyses');
+  const group=document.createElement('div');group.className='module-group';group.append(heading,tabs);
+  $('moduleGroups').append(group);
+  const results=state.personalReports=new Map(),settings=new Map(),statuses=new Map();
+  let active='',busy=false;
+  for(const [key,[zh,en]] of Object.entries(specs)){
+    const b=document.createElement('button');
+    b.type='button';b.dataset.view='extra-'+key;b.textContent=lng(zh,en);tabs.append(b);
+  }
+  // Existing navigation owns normal module visibility; this handler extends it.
+  const originalSelect=selectView;
+  selectView=function(view){
+    const key=view.startsWith('extra-')?view.slice(6):'';
+    originalSelect(view);
+    panel.hidden=!Object.hasOwn(specs,key);
+    if(!panel.hidden){if(active!==key){remember();active=key;renderForm();}renderResult();message('personalExtraStatus',statuses.get(key)||'');}
+  };
+  function remember(){
+    if(!active)return;
+    const saved={};
+    for(const input of $('personalExtraFields').querySelectorAll('input,select')){
+      saved[input.name]=input.type==='checkbox'?input.checked:input.type==='file'?input.files[0]:input.value;
+    }
+    settings.set(active,saved);
+  }
+  function renderForm(){
+    const [zh,en,cuts,fields]=specs[active],box=$('personalExtraFields'),saved=settings.get(active)||{};
+    $('personalExtraTitle').textContent=lng(zh,en);
+    $('personalExtraIntro').textContent=lng('独立运行。基于本工作区的差异分析与输入基因。','Independent run using this workspace’s differential results and input genes.');
+    box.replaceChildren();
+    function control(name,label,type,value,opts){
+      const wrap=document.createElement('label');
+      wrap.textContent=label;
+      const input=document.createElement(type==='select'?'select':'input');
+      input.name=name;
+      if(type==='select')for(const [v,t] of opts)input.add(new Option(t,v));
+      else input.type=type;
+      if(type==='file'){
+        input.accept='.tsv,.txt,.pdbqt';
+        if(saved[name]){const transfer=new DataTransfer();transfer.items.add(saved[name]);input.files=transfer.files;}
+      }else if(type==='checkbox')input.checked=saved[name]??value;
+      else input.value=saved[name]??value;
+      wrap.append(input);box.append(wrap);return input;
+    }
+    for(const key of cuts){
+      const [name,value,min,max,step]=stageFields[key];
+      const input=control(key,name,'number',value);
+      Object.assign(input,{min,max,step:step||'any',required:true});
+    }
+    for(const key of fields){
+      if(key==='genes')control(key,lng('基因符号（逗号/空格分隔）','Gene symbols (comma or space separated)'),'text','');
+      if(key==='tumor')control(key,lng('确认比较组为肿瘤','Confirm comparison tumors'),'checkbox',false);
+      if(key==='cancer')control(key,'TIDE','select','Other',[['Other','Other'],['Melanoma','Melanoma'],['NSCLC','NSCLC']]);
+      if(key==='scope')control(key,lng('聚类样本','Clustering samples'),'select','case',[['case',lng('比较组','Comparison')],['all',lng('全部','All')]]);
+      if(key==='drugFile')control(key,lng('DGIdb TSV（可选）','DGIdb TSV (optional)'),'file');
+      if(key==='dockFile')control(key,lng('对接结果 TSV/PDBQT（可选）','Docking TSV/PDBQT (optional)'),'file');
+      if(['dockTarget','dockDrug','dockSource'].includes(key))control(key,{dockTarget:'Target (PDBQT)',dockDrug:'Ligand (PDBQT)',dockSource:'Structure source (PDBQT)'}[key],'text','');
+      if(key==='full')control(key,lng('标准搜索预算','Standard search budget'),'checkbox',true);
+    }
+    $('personalExtraForm').querySelector('button').disabled=busy;
+  }
+  function renderResult(){
+    const host=$('personalExtraResult');
+    host.replaceChildren();
+    const record=results.get(active);
+    if(!record)return;
+    host.append(record.node);
+  }
+  function profileFor(r,s){
+    return {tumor:!!s.tumor,affy:state.source==='GSE15605',type:state.tcga||state.geoCounts?'rna':'array',scale:r.method!=='limma'?'linear':state.tcga?'log1':'log',extras:{cancer:s.cancer||'Other',clusterScope:s.scope||'case',pairLimit:1,dockFull:!!s.full,
+      targetFilter:'',ligandFilter:'',dockTarget:(s.dockTarget||'').trim().toUpperCase(),dockDrug:s.dockDrug||'',dockSource:s.dockSource||''}};
+  }
+  async function execute(key,s){
+    const r=state.result;
+    if(!r)throw Error(lng('请先在此工作区运行差异分析。','Run differential analysis in this workspace first.'));
+    if(state.organism&&!/Homo sapiens/i.test(state.organism))throw Error(lng('该扩展分析使用人类参考库。','This analysis uses a human reference.'));
+    const cuts={...stageDefaults(researchProtocols.validation)};
+    for(const k of specs[key][2])cuts[k]=Number(s[k]);
+    const genes=advancedGenes(r);
+    const requested=[...new Set((s.genes||'').toUpperCase().split(/[\s,，、;]+/).filter(Boolean))];
+    const hubs=requested.length?requested:state.advancedReports.ppi?.rows?.slice(1,6).map(row=>row[0])||[];
+    if(specs[key][3].includes('genes')&&!hubs.length)throw Error(lng('请填写基因符号，或先运行 PPI 以获取候选基因。','Enter gene symbols or run PPI first.'));
+    const archive=new JSZip(),notes=[],figures=[],tables=[],sources=[];
+    const outputs={personal:true,cuts,archive,notes,progress(text){statuses.set(key,text);if(active===key)message('personalExtraStatus',text);},tsv(name,rows){tables.push({name,rows});archive.file(name+'.tsv',resultTable(rows));},resources(...args){sources.push(args);},
+      async figure(canvas,name,caption){
+        const copy=document.createElement('canvas');
+        copy.width=canvas.width;copy.height=canvas.height;
+        copy.getContext('2d').drawImage(canvas,0,0);copyScene(copy,canvas);
+        copy.id='personal-'+key+'-'+name;
+        figures.push({canvas:copy,name,caption});
+      }};
+    const profile=profileFor(r,s);
+    let response;
+    if(key==='estimate')response=await cohortEstimate(r,profile,outputs);
+    if(key==='activity')response=await cohortActivity(r,outputs,hubs);
+    if(key==='dgidb')response={summary:'DGIdb records: '+await planDgidb(hubs,s.drugFile,outputs)};
+    if(key==='tide'){
+      if(!profile.tumor||r.nB<5)throw Error(lng('需要确认比较组至少五份肿瘤样本。','Confirm at least five comparison tumors.'));
+      response=await tideScores(r,genes,profile,outputs);
+    }
+    if(key==='cmap')response=await cmapReversal(genes,outputs);
+    if(key==='ceRNA')response=await ceRnaPrediction(genes,hubs,outputs);
+    if(key==='consensus'){
+      const indices=s.scope==='all'?r.indices:r.indices.slice(r.nA);
+      if(indices.length<15)throw Error(lng('需要至少 15 例样本。','At least 15 samples required.'));
+      response=await clusterSamples(r,indices,outputs);
+    }
+    if(key==='docking'){
+      if(!s.dockFile)await planDgidb(hubs,s.drugFile,outputs);
+      response=await dockingEvidence(hubs,profile,s.dockFile,outputs);
+    }
+    if(key==='association'){
+      if(r.design.repeated&&!profile.tumor)throw Error(lng('重复受试者的全组偏相关尚需独立验证。请使用独立样本，或确认比较组肿瘤且每位受试者仅有一份肿瘤样本。','Repeated-participant pooled partial correlation is not validated. Use independent samples or confirm a tumor-only comparison with one tumor per participant.'));
+      // Reuse scores computed by the same participant-aware LM22 estimator.
+      const fit=state.advancedReports.immune;
+      if(profile.tumor&&new Set(r.indices.slice(r.nA).map(i=>state.samples[i].participant||state.samples[i].id)).size!==r.nB)throw Error(lng('比较组含重复受试者，请先选择每人一份肿瘤样本。','The comparison group includes repeated participants; select one tumor per participant.'));
+      if(!fit?.figureData?.fractions)throw Error(lng('请先在免疫浸润评分中运行 LM22，再进行关联。','Run LM22 in Immune signature scores before association.'));
+      const estimate=profile.tumor?await cohortEstimate(r,profile,outputs):null;
+      response=await cohortAssociation(r,hubs,fit.figureData.rows,estimate?.value,profile,outputs);
+    }
+    if(state.result!==r)throw Error('The active dataset changed during computation.');
+    const node=document.createElement('div');
+    for(const figure of figures){
+      const plot=document.createElement('div');plot.className='plot';plot.append(figure.canvas);
+      const buttons=document.createElement('div');buttons.className='actions';buttons.dataset.plot=figure.canvas.id;
+      node.append(plot,buttons);bindFigureDownloads(buttons);
+      const caption=document.createElement('p');caption.className='subtle';caption.textContent=figure.caption;node.append(caption);
+    }
+    for(const item of tables){
+      const details=document.createElement('details');
+      const summary=document.createElement('summary');summary.textContent=item.name+' · '+Math.max(0,item.rows.length-1)+' records';
+      const preview=document.createElement('div');preview.className='table';preview.id='personal-table-'+key+'-'+item.name;
+      const download=document.createElement('button');download.type='button';download.className='secondary';download.textContent=lng('下载 TSV','Download TSV');
+      details.append(summary,download,preview);node.append(details);
+      download.onclick=()=>showDownload(null,new File([resultTable(item.rows)],datasetFilename('personal-'+item.name+'.tsv'),{type:'text/tab-separated-values'}),lng);
+      details.addEventListener('toggle',()=>{if(details.open&&!preview.childNodes.length)table(preview.id,item.rows[0],item.rows.slice(1,21));});
+    }
+    const guide=document.createElement('section');guide.className='result-guidance';
+    const title=document.createElement('h3');title.textContent=lng('结果解读','Interpretation');guide.append(title);
+    for(const line of notes.flatMap(n=>[n.results,n.discussion]).filter(Boolean)){
+      const p=document.createElement('p');p.textContent=line;guide.append(p);
+    }
+    if(!notes.some(n=>n.results)){const p=document.createElement('p');p.textContent=response?.summary||lng('已返回结果，请检查表格。','Review the returned tables.');guide.append(p);}
+    const next=document.createElement('h4');next.textContent=lng('推荐下一步','Suggested next steps');guide.append(next);
+    for(const view of specs[key][4]){
+      const button=document.createElement('button');button.type='button';button.className='secondary';
+      button.textContent=specs[view]?lng(...specs[view].slice(0,2)):$(view+'Advanced')?lng(...advancedNames[view]):view==='expression'?lng('基因表达与相关性','Expression and correlation'):view;
+      button.onclick=()=>goToView(specs[view]?'extra-'+view:view);guide.append(button);
+    }
+    const exportButton=document.createElement('button');exportButton.type='button';exportButton.textContent=lng('下载本分析图表与英文报告','Download this analysis and English report');
+    const downloadPanel=document.createElement('div');downloadPanel.className='file-ready';
+    exportButton.onclick=async()=>{
+      exportButton.disabled=true;
+      try{
+        const references=[...new Set(notes.flatMap(n=>n.references||[]))].map(k=>papers[k]).filter(Boolean);
+        const sections=[[specs[key][1]+' · '+state.source],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),'Single-cohort exploratory analysis.'],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
+        const word=await docx(sections,figures.map((f,i)=>({number:i+1,panels:[f]})));
+        archive.file('analysis.docx',await word.arrayBuffer());
+        archive.file('settings.json',JSON.stringify({dataset:state.source,reference:r.ref,comparison:r.test,nA:r.nA,nB:r.nB,thresholds:cuts,genes:hubs,resources:sources},null,2));
+        for(const f of figures)for(const format of ['png','pdf','tiff','svg']){
+          const file=await figureFile(f.canvas,format);archive.file('figures/'+f.name+'.'+format,await file.arrayBuffer());
+        }
+        showDownload(downloadPanel,new File([await archive.generateAsync({type:'blob'})],datasetFilename('personal-'+key+'.zip'),{type:'application/zip'}),lng,{manual:true});
+      }catch(error){downloadPanel.textContent=error.message;}finally{exportButton.disabled=false;}
+    };
+    node.append(guide,exportButton,downloadPanel);
+    results.set(key,{node,name:specs[key][1],notes,figures});
+    renderWordChoices();invalidateWord();
+    if(active===key){renderResult();installPlotEditors();}
+    addFlow(specs[key].slice(0,2),response?.summary||notes.map(n=>n.results).filter(Boolean).join(' '));
+  }
+  $('personalExtraForm').onsubmit=async event=>{
+    event.preventDefault();
+    if(busy||$('demo').disabled)return;
+    remember();const key=active,s=settings.get(key);
+    busy=true;results.delete(key);renderWordChoices();invalidateWord();renderResult();$('personalExtraForm').querySelector('button').disabled=true;
+    statuses.set(key,lng('正在运行…','Running…'));message('personalExtraStatus',statuses.get(key));
+    await action(key,'personalExtraStatus',async()=>{
+      await execute(key,s);
+      message('personalExtraStatus',lng('分析完成。','Analysis complete.'));
+    });
+    statuses.set(key,$('personalExtraStatus').textContent);busy=false;$('personalExtraForm').querySelector('button').disabled=false;
+  };
+  document.addEventListener('workbenchresultsreset',()=>{results.clear();statuses.clear();renderResult();});
+  document.addEventListener('workbenchdatachange',()=>{settings.clear();if(active)renderForm();});
+}

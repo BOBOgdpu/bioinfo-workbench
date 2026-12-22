@@ -1,0 +1,135 @@
+{
+  "lattice": {
+    "version": "0.23-1",
+    "dependencies": [],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/lattice_0.23-1.tgz",
+    "md5": "650009c18932375176db0afc690ae06c"
+  },
+  "Matrix": {
+    "version": "1.7-6",
+    "dependencies": [
+      "lattice"
+    ],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/Matrix_1.7-6.tgz",
+    "md5": "8126d0a5013e40717c0da22a203b6ce3"
+  },
+  "codetools": {
+    "version": "0.2-20",
+    "dependencies": [],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/codetools_0.2-20.tgz",
+    "md5": "2eb1578dcd3ad1c70cd26c82204ca1ad"
+  },
+  "iterators": {
+    "version": "1.0.14",
+    "dependencies": [],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/iterators_1.0.14.tgz",
+    "md5": "f6d521ac4d73ca702be7cc0518d6290f"
+  },
+  "foreach": {
+    "version": "1.5.2",
+    "dependencies": [
+      "codetools",
+      "iterators"
+    ],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/foreach_1.5.2.tgz",
+    "md5": "52d67d82353b2a669f077afea57646e8"
+  },
+  "shape": {
+    "version": "1.4.6.1",
+    "dependencies": [],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/shape_1.4.6.1.tgz",
+    "md5": "9ab6d83b4acc88b63676228ba5c25598"
+  },
+  "survival": {
+    "version": "3.8-12",
+    "dependencies": [
+      "Matrix"
+    ],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/survival_3.8-12.tgz",
+    "md5": "4af6cf600e60e1e40a29e6445cd56178"
+  },
+  "Rcpp": {
+    "version": "1.1.2",
+    "dependencies": [],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/Rcpp_1.1.2.tgz",
+    "md5": "8bd684a7371ad3ee690e210fce82c219"
+  },
+  "glmnet": {
+    "version": "5.1",
+    "dependencies": [
+      "Matrix",
+      "foreach",
+      "shape",
+      "survival",
+      "Rcpp"
+    ],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/glmnet_5.1.tgz",
+    "md5": "1d2974bef64f7fd26fe1dff0561c4ef5"
+  },
+  "kernlab": {
+    "version": "0.9-33",
+    "dependencies": [],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/kernlab_0.9-33.tgz",
+    "md5": "4edc88d8dab57a97592e882106ef1948"
+  },
+  "ranger": {
+    "version": "0.18.0",
+    "dependencies": [
+      "Rcpp",
+      "Matrix"
+    ],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/ranger_0.18.0.tgz",
+    "md5": "12aa03445dd62502bdfc855c3a24b124"
+  },
+  "Boruta": {
+    "version": "9.0.0",
+    "dependencies": [
+      "ranger"
+    ],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.5/Boruta_9.0.0.tgz",
+    "md5": "72ab52f1dbb0304a526fcdc573a235f7"
+  },
+  "randomForest": {
+    "version": "4.7-1.2",
+    "dependencies": [],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/randomForest_4.7-1.2.tgz",
+    "md5": "224c44132ba9853834153bdda3418cd3"
+  },
+  "generics": {
+    "version": "0.1.4",
+    "dependencies": [],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/generics_0.1.4.tgz",
+    "md5": "218be80e8ad1725dfe54cb3c3412d23b"
+  },
+  "cluster": {
+    "version": "2.1.8.3",
+    "dependencies": [],
+    "url": "https://repo.r-wasm.org/bin/emscripten/contrib/4.6/cluster_2.1.8.3.tgz",
+    "md5": "3b62bdbda8f8485691d12f22e8731608"
+  },
+  "BiocGenerics": {
+    "version": "0.61.1",
+    "dependencies": [
+      "generics"
+    ],
+    "url": "https://bioc.r-universe.dev/bin/emscripten/contrib/4.6/BiocGenerics_0.61.1.tgz",
+    "md5": "ee3a7c3129dd42a3ab210e6b935ad001"
+  },
+  "Biobase": {
+    "version": "2.75.1",
+    "dependencies": [
+      "BiocGenerics"
+    ],
+    "url": "https://bioc.r-universe.dev/bin/emscripten/contrib/4.6/Biobase_2.75.1.tgz",
+    "md5": "5cda480e9d97fad7250c80eef830fd8c"
+  },
+  "ConsensusClusterPlus": {
+    "version": "1.79.0",
+    "dependencies": [
+      "Biobase",
+      "cluster"
+    ],
+    "url": "https://bioc.r-universe.dev/bin/emscripten/contrib/4.6/ConsensusClusterPlus_1.79.0.tgz",
+    "md5": "64a7d5d724e82440d56104d343a6f218"
+  }
+}

@@ -1,0 +1,27 @@
+.workspace-switch{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 18px;padding:18px 22px}
+.workspace-switch h2{margin:0 0 5px}
+.workspace-switch p{margin:0;font-size:.92rem}
+.workspace-switch>div:first-child{flex:1;min-width:240px}
+.workspace-tabs{display:flex;gap:8px;flex-wrap:wrap}
+.workspace-tabs button[aria-pressed=false]{background:transparent;color:inherit;border:1px solid currentColor}
+#workspaceNotice{flex-basis:100%}
+#workspaceNotice:empty{display:none}
+#personalWorkspaceFrame{width:100%;border:0;border-radius:12px;min-height:500px;background:transparent}
+.research-document #moduleGroups,.research-document #toggleModules,.research-document #planShortcuts,.research-document #assistant,.research-document #run,.research-document #moduleTitle{display:none!important}
+.research-document #outputNav .module-heading::before{content:'研究方案图表';font-weight:700;font-size:1.2rem}
+.research-document[lang=en] #outputNav .module-heading::before{content:'Research plan figures'}
+.research-document.show-personal .workspace-grid{display:block}
+.research-document.show-personal .workspace-controls>section:not(#data),.research-document.show-personal .workspace-output{display:none!important}
+.research-document.show-personal #data{margin-bottom:18px}
+.personal-document #researchPlanner,.personal-document #allFigures,.personal-document #planShortcuts{display:none!important}
+.personal-document.embedded-workspace header,.personal-document.embedded-workspace footer,.personal-document.embedded-workspace .workspace-header,.personal-document.embedded-workspace #data{display:none!important}
+.personal-document.embedded-workspace main.workbench{margin:0 auto;padding:10px 0;max-width:none;width:100%}
+.personal-document.embedded-workspace .workspace-grid{grid-template-columns:minmax(0,1fr);gap:12px}
+.personal-document.embedded-workspace .workspace-controls:has(#workflow){display:none}
+.personal-extra-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.personal-extra-result section{margin-top:20px}
+.personal-extra-result canvas{max-width:100%;height:auto}
+@media(max-width:700px){.workspace-switch{padding:14px}.workspace-tabs{width:100%}.workspace-tabs button{flex:1}}
+
+.research-document .result-guidance,.research-document #chartView [data-view],.research-document #chartView .plot-tools [data-stage]{display:none}
+.personal-document.embedded-workspace main.workbench{min-height:0}

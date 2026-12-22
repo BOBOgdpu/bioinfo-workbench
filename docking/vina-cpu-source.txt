@@ -1,0 +1,61 @@
+Build notes and port sources for vina-cpu.wasm
+
+Use Emscripten 3.1.69, Python 3 and Boost 1.83 headers.
+Extract https://files.pythonhosted.org/packages/source/v/vina/vina-1.2.7.tar.gz
+into the current working directory. Put boost headers under boost/usr/include.
+Save the sections below as port.py and run.cpp, then run
+
+python3 port.py
+em++ -O3 -DNDEBUG -std=c++17 -fexceptions -Iboost/usr/include unity.cpp -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=4MB -sMODULARIZE=1 -sEXPORT_NAME=VinaSingle -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain -o vina-cpu.js
+
+The entry point expects receptor.pdbqt and ligand.pdbqt in the Emscripten
+filesystem and writes poses.pdbqt. Positional arguments are the three center
+coordinates, three dimensions in Å, exhaustiveness, pose count, seed, and a
+per-task evaluation budget (0 for standard search).
+
+
+========== port.py ==========
+from pathlib import Path
+import re
+src=Path('vina-1.2.7/src/lib')
+dst=Path('single')
+dst.mkdir(exist_ok=True)
+for path in src.iterdir():
+    if path.suffix not in ['.h','.cpp']:continue
+    s=path.read_text()
+    before=s
+    s=re.sub(r'^#include <boost/(?:thread/|log/|program_options).*$', '', s, flags=re.M)
+    s=re.sub(r'^#include <boost/filesystem[^>]*>.*$', '#include <filesystem>',s,flags=re.M)
+    s=s.replace('boost::filesystem::ifstream', 'std::ifstream').replace('boost::filesystem::ofstream','std::ofstream').replace('boost::filesystem','std::filesystem')
+    s=s.replace('boost::thread::hardware_concurrency()', '1')
+    s=re.sub(r'^\s*boost::mutex.*$', '', s, flags=re.M)
+    if path.name=='parallel_mc.cpp':
+        s=s.replace('#include "parallel.h"', '')
+        s=re.sub(r'^\s*parallel_iter<.*\n\s*parallel_iter_instance.run\(task_container\);','\n\tfor(auto& t : task_container) parallel_mc_aux_instance(t);',s,flags=re.M)
+    if s!=before:s='// Modified for single-thread WebAssembly, std::filesystem and serial Monte Carlo, 2026-12-21.\n'+s
+    (dst/path.name).write_text(s)
+text='\n'.join('#include "single/'+p.name+'"' for p in dst.glob('*.cpp'))
+Path('unity.cpp').write_text('#include "single/vina.h"\n'+text+'\n#include "run.cpp"\n')
+
+========== run.cpp ==========
+// Browser bridge for AutoDock Vina 1.2.7
+#include "single/vina.h"
+int main(int argc, char **argv){
+    // x y z sx sy sz [exhaustiveness] [poses] [seed]
+    if(argc < 7) return 1;
+    const int exhaustiveness = argc > 7 ? std::atoi(argv[7]) : 4;
+    const int poses = argc > 8 ? std::atoi(argv[8]) : 9;
+    const int seed = argc > 9 ? std::atoi(argv[9]) : 2026;
+    try{
+        Vina v("vina",1,seed,0,false);
+        v.set_receptor("receptor.pdbqt");
+        v.set_ligand_from_file("ligand.pdbqt");
+        v.compute_vina_maps(std::atof(argv[1]),std::atof(argv[2]),std::atof(argv[3]),
+            std::atof(argv[4]),std::atof(argv[5]),std::atof(argv[6]),0.375,false);
+        v.global_search(exhaustiveness,poses,1.0,argc>10?std::atoi(argv[10]):0);
+        std::ofstream out("poses.pdbqt");
+        out << v.get_poses(poses,20.0);
+    }catch(const std::exception& e){ std::cerr << e.what() << std::endl; return 2; }
+    catch(...){ std::cerr << "AutoDock Vina docking failed." << std::endl;return 3;}
+    return 0;
+}

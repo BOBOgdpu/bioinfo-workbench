@@ -1,0 +1,4 @@
+Mouse markers from cit-bioinfo/mMCP-counter, data/mMCPcounter_signatures_GCRm39.RData.
+https://github.com/cit-bioinfo/mMCP-counter/blob/master/data/mMCPcounter_signatures_GCRm39.RData
+Redistributed as TSV under GPL-3.0. See mmcpcounter-LICENSE.txt.
+Petitprez et al. Genome Medicine (2020) 12:86. doi:10.1186/s13073-020-00783-w.
