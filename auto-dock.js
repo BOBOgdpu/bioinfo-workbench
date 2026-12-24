@@ -33,7 +33,7 @@ function residueContacts(atoms,ligand){
   return [...distances].map(([key,d])=>[key,Math.sqrt(d)]).sort((a,b)=>a[1]-b[1]);
 }
 
-function pocketFromPdb(pdb,chain,accession){
+function pocketFromPdb(pdb,chain,accession,pocketCode){
   const valid=pdb.split('\n').some(line=>{
     const ref=line.split(/\s+/);
     return ref[0]==='DBREF'&&ref[2]===chain&&ref[5]==='UNP'&&ref[6]===accession;
@@ -42,10 +42,10 @@ function pocketFromPdb(pdb,chain,accession){
   const atoms=structureAtoms(pdb.split('ENDMDL')[0]).filter(a=>a.chain===chain);
   const target=atoms.filter(a=>a.line.startsWith('ATOM'));
   if(new Set(target.map(a=>a.residue)).size<50)throw Error('Insufficient receptor coverage');
-  const exclude=new Set('HOH WAT DOD GOL SO4 PEG EDO NAG BMA MAN FUC GLC GAL PGE PG4 FME MSE HEP MES TRS ACT PO4 MPD EPE BME DMS'.split(' '));
+  const exclude=new Set('HEM HEC HEA HEB HEO HEME FAD FMN NAD NAP NAI NDP NAP COA PLP SAM SAH GSH GSS ATP ADP AMP GDP GTP HOH WAT DOD GOL SO4 PEG EDO NAG BMA MAN FUC GLC GAL PGE PG4 FME MSE HEP MES TRS ACT PO4 MPD EPE BME DMS'.split(' '));
   const bound=new Map();
   for(const atom of atoms){
-    if(!atom.line.startsWith('HETATM')||exclude.has(atom.name))continue;
+    if(!atom.line.startsWith('HETATM')||exclude.has(atom.name)||(pocketCode&&atom.name!==pocketCode))continue;
     if(!bound.has(atom.residue))bound.set(atom.residue,[]);
     bound.get(atom.residue).push(atom);
   }
@@ -72,8 +72,8 @@ function pocketFromPdb(pdb,chain,accession){
   throw Error('No eligible co-crystal pocket');
 }
 
-async function resolvePocket(accession,cache,report,taxon){
-  const local=cache.proteins[accession];
+async function resolvePocket(accession,cache,report,taxon,pocketCode){
+  const local=pocketCode?null:cache.proteins[accession];
   let choices=local?[local]:[];
   if(!local){
     let result;
@@ -104,10 +104,10 @@ async function resolvePocket(accession,cache,report,taxon){
       let text=record.text;
       if(!text){try{text=await structureRequest('https://files.rcsb.org/download/'+pdb+'.pdb');}
       catch(error){report('RCSB file unavailable: '+error.message+'; trying PDBe archive');text=await structureRequest('https://www.ebi.ac.uk/pdbe/entry-files/download/pdb'+pdb.toLowerCase()+'.ent');}}
-      return {...pocketFromPdb(text,record.chain_id,accession),pdb,accession,raw:text,local:!!record.text,retrieved:record.text?sourceDate(record.retrieved):new Date().toISOString().slice(0,10)};
+      return {...pocketFromPdb(text,record.chain_id,accession,pocketCode),pdb,accession,raw:text,local:!!record.text,retrieved:record.text?sourceDate(record.retrieved):new Date().toISOString().slice(0,10)};
     }catch(error){report(pdb+' '+record.chain_id+' · '+error.message);}
   }
-  throw Error('No matching structure with a co-crystal pocket');
+  throw Error('No eligible co-crystal pocket among the screened structures');
 }
 
 function validateConformer(sdf){
@@ -216,7 +216,7 @@ async function autoDock(hubs,opts,outputs){
     outputs.progress(lng('匹配结构和共晶口袋 · ','Matching structure and pocket · ')+gene);
     let structure;
     try{
-      structure=await resolvePocket(accession,cache,detail=>audit.push([gene,'','skip',detail]),taxon);
+      structure=await resolvePocket(accession,cache,detail=>audit.push([gene,'','skip',detail]),taxon,opts.pocketCode);
     }catch(error){
       audit.push([gene,'','skip',error.message]);
       continue;
@@ -252,7 +252,7 @@ async function autoDock(hubs,opts,outputs){
         folder.file('receptor.pdbqt',result.receptor);
         folder.file('ligand.pdbqt',result.ligand);
         folder.file('poses.pdbqt',result.poses);
-        const coordinates=pose.map(a=>'HETATM'+a.line.slice(6,66).padEnd(70)+a.atom[0].padStart(2));
+        const coordinates=pose.map(a=>'HETATM'+a.line.slice(6,66).padEnd(70)+({CL:'Cl',BR:'Br'}[a.atom.toUpperCase()]||a.atom[0]).padStart(2));
         folder.file('pose.pdb',coordinates.join('\n')+'\nEND\n');
         folder.file('view.pml',`load clean.pdb, receptor
 load pose.pdb, ligand
@@ -294,7 +294,7 @@ png pocket.png, 2400, 1800, dpi=300, ray=1
     ...runs.map(({record:v,validation:t})=>[v.dataset,v.gene,v.drug,v.pdb,v.chain,v.resolution_A,v.missing_residues_REMARK465.join(', ')||'none reported',v.cid,v.residue,v.config.center.join(', '),v.config.box,v.config.exhaustiveness,v.config.seed,v.config.budget||'standard',v.pdbRetrieval,v.pdbRead,t.rmsd[0]??'NA',t.rmsd.length?Math.min(...t.rmsd):'NA',t.detail])]);
   const charts=runs.map(run=>({label:run.gene+' / '+run.drug,canvas:dockingContacts(run),pocket:pocketView(run)}));
   const description=runs.map(x=>x.gene+' with '+x.drug+' ('+x.label+', resolution '+x.record.resolution_A+' Å, '+x.record.missing_residues_REMARK465.length+' missing residues reported for the chain, center '+x.center.join(', ')+' Å, best score '+x.best.toFixed(3)+' kcal/mol). '+x.validation.detail).join(' ');
-  return {rows,charts,description,methods:'We investigated the user-selected '+(taxon===9606?'human':'mouse')+' receptor and ligand. Reviewed UniProt accessions were checked against the PDB chain. We centered a 24 Å cube on a bound organic ligand contacting at least four chain residues within 5 Å. We removed waters, other chains and heteroatoms. Open Babel 3.1.1 prepared the rigid chain and a PubChem 3D conformer at nominal pH 7.4 with Gasteiger charges. Single-threaded AutoDock Vina 1.2.7 used seed 2026, exhaustiveness 8, up to nine modes and '+(budget?'100,000 evaluations per search.':'its standard search budget.')+' We redocked the native co-crystal ligand in the same box and evaluated heavy-atom RMSD by atom identity in the receptor frame without superposition or symmetry correction. All scores were exploratory.'};
+  return {rows,charts,description,methods:'We investigated the user-selected '+(taxon===9606?'human':'mouse')+' receptor and ligand. Reviewed UniProt accessions were checked against the PDB chain. We centered a 24 Å cube on a bound organic ligand selected after excluding common additives and cofactors, contacting at least four chain residues within 5 Å. We removed waters, other chains and heteroatoms. Open Babel 3.1.1 prepared the rigid chain and a PubChem 3D conformer at nominal pH 7.4 with Gasteiger charges. Single-threaded AutoDock Vina 1.2.7 used seed 2026, exhaustiveness 8, up to nine modes and '+(budget?'100,000 evaluations per search.':'its standard search budget.')+' We redocked the native co-crystal ligand in the same box and evaluated heavy-atom RMSD by atom identity in the receptor frame without superposition or symmetry correction. All scores were exploratory.'};
 }
 
 function dockingContacts({gene,drug,label,contacts,pose,best}){

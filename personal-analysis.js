@@ -10,7 +10,7 @@ if(personalWorkspace){
     cmap:[...optionalStudies.cmap,['cmapN','cmapQ'],[],['dgidb','docking']],
     ceRNA:[...optionalStudies.ceRNA,['ceSources'],['genes'],['tf','expression']],
     consensus:[...optionalStudies.consensus,['clusterK','clusterReps','clusterGenes'],['scope'],['gsva','immune']],
-    docking:['分子对接','Molecular docking',['dockCut'],['dockSpecies','dockTarget','dockDrug','full','dockFile','dockSource'],['dgidb','expression']],
+    docking:['分子对接','Molecular docking',['dockCut'],['dockSpecies','dockTarget','dockDrug','pocketCode','full','dockFile','dockSource'],['dgidb','expression']],
     association:['Hub–免疫关联','Hub–immune association',['rho','immP'],['genes','tumor'],['immune','gsva']]
   };
   specs.dgidb[2]=[];
@@ -83,6 +83,7 @@ if(personalWorkspace){
       if(key==='drugFile')control(key,lng('DGIdb TSV（可选）','DGIdb TSV (optional)'),'file');
       if(key==='dockFile')control(key,lng('对接结果 TSV/PDBQT（可选）','Docking TSV/PDBQT (optional)'),'file');
       if(['dockTarget','dockDrug','dockSource'].includes(key))control(key,{dockTarget:lng('受体蛋白基因符号（如 CDK1）','Receptor gene symbol (e.g. CDK1)'),dockDrug:lng('配体英文名或 PubChem CID','Ligand name or PubChem CID'),dockSource:lng('仅导入 PDBQT 时填结构来源','Structure source for PDBQT import')}[key],'text','');
+      if(key==='pocketCode')control(key,lng('可选 · 共晶配体三字码，限定口袋','Optional co-crystal ligand code'),'text','');
       if(key==='full')control(key,lng('标准搜索预算','Standard search budget'),'checkbox',true);
     }
     $('personalExtraForm').querySelector('button').disabled=busy;
@@ -141,7 +142,7 @@ if(personalWorkspace){
       response=await clusterSamples(r,indices,outputs);
     }
     if(key==='docking'){
-      Object.assign(profile.extras,{taxon:Number(s.dockSpecies),manualLigand:ligand});
+      Object.assign(profile.extras,{taxon:Number(s.dockSpecies),manualLigand:ligand,pocketCode:s.pocketCode.trim().toUpperCase()});
       response=await dockingEvidence(hubs,profile,s.dockFile,outputs);
     }
     if(key==='association'){
