@@ -10,7 +10,7 @@ if(personalWorkspace){
     cmap:[...optionalStudies.cmap,['cmapN','cmapQ'],[],['dgidb','docking']],
     ceRNA:[...optionalStudies.ceRNA,['ceSources'],['genes'],['tf','expression']],
     consensus:[...optionalStudies.consensus,['clusterK','clusterReps','clusterGenes'],['scope'],['gsva','immune']],
-    docking:['分子对接','Molecular docking',['dockCut'],['dockSpecies','dockTarget','dockDrug','pocketCode','full','dockFile','dockSource'],['dgidb','expression']],
+    docking:['分子对接','Molecular docking',['dockCut'],['dockSpecies','dockTarget','dockDrug','valence','metalPdb','pocketCode','full','dockFile','dockSource'],['dgidb','expression']],
     association:['Hub–免疫关联','Hub–immune association',['rho','immP'],['genes','tumor'],['immune','gsva']]
   };
   specs.dgidb[2]=[];
@@ -50,7 +50,7 @@ if(personalWorkspace){
   function renderForm(){
     const [zh,en,cuts,fields]=specs[active],box=$('personalExtraFields'),saved=settings.get(active)||{};
     $('personalExtraTitle').textContent=lng(zh,en);
-    $('personalExtraIntro').textContent=active==='docking'?lng('无需表达矩阵。输入一个受体基因和一个小分子，自动寻找带共晶口袋的 PDB 结构，去水后运行 Vina。也可导入已有结果。','No matrix required. Select one receptor and ligand for water-stripped co-crystal docking or import existing results.'):lng('独立运行。基于本工作区的差异分析与输入基因。','Independent run using this workspace’s differential results and input genes.');
+    $('personalExtraIntro').textContent=active==='docking'?lng('无需表达矩阵。小分子使用 Vina 共晶口袋对接。输入 Cu、Cu⁺、Cu²⁺ 或 Zn²⁺ 可切换为金属离子配位搜索。','No matrix needed. Enter a small molecule for Vina or Cu, Cu+, Cu2+ or Zn2+ for metal coordination analysis.'):lng('独立运行。基于本工作区的差异分析与输入基因。','Independent run using this workspace’s differential results and input genes.');
     box.replaceChildren();
     function control(name,label,type,value,opts){
       const wrap=document.createElement('label');
@@ -82,10 +82,13 @@ if(personalWorkspace){
       if(key==='scope')control(key,lng('聚类样本','Clustering samples'),'select','case',[['case',lng('比较组','Comparison')],['all',lng('全部','All')]]);
       if(key==='drugFile')control(key,lng('DGIdb TSV（可选）','DGIdb TSV (optional)'),'file');
       if(key==='dockFile')control(key,lng('对接结果 TSV/PDBQT（可选）','Docking TSV/PDBQT (optional)'),'file');
-      if(['dockTarget','dockDrug','dockSource'].includes(key))control(key,{dockTarget:lng('受体基因符号或别名（如 STING）','Receptor gene symbol or alias (e.g. STING)'),dockDrug:lng('配体英文名、别名或 PubChem CID','Ligand name, alias or PubChem CID'),dockSource:lng('仅导入 PDBQT 时填结构来源','Structure source for PDBQT import')}[key],'text','');
+      if(['dockTarget','dockDrug','dockSource'].includes(key))control(key,{dockTarget:lng('受体基因符号或别名（如 STING）','Receptor gene symbol or alias (e.g. STING)'),dockDrug:lng('配体名称、PubChem CID 或离子','Ligand, PubChem CID or ion'),dockSource:lng('仅导入 PDBQT 时填结构来源','Structure source for PDBQT import')}[key],'text','');
+      if(key==='valence')control(key,lng('铜离子价态','Copper oxidation state'),'select','',[['',lng('请选择','Select')],['Cu+', 'Cu⁺ · Cu(I)'],['Cu2+','Cu²⁺ · Cu(II)']]);
+      if(key==='metalPdb')control(key,lng('PDB ID（留空自动匹配）','PDB ID (optional)'),'text','');
       if(key==='pocketCode')control(key,lng('可选 · 共晶配体三字码，限定口袋','Optional co-crystal ligand code'),'text','');
       if(key==='full')control(key,lng('标准搜索预算（大型配体建议勾选）','Standard search budget'),'checkbox',true);
     }
+    if(active==='docking')bindMetalInputs(box);
     $('personalExtraForm').querySelector('button').disabled=busy;
   }
   function renderResult(){
@@ -109,9 +112,12 @@ if(personalWorkspace){
     const requested=[...new Set((s.genes||'').toUpperCase().split(/[\s,，、;]+/).filter(Boolean))];
     const receptor=(s.dockTarget||'').trim().toUpperCase();
     const ligand=(s.dockDrug||'').trim().toUpperCase();
+    const metal=key==='docking'?metalInput(ligand,s.valence):null;
     if(key==='docking'){
+      if(metal?.unsupported)throw Error(lng('仅支持游离 Cu⁺、Cu²⁺、Zn²⁺。','Supported free ions: Cu+, Cu2+ and Zn2+.'));
+      if(metal&&!metal.ion)throw Error(lng('请选择 Cu⁺ 或 Cu²⁺。','Choose Cu+ or Cu2+.'));
       if(!/^[A-Z0-9][A-Z0-9.-]{0,39}$/.test(receptor))throw Error(lng('请填写一个受体基因符号。','One receptor symbol required.'));
-      if(!s.dockFile&&!/^[A-Z0-9(][A-Z0-9(), .+'‐‑–-]{0,119}$/.test(ligand))throw Error(lng('请填写配体英文名或数字 CID。','Enter a ligand name or numeric CID.'));
+      if(!metal&&!s.dockFile&&!/^[A-Z0-9(][A-Z0-9(), .+'‐‑–-]{0,119}$/.test(ligand))throw Error(lng('请填写配体英文名或数字 CID。','Enter a ligand name or numeric CID.'));
     }
     const hubs=key==='docking'?[receptor]:requested.length?requested:state.advancedReports.ppi?.rows?.slice(1,6).map(row=>row[0])||[];
     if(specs[key][3].includes('genes')&&!hubs.length)throw Error(lng('请填写基因符号，或先运行 PPI 以获取候选基因。','Enter gene symbols or run PPI first.'));
@@ -143,7 +149,8 @@ if(personalWorkspace){
     }
     if(key==='docking'){
       Object.assign(profile.extras,{taxon:Number(s.dockSpecies),manualLigand:ligand,pocketCode:s.pocketCode.trim().toUpperCase()});
-      response=await dockingEvidence(hubs,profile,s.dockFile,outputs);
+      response=metal?await metalEvidence(receptor,metal.ion,profile.extras.taxon,s.metalPdb.trim().toUpperCase(),outputs):
+        await dockingEvidence(hubs,profile,s.dockFile,outputs);
     }
     if(key==='association'){
       if(r.design.repeated&&!profile.tumor)throw Error(lng('重复受试者的全组偏相关尚需独立验证。请使用独立样本，或确认比较组肿瘤且每位受试者仅有一份肿瘤样本。','Repeated-participant pooled partial correlation is not validated. Use independent samples or confirm a tumor-only comparison with one tumor per participant.'));
@@ -156,6 +163,11 @@ if(personalWorkspace){
     }
     if(state.result!==r)throw Error('The active dataset changed during computation.');
     const node=document.createElement('div');
+    if(key==='docking'){
+      const label=document.createElement('h3');
+      label.textContent=receptor+' / '+(metal?.ion||ligand||'Import')+' · '+(metal?lng('金属配位搜索','Metal coordination'):s.dockFile?lng('导入结果','Import'):'AutoDock Vina');
+      node.append(label);
+    }
     for(const figure of figures){
       const plot=document.createElement('div');plot.className='plot';plot.append(figure.canvas);
       const buttons=document.createElement('div');buttons.className='actions';buttons.dataset.plot=figure.canvas.id;
@@ -167,13 +179,18 @@ if(personalWorkspace){
       const summary=document.createElement('summary');summary.textContent=item.name+' · '+Math.max(0,item.rows.length-1)+' records';
       const preview=document.createElement('div');preview.className='table';preview.id='personal-table-'+key+'-'+item.name;
       const download=document.createElement('button');download.type='button';download.className='secondary';download.textContent=lng('下载 TSV','Download TSV');
-      details.open=item.name==='docking-scores';details.append(summary,download,preview);node.append(details);
+      details.open=['docking-scores','metal-sites','metal-contacts'].includes(item.name);details.append(summary,download,preview);node.append(details);
       download.onclick=()=>showDownload(null,new File([resultTable(item.rows)],datasetFilename('personal-'+item.name+'.tsv'),{type:'text/tab-separated-values'}),lng);
       details.addEventListener('toggle',()=>{if(details.open&&!preview.childNodes.length)table(preview.id,item.rows[0],item.rows.slice(1,21));});
     }
     const guide=document.createElement('section');guide.className='result-guidance';
     const title=document.createElement('h3');title.textContent=lng('结果解读','Interpretation');guide.append(title);
-    for(const line of notes.flatMap(n=>[n.results,n.discussion]).filter(Boolean)){
+    if(metal){
+      const summary=document.createElement('p');
+      summary.textContent=response.summary+' '+lng('部分配位仅表示几何线索。解压下载包后，在 metal 目录中用 PyMOL 执行 @view.pml 查看空间位置。','For the 3D view, run @view.pml in the extracted metal directory with PyMOL.');
+      guide.append(summary);
+    }
+    for(const line of notes.flatMap(n=>[metal?null:n.results,n.discussion]).filter(Boolean)){
       const p=document.createElement('p');p.textContent=line;guide.append(p);
     }
     if(!notes.some(n=>n.results)){const p=document.createElement('p');p.textContent=response?.summary||lng('已返回结果，请检查表格。','Review the returned tables.');guide.append(p);}
@@ -188,15 +205,15 @@ if(personalWorkspace){
     exportButton.onclick=async()=>{
       exportButton.disabled=true;
       try{
-        const references=[...new Set(notes.flatMap(n=>n.references||[]))].map(k=>papers[k]).filter(Boolean);
-        const sections=[[specs[key][1]+' · '+(key==='docking'?receptor+' / '+(ligand||'import'):state.source)],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),'Exploratory analysis.'],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
+        const references=[...new Set(notes.flatMap(n=>n.references||[]))].map(k=>metal?k:papers[k]).filter(Boolean);
+        const sections=[[(metal?'Metal coordination search':specs[key][1])+' · '+(key==='docking'?receptor+' / '+(metal?.ion||ligand||'import'):state.source)],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),'Exploratory analysis.'],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
         const word=await docx(sections,figures.map((f,i)=>({number:i+1,panels:[f]})));
         archive.file('analysis.docx',await word.arrayBuffer());
-        archive.file('settings.json',JSON.stringify({dataset:key==='docking'?null:state.source,reference:r?.ref,comparison:r?.test,nA:r?.nA,nB:r?.nB,ligand,taxon:s.dockSpecies,method:s.tfMode||s.scoreMode,thresholds:cuts,genes:hubs,resources:sources},null,2));
+        archive.file('settings.json',JSON.stringify(metal?{receptor,ion:metal.ion,input:ligand,taxon:s.dockSpecies,method:'Rigid metal coordination search',parameters:response.parameters,resources:sources}:{dataset:key==='docking'?null:state.source,reference:r?.ref,comparison:r?.test,nA:r?.nA,nB:r?.nB,ligand,taxon:s.dockSpecies,method:s.tfMode||s.scoreMode,thresholds:cuts,genes:hubs,resources:sources},null,2));
         for(const f of figures)for(const format of ['png','pdf','tiff','svg']){
           const file=await figureFile(f.canvas,format);archive.file('figures/'+f.name+'.'+format,await file.arrayBuffer());
         }
-        showDownload(downloadPanel,new File([await archive.generateAsync({type:'blob'})],datasetFilename('personal-'+key+'.zip'),{type:'application/zip'}),lng,{manual:true});
+        showDownload(downloadPanel,new File([await archive.generateAsync({type:'blob'})],metal?receptor+'-'+metal.ion.replace('+','plus')+'-coordination.zip':datasetFilename('personal-'+key+'.zip'),{type:'application/zip'}),lng,{manual:true});
       }catch(error){downloadPanel.textContent=error.message;}finally{exportButton.disabled=false;}
     };
     node.append(guide,exportButton,downloadPanel);

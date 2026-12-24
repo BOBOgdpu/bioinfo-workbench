@@ -115,40 +115,52 @@ function pocketFromPdb(pdb,chain,accession,pocketCode,requireDimer=false){
   throw Error('No eligible co-crystal pocket');
 }
 
+async function structureChoices(accession,taxon,report){
+  const choices=[];
+  let result;
+  try{result=await structureRequest('https://www.ebi.ac.uk/pdbe/api/mappings/best_structures/'+accession,'json');}
+  catch(error){
+    report('PDBe unavailable: '+error.message+'; trying UniProt PDB cross-references');
+    const entry=await structureRequest('https://rest.uniprot.org/uniprotkb/'+accession+'.json','json');
+    const refs=(entry.uniProtKBCrossReferences||[]).filter(x=>x.database==='PDB');
+    result={[accession]:refs.flatMap(x=>{const props=Object.fromEntries(x.properties.map(p=>[p.key,p.value]));return (props.Chains||'').split(',').flatMap(v=>v.split('=')[0].trim().split('/').filter(Boolean).map(chain_id=>({pdb_id:x.id,chain_id,tax_id:taxon,experimental_method:props.Method==='X-ray'?'X-ray diffraction':props.Method,resolution:parseFloat(props.Resolution)})));})};
+  }
+  const seen=new Set();
+  // PDBe's coverage-first list may contain only one domain. Also try
+  // high-resolution structures of other domains before exhausting the limit.
+  const all=result[accession]||[];
+  const sharp=all.slice().sort((a,b)=>(a.resolution||99)-(b.resolution||99));
+  for(const item of sharp.flatMap((entry,i)=>[entry,all[i]])){
+    if((item.tax_id!=null&&Number(item.tax_id)!==taxon)||item.experimental_method!=='X-ray diffraction'||!(item.resolution>0&&item.resolution<=3.2))continue;
+    const key=item.pdb_id+':'+item.chain_id;
+    if(seen.has(key)||!/^[a-z0-9]{4}$/i.test(item.pdb_id))continue;
+    choices.push(item);
+    seen.add(key);
+    if(choices.length===8)break;
+  }
+  return choices;
+}
+
+async function downloadStructure(pdb,report){
+  const primary='https://files.rcsb.org/download/'+pdb+'.pdb';
+  try{return {text:await structureRequest(primary),url:primary};}
+  catch(error){
+    report('RCSB file unavailable: '+error.message+'; trying PDBe archive');
+    const mirror='https://www.ebi.ac.uk/pdbe/entry-files/download/pdb'+pdb.toLowerCase()+'.ent';
+    return {text:await structureRequest(mirror),url:mirror};
+  }
+}
+
 async function resolvePocket(identity,cache,report,taxon,pocketCode){
   const {accession,structures}=identity;
   const preferred=structures?.filter(x=>!pocketCode||x.ligand===pocketCode)||[];
   const local=pocketCode?null:cache.proteins[accession];
   const choices=preferred.length?preferred:local?[local]:[];
-  if(!choices.length){
-    let result;
-    try{result=await structureRequest('https://www.ebi.ac.uk/pdbe/api/mappings/best_structures/'+accession,'json');}
-    catch(error){
-      report('PDBe unavailable: '+error.message+'; trying UniProt PDB cross-references');
-      const entry=await structureRequest('https://rest.uniprot.org/uniprotkb/'+accession+'.json','json');
-      const refs=(entry.uniProtKBCrossReferences||[]).filter(x=>x.database==='PDB');
-      result={[accession]:refs.flatMap(x=>{const props=Object.fromEntries(x.properties.map(p=>[p.key,p.value]));return (props.Chains||'').split(',').flatMap(v=>v.split('=')[0].trim().split('/').filter(Boolean).map(chain_id=>({pdb_id:x.id,chain_id,tax_id:taxon,experimental_method:props.Method==='X-ray'?'X-ray diffraction':props.Method,resolution:parseFloat(props.Resolution)})));})};
-    }
-    const seen=new Set();
-    // PDBe's coverage-first list may contain only one domain. Also try
-    // high-resolution structures of other domains before exhausting the limit.
-    const all=result[accession]||[];
-    const sharp=all.slice().sort((a,b)=>(a.resolution||99)-(b.resolution||99));
-    for(const item of sharp.flatMap((entry,i)=>[entry,all[i]])){
-      if((item.tax_id!=null&&Number(item.tax_id)!==taxon)||item.experimental_method!=='X-ray diffraction'||!(item.resolution>0&&item.resolution<=3.2))continue;
-      const key=item.pdb_id+':'+item.chain_id;
-      if(seen.has(key)||!/^[a-z0-9]{4}$/i.test(item.pdb_id))continue;
-      choices.push(item);
-      seen.add(key);
-      if(choices.length===8)break;
-    }
-  }
+  if(!choices.length)choices.push(...await structureChoices(accession,taxon,report));
   for(const record of choices){
     const pdb=record.pdb_id.toUpperCase();
     try{
-      let text=record.text;
-      if(!text){try{text=await structureRequest('https://files.rcsb.org/download/'+pdb+'.pdb');}
-      catch(error){report('RCSB file unavailable: '+error.message+'; trying PDBe archive');text=await structureRequest('https://www.ebi.ac.uk/pdbe/entry-files/download/pdb'+pdb.toLowerCase()+'.ent');}}
+      const text=record.text||(await downloadStructure(pdb,report)).text;
       return {...pocketFromPdb(text,record.chain_id,accession,pocketCode||record.ligand,!!structures),pdb,accession,raw:text,local:!!record.text,retrieved:record.text?sourceDate(record.retrieved):new Date().toISOString().slice(0,10)};
     }catch(error){report(pdb+' '+record.chain_id+' · '+error.message);}
   }
