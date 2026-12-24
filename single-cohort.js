@@ -584,7 +584,7 @@ async function cohortCollinearity(r,ranking,outputs){
   const vifLabel=value=>Number.isFinite(value)?value.toFixed(2):value;
   const summary=summaries.slice(1).map(x=>scopeNames[x[0]]+': '+x[1]+' genes, max |ρ| '+(Number.isFinite(x[2])?x[2].toFixed(3):x[2])+', max VIF '+vifLabel(x[3])).join('; ');
   const brief=ranking.intersection.length+' strict · '+ranking.selected.length+' retained · max VIF '+vifLabel(summaries[3][3]);
-  outputs.notes.push({methods:'We assessed descriptive Spearman pairwise correlations and variance inflation factors from the inverse Pearson correlation matrix for all strict-intersection genes, the first 10 by rank sum and the retained modeling panel. Singular designs were marked rather than regularized.',results:summary+'. The feature cap did not change the strict intersection.',discussion:'The comparison describes full-cohort collinearity and panel size sensitivity. It does not evaluate out-of-fold predictive performance of alternative panel caps.'});
+  outputs.notes.push({methods:'We assessed descriptive Spearman pairwise correlations and variance inflation factors from the inverse Pearson correlation matrix for all strict-intersection genes, the first 10 by rank sum and the retained hub panel. We flagged singular matrices.',results:summary+'. The feature cap did not change the strict intersection.',discussion:'The comparison describes full-cohort collinearity and panel size sensitivity.'+(outputs.planStars===3?' It does not evaluate out-of-fold predictive performance of alternative panel caps.':'')});
   return {summary,brief};
 }
 

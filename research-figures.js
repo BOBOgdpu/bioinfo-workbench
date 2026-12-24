@@ -115,7 +115,8 @@ async function selectionFigures(r,genes,ranking,protocol,outputs){
   outputs.tsv('Hub-exclusive-overlaps',[[...labels,'size','genes'],...sets.map(s=>[...s.bits,s.genes.length,s.genes.join(';')])]);
   const cols=sets.slice(0,18);
   const {canvas,ctx}=extraFigure('Network rank intersections',membership.length+' connected genes   ·   Top '+protocol.top+' per method   ·   '+intersection.length+' shared   ·   '+selected.length+' retained');
-  const left=375,width=Math.min(175,975/cols.length),base=674;
+  const left=375,width=975/Math.max(1,cols.length),base=674;
+  const barWidth=Math.min(148,width*.58);
   const maximum=Math.max(1,...cols.map(s=>s.genes.length));
   const gap=Math.min(134,454/labels.length),y=i=>942+(i-(labels.length-1)/2)*gap;
   ctx.font='bold 27px Arial';ctx.fillStyle='#334a62';ctx.textAlign='right';
@@ -130,7 +131,7 @@ async function selectionFigures(r,genes,ranking,protocol,outputs){
   cols.forEach(({bits,genes},j)=>{
     const x=left+(j+.5)*width,h=genes.length/maximum*422;
     const color=bits.every(Boolean)?'#c75532':'#176e85';
-    ctx.fillStyle=color;ctx.fillRect(x-width*.29,base-h,width*.58,h);
+    ctx.fillStyle=color;ctx.fillRect(x-barWidth/2,base-h,barWidth,h);
     ctx.fillText(genes.length,x,base-h-15);
     ctx.strokeStyle=color;ctx.lineWidth=6;
     ctx.beginPath();ctx.moveTo(x,y(bits.indexOf(1)));ctx.lineTo(x,y(bits.lastIndexOf(1)));ctx.stroke();
@@ -229,7 +230,7 @@ function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
     const c=r.cohort,cv=outputs.validation;
     const items=[
       ['Samples',r.ref+' (n='+r.nA+') vs '+r.test+' (n='+r.nB+')'],
-      ['Quality control',c.sourceN+' input · '+c.excluded+' excluded · '+c.paired+' paired · '+flagged+' PCA flags'],
+      ['Quality control',c.sourceN+' input · '+c.excluded+' excluded · '+c.paired+' paired · PCA flags: '+flagged],
       [r.method+' · BH P '+r.operator+' '+r.alpha+' · |log₂FC| ≥ '+r.effect,mapping.n+' DEGs · '+mapping.up+' up · '+mapping.down+' down'],
       ...context.map(([label,key])=>[label,highlights.get(key)]),
       ['WGCNA ∩ DEG',highlights.get('WGCNA module ∩ DEG')||'Unavailable'],

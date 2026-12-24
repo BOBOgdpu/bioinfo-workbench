@@ -89,7 +89,7 @@ async function cohortCollectri(r,outputs,hubs){
   return {summary,brief:hits.length+'/'+rows.length+' TF activities; '+linked.length+' TF–Hub links'};
 }
 
-async function cohortFullBootstrap(r,protocol,outputs){
+async function cohortFullBootstrap(r,protocol,outputs,retainedHubs){
   const repeats=outputs.cuts.fullBoot,random=cohortRandom(2026),strata=new Map(),frequency=new Map(),rankFrequency=new Map(),audit=[['replicate','status','samples','DEG','module','module_DEG','strict_intersection','retained','detail']];
   for(const block of r.design.blocks.values()){
     const key=block.filter(i=>i<r.nA).length+':'+block.filter(i=>i>=r.nA).length;
@@ -116,8 +116,24 @@ async function cohortFullBootstrap(r,protocol,outputs){
   if(!completed)throw Error('All full-pipeline bootstrap replicates failed; see audit.');
   const rows=[...new Set([...rankFrequency.keys(),...frequency.keys()])].map(g=>({label:g,strict:rankFrequency.get(g)||0,count:frequency.get(g)||0,value:(frequency.get(g)||0)/completed})).sort((a,b)=>b.count-a.count||b.strict-a.strict||a.label.localeCompare(b.label));
   outputs.tsv('full-bootstrap-selection',[['gene','strict_count','retained_count','completed_replicates','requested_replicates','retained_frequency'],...rows.map(x=>[x.label,x.strict,x.count,completed,repeats,x.value])]);
-  if(rows.length)await outputs.figure(effectPlot('Full-pipeline bootstrap selection','Participant resampling · '+completed+'/'+repeats+' completed',rows.map(x=>({...x,pass:false})),'Selection frequency','frequency'),'bootstrap-full','Frequency of selection after rerunning DEG, WGCNA, STRING and topology. Null selections count as completed replicates; technical failures are separately audited.');
-  const summary='The full screening pipeline completed '+completed+' of '+repeats+' bootstrap replicates. Across these replicates, '+rows.length+' genes entered at least one strict intersection.';
-  outputs.notes.push({references:['resample'],methods:'We sampled participant blocks with replacement within strata of tissue patterns (seed 2026), preserving pairs and assigning a distinct resampled participant identifier to each draw. We reran differential expression, probe selection, WGCNA, STRING and the plan-specific topology intersection for each resample. Frequencies use completed replicates, including biologically empty selections; technical failures are counted separately.',results:summary,discussion:'Full-pipeline selection frequencies describe internal stability in this cohort; they are sensitive to sample size and the number of resamples.'});
+  const unit=r.design.repeated?'Participant-block':'Sample';
+  if(rows.length){
+    const plot=effectPlot('Full-pipeline bootstrap selection',unit+' resampling · '+completed+'/'+repeats+' completed',
+      rows.map(x=>({...x,pass:false})),'Selection frequency','frequency');
+    const scope=rows.length>14?' The figure shows the first 14 of '+rows.length+' genes sorted by retention frequency.':'';
+    await outputs.figure(plot,'bootstrap-full','Frequency of retention after rerunning DEG, WGCNA, STRING and topology.'+scope+' Empty selections count as completed replicates. Technical failures are audited separately.');
+  }
+  const summary='The full screening pipeline completed '+completed+' of '+repeats+' bootstrap replicates. Across these replicates, '+rows.length+' genes entered at least one strict intersection and '+frequency.size+' were retained at least once.';
+  const sampling=r.design.repeated?
+    'We resampled participant blocks within strata defined by tissue patterns, keeping all samples from each draw together.':
+    'We resampled individual samples within each group.';
+  const retention=retainedHubs.map(gene=>gene+' '+(frequency.get(gene)||0)+'/'+completed);
+  const detail=retention.length?' The original hubs were retained after full reselection at the following frequencies: '+retention.join(', ')+'.':'';
+  outputs.notes.push({
+    references:['resample'],
+    methods:sampling+' We drew '+repeats+' replicates with replacement (seed 2026). We repeated differential expression, probe selection, WGCNA, STRING and topology screening in each replicate. Frequencies include completed replicates with empty selections and exclude technical failures.',
+    results:summary+detail,
+    discussion:'Full-pipeline selection frequencies describe internal stability in this cohort. Their precision depends on the number of resamples.'
+  });
   return {summary,brief:completed+'/'+repeats+' replicates; '+rows.length+' strict-intersection genes',status:completed===repeats?'completed':'partial'};
 }

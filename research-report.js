@@ -75,7 +75,8 @@ function reportIntersection(ranking,protocol,outputs){
   const others=intersection.slice(protocol.max);
   const count=protocol.max;
   const order='ascending rank sum with alphabetical tie-breaking';
-  const summary='The strict intersection of the Top '+protocol.top+' lists from '+topologyName(protocol.algorithms)+' contained '+intersection.length+' genes. The display and model feature cap was '+count+' per selection. '+
+  const cap=protocol.stars===3?'display and model feature cap':'hub selection cap';
+  const summary='The strict intersection of the Top '+protocol.top+' lists from '+topologyName(protocol.algorithms)+' contained '+intersection.length+' genes. The '+cap+' was '+count+' per selection. '+
     (selected.length?'We retained '+selected.join(', ')+' by '+order+'. ':'')+
     (others.length?'The cap excluded '+others.join(', ')+' after rank-sum ordering.':'The cap excluded no genes.');
   outputs.tsv('topology-intersection',[['gene',...table[0].slice(-protocol.algorithms),'rank_sum','position','retained','reason'],

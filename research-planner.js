@@ -275,7 +275,8 @@ async function runResearchProtocol(id,profile,files){
     if(final.length){
       await step('Internal bootstrap stability',final.length,cuts.boot+' resamples · |Δ| ≥ '+effect,'Stratified bootstrap 2.0','Conditional expression robustness',()=>cohortBootstrap(r,hubs,outputs));
     }else needsHub('Bootstrap');
-      await step('Full-pipeline bootstrap feature selection',r.indices.length,cuts.fullBoot+' resamples · DEG → WGCNA → STRING → topology','Participant-stratified resampling','Internal selection stability',()=>cohortFullBootstrap(r,protocol,outputs));
+    const unit=r.design.repeated?'Stratified participant-block resampling':'Stratified sample resampling';
+    await step('Full-pipeline bootstrap feature selection',r.indices.length,cuts.fullBoot+' resamples · DEG → WGCNA → STRING → topology',unit,'Internal selection stability',()=>cohortFullBootstrap(r,protocol,outputs,final));
   }
   if(protocol.stars>=2||profile.groupGsva)await step('GSVA by original phenotype',r.indices.length+' samples',(r.design.repeated?scoreDesign(r).label:'Wilcoxon')+' · BH < '+cuts.gsvaQ,'Empirical GSVA','Phenotype-level function',()=>planGroupPathways(r,outputs));
   if(protocol.stars>=2||profile.pathways){
@@ -313,7 +314,7 @@ async function runResearchProtocol(id,profile,files){
   const {analysisVersions}=await analysisEngine();
   const software=await analysisVersions(r.method,audit.filter(row=>row[1]==='completed').map(row=>row[0]));
   if(profile.tumor&&outputs.compositionSignal){
-    notes.push({discussion:'Differences in immune or stromal markers suggest that hub expression and any classification performance may partly reflect cell-type composition or lineage abundance.'+(outputs.adjustment?' Within-tumor analyses adjusted for '+outputs.adjustment+', but residual confounding remains possible.':'')});
+    notes.push({discussion:'Differences in immune or stromal markers suggest that hub expression'+(outputs.validation?' and classification performance':'')+' may partly reflect cell-type composition or lineage abundance.'+(outputs.adjustment?' Within-tumor analyses adjusted for '+outputs.adjustment+', but residual confounding remains possible.':'')});
   }
   const loggedPackages=new Map(software.split(', ').map(line=>line.split(' ')));
   for(const record of audit){
