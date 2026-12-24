@@ -72,7 +72,7 @@
       if(personal){
         if(!frame.getAttribute('src')){
           const url=new URL(location.href);
-          url.search='?workspace=personal';
+          url.search='?workspace=personal&release='+encodeURIComponent(releaseQuery);
           url.hash='';
           frame.src=url.href;
         }

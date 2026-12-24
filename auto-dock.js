@@ -42,7 +42,7 @@ function pocketFromPdb(pdb,chain,accession,pocketCode){
   const atoms=structureAtoms(pdb.split('ENDMDL')[0]).filter(a=>a.chain===chain);
   const target=atoms.filter(a=>a.line.startsWith('ATOM'));
   if(new Set(target.map(a=>a.residue)).size<50)throw Error('Insufficient receptor coverage');
-  const exclude=new Set('HEM HEC HEA HEB HEO HEME FAD FMN NAD NAP NAI NDP NAP COA PLP SAM SAH GSH GSS ATP ADP AMP GDP GTP HOH WAT DOD GOL SO4 PEG EDO NAG BMA MAN FUC GLC GAL PGE PG4 FME MSE HEP MES TRS ACT PO4 MPD EPE BME DMS'.split(' '));
+  const exclude=new Set('BOG BNG BHG LDA LMT DDM DMU OG NG NGC C8E C10 C12 CHS P6G 1PE PE4 PE5 12P HEM HEC HEA HEB HEO FAD FMN NAD NAP NAI NDP COA PLP SAM SAH GSH GSS ATP ADP AMP GDP GTP HOH WAT DOD GOL SO4 PEG EDO NAG BMA MAN FUC GLC GAL PGE PG4 FME MSE HEP MES TRS ACT PO4 MPD EPE BME DMS'.split(' '));
   const bound=new Map();
   for(const atom of atoms){
     if(!atom.line.startsWith('HETATM')||exclude.has(atom.name)||(pocketCode&&atom.name!==pocketCode))continue;
@@ -293,7 +293,7 @@ png pocket.png, 2400, 1800, dpi=300, ray=1
   outputs.tsv('docking-QC',[['dataset','target','drug','PDB','chain','resolution_A','missing_REMARK465','CID','pocket_ligand','center_A','box_A','exhaustiveness','seed','budget','retrieved','read_at','top_pose_RMSD_A','min_RMSD_A','validation'],
     ...runs.map(({record:v,validation:t})=>[v.dataset,v.gene,v.drug,v.pdb,v.chain,v.resolution_A,v.missing_residues_REMARK465.join(', ')||'none reported',v.cid,v.residue,v.config.center.join(', '),v.config.box,v.config.exhaustiveness,v.config.seed,v.config.budget||'standard',v.pdbRetrieval,v.pdbRead,t.rmsd[0]??'NA',t.rmsd.length?Math.min(...t.rmsd):'NA',t.detail])]);
   const charts=runs.map(run=>({label:run.gene+' / '+run.drug,canvas:dockingContacts(run),pocket:pocketView(run)}));
-  const description=runs.map(x=>x.gene+' with '+x.drug+' ('+x.label+', resolution '+x.record.resolution_A+' Å, '+x.record.missing_residues_REMARK465.length+' missing residues reported for the chain, center '+x.center.join(', ')+' Å, best score '+x.best.toFixed(3)+' kcal/mol). '+x.validation.detail).join(' ');
+  const description=runs.map(x=>(x.validation.rmsd[0]==null?'Unvalidated pocket. ':x.validation.rmsd[0]>2?'Pocket QC failed (top-pose RMSD > 2 Å). Exclude this score from interpretation. ':'')+x.gene+' with '+x.drug+' ('+x.label+', resolution '+x.record.resolution_A+' Å, '+x.record.missing_residues_REMARK465.length+' missing residues reported for the chain, center '+x.center.join(', ')+' Å, best score '+x.best.toFixed(3)+' kcal/mol). '+x.validation.detail).join(' ');
   return {rows,charts,description,methods:'We investigated the user-selected '+(taxon===9606?'human':'mouse')+' receptor and ligand. Reviewed UniProt accessions were checked against the PDB chain. We centered a 24 Å cube on a bound organic ligand selected after excluding common additives and cofactors, contacting at least four chain residues within 5 Å. We removed waters, other chains and heteroatoms. Open Babel 3.1.1 prepared the rigid chain and a PubChem 3D conformer at nominal pH 7.4 with Gasteiger charges. Single-threaded AutoDock Vina 1.2.7 used seed 2026, exhaustiveness 8, up to nine modes and '+(budget?'100,000 evaluations per search.':'its standard search budget.')+' We redocked the native co-crystal ligand in the same box and evaluated heavy-atom RMSD by atom identity in the receptor frame without superposition or symmetry correction. All scores were exploratory.'};
 }
 
@@ -333,7 +333,7 @@ function dockingContacts({gene,drug,label,contacts,pose,best}){
 }
 
 // Orthographic projection of the top pose and its local environment.
-function pocketView({protein,pose,contacts,label,best}){
+function pocketView({protein,pose,contacts,label,best,validation}){
   const {canvas,ctx}=extraFigure('Predicted binding site',label);
   const residues=new Set(contacts.filter(([,d])=>d<5).map(([id])=>id));
   const neighbors=structureAtoms(protein).filter(a=>residues.has(a.residue));
@@ -366,7 +366,9 @@ function pocketView({protein,pose,contacts,label,best}){
   }
   draw(neighbors,false);draw(pose,true);
   ctx.fillStyle='#16354b';ctx.font='bold 34px Arial';ctx.textAlign='center';
-  ctx.fillText('Vina score   '+best.toFixed(2)+' kcal/mol   ·   exploratory',720,1290);
+  const qc=validation.rmsd[0];
+  const quality=qc==null?'no redocking validation':qc>2?'failed redocking QC':'exploratory';
+  ctx.fillText('Vina score   '+best.toFixed(2)+' kcal/mol   ·   '+quality,720,1290);
   ctx.font='27px Arial';
   ctx.fillText('Ligand carbon: orange    /    Pocket carbon: teal    /    O: red    /    N: blue',720,1350);
   return canvas;
