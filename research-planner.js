@@ -367,6 +367,8 @@ async function runResearchProtocol(id,profile,files){
       });
       panels.push({svg:vectorFile(canvas),png:canvas.toDataURL('image/png').split(',')[1]});
       layout.push([i+1,label,canvas.width,canvas.height,box.cx,box.cy,box.pageWidth,box.pageHeight,'yes',vectorScenes.get(canvas).adjustedLabels,box.tiles,box.gutter,box.edges,box.embeddedWidth,box.embeddedHeight]);
+      // The PNG and SVG above own this page now. Release the temporary bitmap.
+      canvas.width=0;
     }});
     const folder=$('exportFolderLabel').hidden?'':state.exportPrefix;
     const wordName=datasetFilename('Research-'+id+'-draft.docx');

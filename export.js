@@ -65,7 +65,9 @@ function showDownload(panel, file, translate=(zh,en)=>zh, {manual=false,label}={
   if(panel)panel.textContent=translate('已请求下载 '+file.name,'Download requested: '+file.name);
 }
 
-function tiff(canvas) {
+// Keep the synchronous TIFF writer usable without browser streams. For the
+// gallery, compress each RGB strip as soon as it is drawn, before retaining it.
+function tiff(canvas,compress=false) {
   const {width: w, height: h} = canvas;
   const rgba = canvas.getContext('2d').getImageData(0, 0, w, h).data;
   const tags = [[256,4,1,w],[257,4,1,h],[258,3,3,0],[259,3,1,1],[262,3,1,2],[273,4,1,0],[277,3,1,3],[278,4,1,h],[279,4,1,w*h*3],[282,5,1,0],[283,5,1,0],[284,3,1,1],[296,3,1,2]];
@@ -84,7 +86,19 @@ function tiff(canvas) {
   [6,14].forEach(i => {long(end+i,300);long(end+i+4,1);});
   const pixels = new Uint8Array(output,start);
   for (let i=0,k=0; i<rgba.length; i+=4) {pixels[k++]=rgba[i];pixels[k++]=rgba[i+1];pixels[k++]=rgba[i+2];}
-  return output;
+  if(!compress||typeof CompressionStream!=='function')return output;
+  async function encodeStrip(){
+    const stream=new Blob([pixels]).stream().pipeThrough(new CompressionStream('deflate'));
+    const strip=await new Response(stream).arrayBuffer();
+    if(strip.byteLength>=pixels.length)return output;
+    const header=output.slice(0,start);
+    const fields=new DataView(header);
+    const offset=id=>10+12*tags.findIndex(([tag])=>tag===id)+8;
+    fields.setUint16(offset(259),8,true); // TIFF Adobe Deflate
+    fields.setUint32(offset(279),strip.byteLength,true);
+    return new Blob([header,strip],{type:'image/tiff'});
+  }
+  return encodeStrip().catch(()=>output);
 }
 function pdf(canvas) {
   const jpeg = Uint8Array.from(atob(canvas.toDataURL('image/jpeg',.98).split(',')[1]), c => c.charCodeAt(0));
@@ -115,7 +129,7 @@ async function figureFile(canvas, type) {
   const name=canvas.dataset.exportName||canvas.id;
   const filename=/^(mr|coloc)[A-Z]/.test(name)?name+'.'+type:datasetFilename(name+'.'+type);
   if (type === 'svg') return new File([vectorFile(canvas)],filename,{type:'image/svg+xml'});
-  if (type === 'tiff') return new File([tiff(canvas)],filename,{type:'image/tiff'});
+  if (type === 'tiff') return new File([await tiff(canvas,true)],filename,{type:'image/tiff'});
   if (type === 'pdf') return new File([pdf(canvas)],filename,{type:'application/pdf'});
   const png = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
   if (!png) throw Error('PNG encoding failed');
@@ -234,6 +248,8 @@ async function docx(sections, figures, pageExport) {
     if(pageExport)pageExport(canvas,label,i,{members:panels.map(p=>p.canvas),offset,cx,cy,pageWidth,pageHeight,tiles,gutter,edges:'clear',embeddedWidth:raster.width,embeddedHeight:raster.height});
     const id=i+1,name='figure'+id+'.png';
     zip.file('word/media/'+name,raster.toDataURL('image/png').split(',')[1],{base64:true});
+    raster.width=0;
+    if(!pageExport)canvas.width=0;
     imageRels += part('rImage'+id,'image','media/'+name);
     body += paragraph(label,'Heading1',true)+`<w:p><w:pPr><w:keepLines/><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${id}" name="${xml(label)}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="${ns}/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImage${id}"/><a:srcRect l="0" t="0" r="0" b="0"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
   }
