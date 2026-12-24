@@ -169,11 +169,24 @@ function validateConformer(sdf,reference){
   const n=Number(lines[3].slice(0,3)),m=Number(lines[3].slice(3,6));
   if(!Number.isInteger(n)||!Number.isInteger(m)||n<6||n>300||m<n-1||lines.length<n+m+4)throw Error('Incomplete ligand file');
   const atoms=lines.slice(4,4+n);
-  const elements=atoms.map(line=>line.slice(31,34).trim());
+  const elements=[];
+  const coordinates=[];
+  for(const [index,line] of atoms.entries()){
+    const match=line.match(/^\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+([A-Za-z]{1,3})(\s.*)?$/);
+    if(!match)throw Error('Malformed SDF atom '+(index+1));
+    const raw=match[4];
+    const element=raw[0].toUpperCase()+raw.slice(1).toLowerCase();
+    elements.push(element);
+    const xyz=match.slice(1,4).map(Number);
+    if(!xyz.every(Number.isFinite))throw Error('Invalid ligand coordinates');
+    coordinates.push(xyz);
+    // CCD exports may use CL/BR. Keep V2000 spacing and stereochemical flags.
+    lines[index+4]=line.replace(/([A-Za-z]{1,3})(?=\s|$)/,element);
+  }
   const heavy=elements.filter(e=>e!=='H').length;
-  if(!elements.includes('C')||heavy<6||heavy>80||elements.some(e=>!['C','H','N','O','S','P','F','Cl','Br','I'].includes(e)))throw Error('Unsupported ligand size (6–80 heavy atoms) or elements');
-  const coordinates=atoms.map(line=>[0,10,20].map(j=>parseFloat(line.slice(j,j+10))));
-  if(!coordinates.flat().every(Number.isFinite))throw Error('Invalid ligand coordinates');
+  const unsupported=elements.filter(e=>!['C','H','N','O','S','P','F','Cl','Br','I'].includes(e));
+  if(unsupported.length)throw Error('Unsupported elements: '+[...new Set(unsupported)].join(', '));
+  if(!elements.includes('C')||heavy<6||heavy>80)throw Error('Expected an organic ligand with 6–80 heavy atoms. Count: '+heavy);
   if(reference){
     const z=coordinates.map(x=>x[2]);
     if(Math.max(...z)-Math.min(...z)<0.001)throw Error('Missing 3D geometry');
@@ -190,7 +203,7 @@ function validateConformer(sdf,reference){
   const seen=new Set([1]);
   for(const i of seen)for(const j of graph[i])seen.add(j);
   if(seen.size!==n)throw Error('Multiple components');
-  return {cid:reference?.cid||lines[0],heavy};
+  return {cid:reference?.cid||lines[0],heavy,sdf:lines.join('\n')};
 }
 
 async function resolveLigand(drug,cache){
@@ -202,7 +215,7 @@ async function resolveLigand(drug,cache){
       const url='https://files.rcsb.org/ligands/'+mode+'/'+ref.ccd+'_ideal.sdf';
       try{
         const sdf=await structureRequest(url);
-        return {...validateConformer(sdf,ref),sdf,url,source:'RCSB CCD '+ref.ccd+' ideal coordinates',name:ref.name,key:ref.key};
+        return {...validateConformer(sdf,ref),url,source:'RCSB CCD '+ref.ccd+' ideal coordinates',name:ref.name,key:ref.key};
       }catch(error){errors.push(error.message);}
     }
     throw Error('RCSB CCD '+ref.ccd+' · '+errors.join(' / '));
@@ -211,8 +224,8 @@ async function resolveLigand(drug,cache){
   const base='https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/';
   const cached=Object.hasOwn(cache.drugs,drug);
   const sdf=cached?cache.drugs[drug]:await structureRequest(base+route+encodeURIComponent(drug)+'/SDF?record_type=3d');
-  const {cid,heavy}=validateConformer(sdf);
-  return {cid,heavy,sdf,cached,source:'PubChem 3D conformer',url:base+'cid/'+cid+'/SDF?record_type=3d',name:drug};
+  const checked=validateConformer(sdf);
+  return {...checked,cached,source:'PubChem 3D conformer',url:base+'cid/'+checked.cid+'/SDF?record_type=3d',name:drug};
 }
 
 function runVina(config){
