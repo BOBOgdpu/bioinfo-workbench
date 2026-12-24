@@ -176,8 +176,10 @@ async function runPreranked(r,genes,criteria=null){
   advAdjust(reports);
   reports.sort((a,b)=>a.q-b.q||Math.abs(b.nes)-Math.abs(a.nes));
   const top=reports[0];
-  drawTopGsea(reports.slice(0,3),weights,criteria||{fdr:r.alpha});
-  const significant=reports.filter(t=>criteria?.strict?t.q<r.alpha:t.q<=r.alpha);
+  const passes=criteria?.strict ? t=>t.q<r.alpha : t=>t.q<=r.alpha;
+  const rule='BH FDR '+(criteria?.strict?'<':'≤')+' '+r.alpha;
+  drawTopGsea(reports.slice(0,3),weights,libraries[lib][0],byEffect,passes,rule);
+  const significant=reports.filter(passes);
   const towardsTest=significant.filter(t=>t.nes>0).length;
   const towardsRef=significant.length-towardsTest;
   const leading=significant.slice(0,2).map(t=>[t.name,fmt(t.nes),fmt(t.q)]);
@@ -191,13 +193,12 @@ async function runPreranked(r,genes,criteria=null){
       (leading.length?`Enrichment favored ${r.test} for ${towardsTest} sets and ${r.ref} for ${towardsRef}. The leading sets included ${leadingEn}.`:`The top set, ${top.name}, had FDR ${fmt(top.q)}.`)],
     next:['导出核心富集基因，核对候选基因表达，或与 WGCNA 模块取交集。','Export leading-edge genes and inspect expression or intersect with WGCNA modules.']};
 }
-function drawTopGsea(pathways,weights,criteria){
-  const ctx=frame('gseaAdvancedPlot','Preranked GSEA',
+function drawTopGsea(pathways,weights,library,byEffect,passes,rule){
+  const ctx=frame('gseaAdvancedPlot','Preranked GSEA · '+library,
     `Top ${pathways.length} pathways · BH FDR ascending, then absolute NES descending`);
   const left=165,right=1300,gap=366;
   const x=i=>left+(right-left)*i/Math.max(1,weights.length-1);
   const palette=['#176c83','#78519a','#b35345'];
-  const rule=criteria.fdr?'BH FDR ≤ '+criteria.fdr:'|NES| > '+criteria.nes+' and P < '+criteria.gseaP;
   for(const [index,pathway] of pathways.entries()){
     const color=palette[index], top=190+index*gap;
     const hits=new Set(pathway.hits), miss=1/(weights.length-pathway.k);
@@ -207,7 +208,7 @@ function drawTopGsea(pathways,weights,criteria){
     const y=value=>top+152-value*99;
     ctx.fillStyle='#182a47';ctx.textAlign='center';ctx.font='bold 29px Arial';
     ctx.fillText(`${index+1}. ${pathway.name}`,(left+right)/2,top-13,right-left);
-    const pass=criteria.fdr?pathway.q<=criteria.fdr:Math.abs(pathway.nes)>criteria.nes&&pathway.p<criteria.gseaP;
+    const pass=passes(pathway);
     ctx.font='23px Arial';
     ctx.fillText('NES '+fmt(pathway.nes)+'   ·   P '+fmt(pathway.p)+'   ·   BH FDR '+fmt(pathway.q)+(pass?'   ✓ ': '   × ')+rule,(left+right)/2,top+18,right-left);
     ctx.fillStyle='#f6f9fc';ctx.fillRect(left,top+43,right-left,215);
@@ -221,7 +222,12 @@ function drawTopGsea(pathways,weights,criteria){
     for(const i of pathway.hits)ctx.fillRect(x(i),top+269,2,23);
   }
   ctx.fillStyle='#182a47';ctx.textAlign='center';ctx.font='27px Arial';
-  ctx.fillText(criteria.metric==='fc'?'Genes ranked by log₂FC  →':'Genes ranked by signed −log₁₀(P)  →',720,1330);
+  ctx.fillText(byEffect?'Genes ranked by log₂FC  →':'Genes ranked by signed −log₁₀(P)  →',720,1330);
+  ctx.save();
+  ctx.translate(62,342+(pathways.length-1)*gap/2);
+  ctx.rotate(-Math.PI/2);
+  ctx.fillText('Running enrichment score',0,0);
+  ctx.restore();
   ctx.textAlign='left';
 }
 function rankedCandidates(genes,limit){
@@ -439,13 +445,19 @@ function drawTfNetwork(ranked,selected,fullEdgeCount,links,canvas='tfAdvancedPlo
   const ctx=frame(canvas,prediction?'TF–Hub computational prediction':'TF–target regulatory network',`Human TRRUST · ${edges.length} of ${fullEdgeCount} curated links shown`);
   const loc=(i,n)=>n===1?730:260+i*(930/(n-1));
   const targetY=new Map(targets.map(([gene],i)=>[gene,loc(i,targets.length)]));
+  // Give each incoming link a separate endpoint so an unannotated link cannot
+  // inherit the arrowhead or repression bar of another regulator.
+  const endSpan=Math.min(56,620/Math.max(1,targets.length-1));
   ctx.fillStyle='#f0f7fa';ctx.fillRect(85,228,360,1011);
   ctx.fillStyle='#f7f4fa';ctx.fillRect(995,228,360,1011);
   ctx.font='bold 31px Arial';ctx.fillStyle='#233853';
   ctx.fillText('Transcription factors',101,195);ctx.fillText('Candidate targets',1012,195);
   for(const {i,factor,target} of edges){
     const mode=regulatoryMode(links.get(factor+'|'+target));
-    regulatoryStroke(ctx,mode,410,loc(i,leads.length),989,targetY.get(target));
+    const incoming=degree.get(target);
+    const step=Math.min(24,endSpan/Math.max(1,incoming.length-1));
+    const offset=(incoming.indexOf(i)-(incoming.length-1)/2)*step;
+    regulatoryStroke(ctx,mode,410,loc(i,leads.length),989,targetY.get(target)+offset);
   }
   leads.forEach(([factor,members],i)=>{
     const y=loc(i,leads.length);

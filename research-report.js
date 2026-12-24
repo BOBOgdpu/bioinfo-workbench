@@ -99,7 +99,7 @@ async function markerAudit(hubs,outputs){
   const matches=hubs.filter(g=>markers.has(g));
   outputs.tsv('Hub-lineage-markers',[['gene','human_MCP_counter_markers','scope'],...hubs.map(g=>[g,[...markers.get(g)||[]].join('|'),'immune and stromal populations only'])]);
   outputs.compositionSignal||=matches.length>0;
-  outputs.notes.push({references:['immune'],supplement:true,methods:'We checked the selected hubs against human MCP-counter immune and stromal marker sets.',
+  outputs.notes.push({references:['immune'],supplement:true,label:'Immune and stromal marker overlap',methods:'We checked the selected hubs against human MCP-counter immune and stromal marker sets.',
     results:matches.length+' of '+hubs.length+' hubs matched these markers'+(matches.length?' ('+matches.join(', ')+')':'')+'. This limited marker panel can omit functional immune genes. Zero matches cannot exclude immune or cytotoxic function, lineage differences or effects of cell composition.'});
 }
 
@@ -108,13 +108,20 @@ function addProtocolResults(notes,methods,results,figure,cite){
   const supplemental=[];
   const names={
     de:'Differential expression and pathway context',immune:'Immune microenvironment',
-    network:'WGCNA and hub selection',functional:'Internal stability and pathway associations',optional:'Exploratory analyses',
-    model:'Model performance',exploration:'Immune associations, TF activity and drug exploration'
+    network:'WGCNA and hub selection',functional:notes.some(entry=>entry.plotName==='bootstrap')?'Internal stability and pathway associations':'Pathway associations',
+    model:'Model performance',exploration:'Immune associations, TF activity and drug exploration',optional:'Exploratory analyses'
   };
-  let links=new Set();
-  for(const entry of notes){
+  // Number figures in manuscript order, even when annotation runs before validation.
+  const sections=Object.keys(names);
+  const order=entry=>sections.indexOf(entry.section||'de');
+  const links=new Set();
+  let currentSection;
+  for(const entry of [...notes].sort((a,b)=>order(a)-order(b))){
     if(entry.overview||entry.plotName==='Study-workflow')continue;
     if(entry.plotName==='CV-weights'&&!notes.some(note=>note.plotName==='CV-ROC'))continue;
+    const section=entry.section||'de';
+    if(section!==currentSection)links.clear();
+    currentSection=section;
     if(entry.figure)links.add(figure(entry.figure,entry.caption,entry.group));
     const citations=(entry.references||[]).map(cite).join(' ');
     const method=entry.methods?entry.methods+(citations?' '+citations:''):'';
@@ -127,7 +134,6 @@ function addProtocolResults(notes,methods,results,figure,cite){
       if(entry.discussion)supplemental.push(entry.discussion);
       continue;
     }
-    const section=entry.section||'de';
     if(!groups.has(section))groups.set(section,{methods:[],results:[]});
     const group=groups.get(section);
     if(method)group.methods.push(method);

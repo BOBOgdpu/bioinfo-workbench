@@ -362,7 +362,7 @@ async function runResearchProtocol(id,profile,files){
       // Retain full-resolution composites separately from the compact Word images.
       const figureId=label.split(' ')[1];
       box.members.forEach((member,j)=>{
-        const letter=box.members.length>1?figurePanelLetter(box.offset+j):'';
+        const letter=box.members.length>1||box.offset>0?figurePanelLetter(box.offset+j):'';
         panelLabels.set(member,figureId+letter);
       });
       panels.push({svg:vectorFile(canvas),png:canvas.toDataURL('image/png').split(',')[1]});

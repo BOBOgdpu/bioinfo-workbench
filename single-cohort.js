@@ -484,7 +484,7 @@ async function cohortAssociation(r,hubs,immune,estimate,profile,outputs){
   outputs.adjustment=control;
   const passing=tests.filter(x=>x.pass).length;
   const heading=usePurity?'Purity-adjusted hub–immune associations':profile.tumor?'Admixture-adjusted hub–immune associations':'Group-adjusted hub–immune associations';
-  const figure=effectPlot(heading,'Partial Spearman   ·   '+control+'   ·   n = '+indices.length+'   ·   '+passing+'/'+tests.length+' pass |ρ| > '+rho+' and BH P < '+immP,tests.slice().sort((a,b)=>Number(b.pass)-Number(a.pass)||a.q-b.q||a.p-b.p).map(x=>({...x,label:x.gene+' · '+x.cell})),'Partial Spearman ρ');
+  const figure=effectPlot(heading,'Partial Spearman   ·   '+control+'   ·   n = '+indices.length+'   ·   '+passing+'/'+tests.length+' pass |ρ| > '+rho+' and BH P < '+immP,tests.slice().sort((a,b)=>Number(b.pass)-Number(a.pass)||a.q-b.q||a.p-b.p).map(x=>({...x,label:x.gene+' · '+x.cell.replaceAll('.',' ')})),'Partial Spearman ρ');
   await outputs.figure(figure,'immune-correlations','Partial Spearman estimates adjusted for '+control+' (n = '+indices.length+'). Only adjusted coefficients are plotted, up to 14 pairs ranked by eligibility, adjusted P and nominal P. '+(passing?'Asterisks require both |ρ| > '+rho+' and adjusted-model BH P < '+immP+'.':'No pair met both thresholds.'));
   const lead=tests.slice().sort((a,b)=>Math.abs(b.value)-Math.abs(a.value))[0];
   const summary=passing+'/'+tests.length+' pairs met both criteria after adjustment for '+control+'.'+(passing?'':' No association was detected under the prespecified criteria. Power was limited and unadjusted correlations may reflect cell composition.');
@@ -503,8 +503,18 @@ async function cohortGsea(r,genes,library,outputs){
   outputs.tsv('GSEA-'+library,report.rows);
   if(library==='hallmark')outputs.tsv('GSEA-ranking',report.extra);
   await outputs.figure($('gseaAdvancedPlot'),'GSEA-'+library,report.caption+' '+libraries[library][0]+'; BH adjustment within this library.');
-  outputs.notes.push({references:[library==='reactome'?'enrichr':library==='kegg'?'kegg':'hallmark','bh'],methods:report.method,results:hits.length+' of '+rows.length+' '+libraries[library][0]+' sets met BH < '+cutoff+'. '+report.summary[1],discussion:'Random gene-set permutation results complement threshold-based overrepresentation; they are associations in the ranked expression contrast.'});
-  if(library==='reactome')outputs.resources?.('Reactome 2022','Enrichr library: https://maayanlab.cloud/Enrichr/geneSetLibrary?mode=text&libraryName=Reactome_2022','2022');
+  // Describe the shared method once, listing only libraries that actually ran.
+  if(!outputs.gseaMethod){
+    outputs.gseaMethod={libraries:[],references:['gsea','bh'],
+      discussion:'The ranked enrichment tests assess coordinated shifts across the expression contrast and complement enrichment tests on thresholded genes.'};
+    outputs.notes.push(outputs.gseaMethod);
+  }
+  const method=outputs.gseaMethod;
+  method.libraries.push(libraries[library][0]);
+  method.references.push(library==='reactome'?'enrichr':library);
+  method.methods='We ranked '+size(genes.length)+' mapped genes by signed −log₁₀ nominal P for preranked GSEA ('+method.libraries.join(', ')+'). We tested sets of 15–500 mapped genes against 999 random sets per size (seed 2026), normalized enrichment scores by sign and applied BH correction separately within each library.';
+  outputs.notes.push({results:libraries[library][0]+' GSEA. '+report.summary[1]});
+  if(library==='reactome')outputs.resources?.('Reactome 2022','Enrichr library: https://maayanlab.cloud/Enrichr/geneSetLibrary?mode=text&libraryName=Reactome_2022');
   return {summary:hits.length+'/'+rows.length+' sets passed BH < '+cutoff,brief:hits.length+'/'+rows.length+' pathways'};
 }
 
@@ -566,12 +576,15 @@ async function cohortCollinearity(r,ranking,outputs){
       const rho=pearson(ranks[i],ranks[j]);correlations.push(Math.abs(rho));pairs.push([scope,rows[i].name,rows[j].name,rho]);
     }
     rows.forEach((x,i)=>vifs.push([scope,x.name,vif[i]]));
-    summaries.push([scope,rows.length,correlations.length?Math.max(...correlations):'NA',vif.every(Number.isFinite)?Math.max(...vif):'singular',rows.map(x=>x.name).join(';')]);
+    summaries.push([scope,rows.length,correlations.length?Math.max(...correlations):'NA',!vif.length?'NA':vif.every(Number.isFinite)?Math.max(...vif):'singular',rows.map(x=>x.name).join(';')]);
   }
   outputs.tsv('Hub-collinearity',pairs);outputs.tsv('Hub-VIF',vifs);outputs.tsv('Hub-cap-sensitivity',summaries);
-  const summary=summaries.slice(1).map(x=>x[0]+': '+x[1]+' genes, max |ρ| '+(Number.isFinite(x[2])?x[2].toFixed(3):x[2])+', max VIF '+(Number.isFinite(x[3])?x[3].toFixed(2):x[3])).join('; ');
+  const scopeNames={all_strict:'Strict intersection',top10:'Top 10 cap',retained:'Retained panel'};
+  const vifLabel=value=>Number.isFinite(value)?value.toFixed(2):value;
+  const summary=summaries.slice(1).map(x=>scopeNames[x[0]]+': '+x[1]+' genes, max |ρ| '+(Number.isFinite(x[2])?x[2].toFixed(3):x[2])+', max VIF '+vifLabel(x[3])).join('; ');
+  const brief=ranking.intersection.length+' strict · '+ranking.selected.length+' retained · max VIF '+vifLabel(summaries[3][3]);
   outputs.notes.push({methods:'We assessed descriptive Spearman pairwise correlations and variance inflation factors from the inverse Pearson correlation matrix for all strict-intersection genes, the first 10 by rank sum and the retained modeling panel. Singular designs were marked rather than regularized.',results:summary+'. The feature cap did not change the strict intersection.',discussion:'The comparison describes full-cohort collinearity and panel size sensitivity. It does not evaluate out-of-fold predictive performance of alternative panel caps.'});
-  return {summary};
+  return {summary,brief};
 }
 
 async function cohortFocusedPhenotype(r,signature,outputs){

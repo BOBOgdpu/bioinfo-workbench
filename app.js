@@ -897,14 +897,15 @@ function drawOra(o,canvas,alpha){
   }
   terms.forEach((t,i)=>{
     const y=top+(i+.5)*(bottom-top)/terms.length,point=x(score(t.q));
-    const color=t.q<=alpha?style.significant:style.other;
+    const pass=o.strict?t.q<alpha:t.q<=alpha;
+    const color=pass?style.significant:style.other;
     ctx.fillStyle='#182a47';ctx.textAlign='right';ctx.fillText(t.name,left-26,y+8,left-95);
     ctx.strokeStyle=color;ctx.globalAlpha=.52;ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(point,y);ctx.stroke();
     ctx.globalAlpha=1;ctx.beginPath();ctx.arc(point,y,6+(style.radius-6)*Math.sqrt(t.overlap.length/maxHits),0,Math.PI*2);
     ctx.fillStyle=color;ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();
   });
   ctx.fillStyle='#182a47';ctx.textAlign='center';ctx.font='bold 27px Arial';ctx.fillText('−log₁₀(FDR)',(left+right)/2,1303);
-  ctx.font='23px Arial';ctx.fillText('Dot size: overlapping genes   ·   FDR cutoff: '+alpha,(left+right)/2,1350);
+  ctx.font='23px Arial';ctx.fillText('Dot size: overlapping genes   ·   FDR '+(o.strict?'< ':'≤ ')+alpha,(left+right)/2,1350);
 }
 $('downloadOra').onclick=()=>saveTsv('downloadOra',[['term','size','overlap','p_value','FDR','genes'],...state.ora.terms.map(t=>[t.name,t.size,t.overlap.length,t.p,t.q,t.overlap.join(';')])],state.ora.key+'.tsv');
 
@@ -1192,8 +1193,11 @@ async function buildManuscript({download=true,pageExport}={}){
     result.push(`The posterior probability for a shared signal was ${fmt(row[2])} across ${row[3]} matched variants (${name}).`);
   }
   figures.sort((a,b)=>Number(a.supplement)-Number(b.supplement));
-  const figs=figures.map(({number,panels})=>'Figure '+number+'. '+(panels.length===1?panels[0].legend:
-    panels.map(({legend},i)=>'('+figurePanelLetter(i)+') '+legend).join(' ')));
+  const figs=figurePages(figures).map(({label,panels,offset})=>{
+    const text=panels.length===1&&!offset?panels[0].legend:
+      panels.map(({legend},i)=>'('+figurePanelLetter(offset+i)+') '+legend).join(' ');
+    return label+'. '+text;
+  });
   const discussion=[...(state.planNotes||[]).flatMap(entry=>entry.discussion&&!entry.supplement?[entry.discussion]:[]),...personalDiscussion];
   if(state.tcga)discussion.push('At low or zero TPM, the choice of pseudocount can materially affect the log2(TPM + 1) contrast.');
   discussion.push(clinical.limitation);

@@ -52,7 +52,8 @@ function effectPlot(title,subtitle,rows,axis,counts=false) {
   const {canvas,ctx}=planCanvas(title,subtitle);
   const visible=rows.slice(0,14);
   const frequency=counts==='frequency';
-  const limit=frequency?1:Math.max(.001,...visible.flatMap(row=>[Math.abs(row.low??row.value),Math.abs(row.high??row.value)]))*1.08;
+  const maxValue=Math.max(.001,...visible.flatMap(row=>[Math.abs(row.low??row.value),Math.abs(row.high??row.value)]));
+  const limit=frequency?1:counts?2*Math.ceil(maxValue/2):maxValue*1.08;
   const x=v=>counts?592+v*600/limit:892+v*300/limit;
   ctx.lineWidth=2;
   ctx.textAlign='center';
@@ -72,7 +73,15 @@ function effectPlot(title,subtitle,rows,axis,counts=false) {
     const y=720+(i-(visible.length-1)/2)*spacing;
     ctx.fillStyle='#1f405a';
     ctx.font='bold 27px Arial';
-    ctx.fillText(label,560,y+10,498);
+    // Keep long pathway names readable at the width of a two-panel manuscript row.
+    if(ctx.measureText(label).width>510 && label.includes(' ')){
+      const middle=Math.floor(label.length/2);
+      const before=label.lastIndexOf(' ',middle),after=label.indexOf(' ',middle);
+      const split=before<0||after>=0&&after-middle<middle-before?after:before;
+      ctx.font='bold 24px Arial';
+      ctx.fillText(label.slice(0,split).trim(),560,y-5,498);
+      ctx.fillText(label.slice(split+1).trim(),560,y+22,498);
+    }else ctx.fillText(label,560,y+10,498);
     ctx.font='26px Arial';
     ctx.fillText(value.toFixed(counts&&!frequency?0:3)+(pass?' *':''),1368,y+10);
     ctx.fillStyle=counts?'#087d84':(pass||highlight)?(value>0?'#b84664':'#157982'):'#8ca5b9';

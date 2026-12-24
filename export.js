@@ -128,11 +128,20 @@ function figurePanelLetter(index){
   for(let n=index+1;n>0;n=Math.floor((n-1)/26))name=String.fromCharCode(65+(n-1)%26)+name;
   return name;
 }
+// Use identical page boundaries for captions, embedded images and the export index.
+function figurePages(figures){
+  return figures.flatMap(({panels,number},i)=>
+    Array.from({length:Math.ceil(panels.length/4)},(_,page)=>({
+      panels:panels.slice(page*4,page*4+4),offset:page*4,
+      label:'Figure '+(number??i+1)+(page?' (continued)':'')
+    })));
+}
 // Every page is flattened as one image. Fit each source inside its own
 // rectangle, including a white margin for labels, even on single-panel pages.
 function composeFigurePage(panels,offset=0){
   const single=panels.length===1;
-  const canvas=document.createElement('canvas'),tile=1440,pad=84,gap=64,heading=single?0:68;
+  const labeled=!single||offset>0;
+  const canvas=document.createElement('canvas'),tile=1440,pad=84,gap=64,heading=labeled?68:0;
   const cols=single?1:2,rows=Math.ceil(panels.length/cols);
   const cellWidth=single?panels[0].canvas.width:tile;
   const cellHeight=single?panels[0].canvas.height:tile;
@@ -158,7 +167,7 @@ function composeFigurePage(panels,offset=0){
     if(boxes.some(b=>tx<b.right&&tx+w>b.left&&ty<b.bottom&&ty+h>b.top))
       throw Error('Overlapping figure panels.');
     boxes.push({left:tx,top:ty,right:tx+w,bottom:ty+h});
-    if(!single){
+    if(labeled){
       const letter=figurePanelLetter(offset+i);
       ctx.fillStyle='#16283e';ctx.font='bold 54px Arial';ctx.fillText(letter,tx+12,y+49);
       scene.nodes.push('<text x="'+(tx+12)+'" y="'+(y+49)+'" font-size="54" font-weight="bold" fill="#16283e">'+letter+'</text>');
@@ -198,20 +207,22 @@ async function docx(sections, figures, pageExport) {
   const type = ns+'/officeDocument/2006/relationships';
   const part = (id,name,target) => `<Relationship Id="${id}" Type="${type}/${name}" Target="${target}"/>`;
   const rels = contents => `<Relationships xmlns="${relationship}">${contents}</Relationships>`;
-  zip.file('[Content_Types].xml',`<Types xmlns="${ns}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`);
+  zip.file('[Content_Types].xml',`<Types xmlns="${ns}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>`);
   zip.file('_rels/.rels',rels(part('rId1','officeDocument','word/document.xml')));
   const wordNS=ns+'/wordprocessingml/2006/main';
+  zip.file('word/footer.xml',`<w:ftr xmlns:w="${wordNS}"><w:p>
+    <w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>
+    <w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
+    <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r>
+    <w:r><w:fldChar w:fldCharType="end"/></w:r>
+  </w:p></w:ftr>`);
   const style=(id,name,properties,runs='')=>`<w:style w:type="paragraph" w:styleId="${id}"${id==='Normal'?' w:default="1"':''}><w:name w:val="${name}"/>${id==='Normal'?'':'<w:basedOn w:val="Normal"/><w:next w:val="Normal"/>'}<w:pPr>${properties}</w:pPr><w:rPr>${runs}</w:rPr></w:style>`;
   zip.file('word/styles.xml',`<w:styles xmlns:w="${wordNS}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault></w:docDefaults>${style('Normal','Normal','<w:widowControl/><w:spacing w:after="120" w:line="360" w:lineRule="auto"/>')}${style('Title','Title','<w:keepNext/><w:spacing w:after="280"/>','<w:b/><w:sz w:val="36"/>')}${style('Heading1','heading 1','<w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/>','<w:b/><w:sz w:val="26"/>')}${style('Heading2','heading 2','<w:keepNext/><w:spacing w:before="180" w:after="80"/><w:outlineLvl w:val="1"/>','<w:b/><w:sz w:val="22"/>')}${style('Reference','Reference','<w:keepLines/><w:ind w:left="360" w:hanging="360"/><w:spacing w:after="100"/>')}${style('Caption','Caption','<w:keepLines/><w:spacing w:before="120" w:after="160"/>','<w:sz w:val="20"/>')}</w:styles>`);
-  const paragraph=(value,styleId='Normal')=>`<w:p><w:pPr><w:pStyle w:val="${styleId}"/></w:pPr><w:r><w:t xml:space="preserve">${xml(value)}</w:t></w:r></w:p>`;
+  const paragraph=(value,styleId='Normal',breakBefore=false)=>`<w:p><w:pPr><w:pStyle w:val="${styleId}"/>${breakBefore?'<w:pageBreakBefore/>':''}</w:pPr><w:r><w:t xml:space="preserve">${xml(value)}</w:t></w:r></w:p>`;
   let body=sections.map(([title,...lines],i)=>paragraph(title,i===0?'Title':'Heading1')+
     lines.map(line=>line?.heading?paragraph(line.heading,'Heading2'):paragraph(line,title==='References'?'Reference':title==='Figure Legends'?'Caption':'Normal')).join('')).join('');
-  let imageRels=part('rStyles','styles','styles.xml');
-  const pages=figures.flatMap(({panels,number},i)=>
-    Array.from({length:Math.ceil(panels.length/4)},(_,page)=>({
-      panels:panels.slice(page*4,page*4+4),offset:page*4,
-      label:'Figure '+(number??i+1)+(page?' (continued)':'')
-    })));
+  let imageRels=part('rStyles','styles','styles.xml')+part('rFooter','footer','footer.xml');
+  const pages=figurePages(figures);
   for (const [i, {panels,offset,label}] of pages.entries()) {
     const {canvas,tiles,gutter}=composeFigurePage(panels,offset);
     const raster=wordRaster(canvas,label);
@@ -224,10 +235,10 @@ async function docx(sections, figures, pageExport) {
     const id=i+1,name='figure'+id+'.png';
     zip.file('word/media/'+name,raster.toDataURL('image/png').split(',')[1],{base64:true});
     imageRels += part('rImage'+id,'image','media/'+name);
-    body += paragraph(label,'Heading1').replace('<w:pPr>','<w:pPr><w:pageBreakBefore/>')+`<w:p><w:pPr><w:keepLines/><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${id}" name="${xml(label)}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="${ns}/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImage${id}"/><a:srcRect l="0" t="0" r="0" b="0"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    body += paragraph(label,'Heading1',true)+`<w:p><w:pPr><w:keepLines/><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${id}" name="${xml(label)}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="${ns}/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImage${id}"/><a:srcRect l="0" t="0" r="0" b="0"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
   }
   zip.file('word/_rels/document.xml.rels',rels(imageRels));
-  zip.file('word/document.xml',`<w:document xmlns:w="${ns}/wordprocessingml/2006/main" xmlns:r="${type}" xmlns:a="${ns}/drawingml/2006/main" xmlns:pic="${ns}/drawingml/2006/picture" xmlns:wp="${ns}/drawingml/2006/wordprocessingDrawing"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/></w:sectPr></w:body></w:document>`);
+  zip.file('word/document.xml',`<w:document xmlns:w="${ns}/wordprocessingml/2006/main" xmlns:r="${type}" xmlns:a="${ns}/drawingml/2006/main" xmlns:pic="${ns}/drawingml/2006/picture" xmlns:wp="${ns}/drawingml/2006/wordprocessingDrawing"><w:body>${body}<w:sectPr><w:footerReference w:type="default" r:id="rFooter"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440" w:footer="720"/></w:sectPr></w:body></w:document>`);
   return zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE'});
 }
 if (typeof module !== 'undefined') module.exports = {tiff,pdf,docx};

@@ -78,6 +78,7 @@ async function differentialPathways(genes,library,outputs){
   const [label,path]=libraries[library];
   const result=overrepresentation(genes,await response(path).then(res=>res.text()),'all');
   result.library=library;
+  result.strict=true;
   const {size,count,terms}=result,cut=outputs.cuts.oraQ;
   outputs.tsv('DEG-'+library,[['term','measured_size','overlap','p','padj','genes'],
     ...terms.map(t=>[t.name,t.size,t.overlap.length,t.p,t.q,t.overlap.join(';')])]);
@@ -228,7 +229,7 @@ function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
     const c=r.cohort,cv=outputs.validation;
     const items=[
       ['Samples',r.ref+' (n='+r.nA+') vs '+r.test+' (n='+r.nB+')'],
-      ['Quality control',c.sourceN+' input · '+c.excluded+' excluded · '+c.paired+' paired · '+r.flagSummary],
+      ['Quality control',c.sourceN+' input · '+c.excluded+' excluded · '+c.paired+' paired · '+flagged+' PCA flags'],
       [r.method+' · BH P '+r.operator+' '+r.alpha+' · |log₂FC| ≥ '+r.effect,mapping.n+' DEGs · '+mapping.up+' up · '+mapping.down+' down'],
       ...context.map(([label,key])=>[label,highlights.get(key)]),
       ['WGCNA ∩ DEG',highlights.get('WGCNA module ∩ DEG')||'Unavailable'],

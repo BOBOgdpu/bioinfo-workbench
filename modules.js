@@ -289,7 +289,7 @@ function drawModuleTrait(net,r){
   const ctx=frame('networkTrait','Module–group correlation',`Reference: ${r.ref} (0) · Comparison: ${r.test} (1) · n = ${r.indices.length}`);
   const step=Math.min(170,920/shown.length);
   const width=showPairs?540:970,left=showPairs?230:330;
-  const columnLabels=[type+' · '+method];
+  const columnLabels=[method==='Pearson'?type:type+' · '+method];
   if(showPairs)columnLabels.push('Within-patient r · '+r.design.paired+' pairs');
   ctx.textAlign='center';
   ctx.font='bold 27px Arial';
@@ -349,11 +349,15 @@ function drawNetworkFigures(net,files,assignments,r,publish=true){
         heat.fillRect(left+j*w,y,w+.2,h-2);
       });
     });
-    [[-2,'#3569b6'],[0,'#f7f7f7'],[2,'#bb485d']].forEach(([z,color],i)=>{
-      const x=480+i*180;
-      heat.fillStyle=color;heat.fillRect(x,1250,180,28);
-      heat.fillStyle='#182a47';heat.font='25px Arial';heat.fillText(String(z),x+75,1317);
-    });
+    const scale=heat.createLinearGradient(480,0,1020,0);
+    scale.addColorStop(0,'#3569b6');
+    scale.addColorStop(.5,'#f7f7f7');
+    scale.addColorStop(1,'#bb485d');
+    heat.fillStyle=scale;
+    heat.fillRect(480,1250,540,28);
+    heat.fillStyle='#182a47';heat.font='25px Arial';heat.textAlign='center';
+    ['−2','0','+2'].forEach((tick,i)=>heat.fillText(tick,480+i*270,1317));
+    heat.fillText('Within-module Z-score',750,1360);
   }
   if(publish)$('networkFigures').hidden=false;
 }
