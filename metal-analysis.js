@@ -75,7 +75,7 @@ function metalPlot(symbol,ion,screen) {
   const {pdb,chains,sites,observed,donorCount} = screen;
   const shown = sites[0] || observed[0];
   const {canvas,ctx} = extraFigure('Metal coordination  ·  '+symbol+' / '+ion,
-    'PDB '+pdb+'    ·    Chains '+chains.join(', ')+'    ·    '+donorCount+' eligible atoms    ·    '+sites.length+' predictions    ·    '+observed.length+' deposited ions');
+    'PDB '+pdb+'    ·    Chains '+chains.join(', ')+'    ·    '+donorCount+' eligible atoms    ·    Predictions: '+sites.length+'    ·    Deposited ions: '+observed.length);
   function label(value,x,y,size,color='#20354e',width=1260) {
     ctx.fillStyle=color;
     ctx.font=(size>32?'bold ':'')+size+'px Arial';
@@ -170,11 +170,16 @@ async function metalEvidence(input,ion,taxon,pdb,outputs) {
     observed.length?'Contacts of the first deposited ion (up to six nearest atoms). The oxidation state was not inferred.':'No compatible placement in the screened structure.';
   await outputs.figure(metalPlot(symbol,ion,screen),'metal-coordination',caption);
   const source=symbol+' ('+accession+', taxon '+taxon+'), PDB '+screen.pdb+', chains '+chains.join(', ')+(resolution?', '+resolution+' Å':'');
-  const results=source+'. '+donorCount+' eligible donor atoms yielded '+sites.length+' candidate positions for '+ion+
-    ' ('+n+' complete and '+(sites.length-n)+' partial under the selected geometry). The deposited structure contained '+observed.length+' ions of the requested element near protein donors.';
+  const first=sites[0]||observed[0];
+  const contacts=first?.donors.slice(0,6).map(d=>d.atom.residue+' '+d.atom.atom+' ('+d.distance.toFixed(2)+' Å)').join(', ');
+  const results=source+'. Eligible donor atoms: '+donorCount+'. Candidate positions for '+ion+': '+sites.length+
+    ' ('+n+' complete, '+(sites.length-n)+' partial). Deposited ions of this element near protein donors: '+observed.length+'.'+
+    (first?' Contacts for '+(sites.length?'candidate 1':'deposited ion 1')+': '+contacts+'.':'');
   const summary=lng(source+'。共 '+sites.length+' 个候选位置，其中 '+n+' 个符合完整几何，'+(sites.length-n)+' 个仅有部分配位。结构中另有 '+observed.length+' 个靠近蛋白供体的同元素离子。',results);
+  const model=ion==='Cu+'?'linear, trigonal planar or tetrahedral':ion==='Cu2+'?'square-planar equatorial':'tetrahedral';
+  const cites=screen.references.map((_,i)=>'['+(i+1)+']').join(' ');
   outputs.notes.push({references:screen.references,
-    methods:screen.methods+' Search parameters and coordinates are provided in the accompanying archive.',
-    results,discussion:'These are rigid-structure hypotheses. Partial contacts alone cannot establish a metal-binding site. Check the biological assembly, alternative conformations and ligand chemistry before interpretation.'});
+    methods:'We searched a rigid, water-stripped PDB model for '+ion+' centers near pairs of side-chain donors on UniProt-matched chains. The heuristic screen required '+model+' geometry (distance tolerance 0.30 Å, angle tolerance 25°) and excluded steric clashes. Deposited ions were assessed separately. See the accompanying parameters.json for the complete rules and the following references for coordination chemistry '+cites+'.',
+    results,discussion:'A single structure and partial contacts cannot establish binding or affinity. Solvation, redox chemistry and receptor relaxation remain unresolved.'});
   return {summary,parameters:screen.parameters};
 }

@@ -141,9 +141,10 @@ async function cohortBootstrap(r,hubs,outputs){
     rows.map(x=>({...x,label:x.name+'   '+(100*x.frequency).toFixed(1)+'%',value:x.original,highlight:x.low*x.high>0})),'Mean difference on the log₂ scale');
   await outputs.figure(canvas,'bootstrap','Hub expression differences with 95% bootstrap percentile intervals. Color indicates intervals excluding zero.');
   const summary=rows.map(x=>x.name+' '+(x.frequency*100).toFixed(1)+'%').join(', ');
-  outputs.notes.push({methods:(r.design.repeated?'We resampled participant blocks with replacement within strata defined by tissue availability (both groups or either alone) ':'Within each group we resampled samples with replacement ')+repeats+' times (seed 2026). For each fixed network hub we recorded the fraction of resamples retaining the original direction and absolute difference in mean log₂ expression ≥ '+r.effect+' and the 2.5th and 97.5th percentiles. Counts were transformed to log₂ CPM for this descriptive step.',
+  const expressionScale=r.method==='limma'?'We used the input log₂ expression values.':'We used log₂ counts per million, calculated as log₂[10⁶ × (count + 0.5)/(library size + 1)].';
+  outputs.notes.push({methods:(r.design.repeated?'We resampled participant blocks with replacement within strata defined by tissue availability (both groups or either alone) ':'Within each group we resampled samples with replacement ')+repeats+' times (seed 2026). '+expressionScale+' For each fixed hub we calculated the fraction of resamples retaining both the original direction and an absolute mean difference ≥ '+r.effect+'. The 2.5th and 97.5th percentiles of the resampled differences defined the 95% interval.',
     results:'The expression effect retention rates were '+summary+'.',
-    discussion:'The bootstrap evaluates expression robustness conditional on the selected hubs. Network discovery was held fixed, so the rates cannot be interpreted as independent replication or selection probabilities for the full pipeline.'});
+    discussion:'The fixed-hub bootstrap evaluates expression robustness conditional on the selected hubs. These retention rates describe the expression contrast and cannot establish independent replication.'});
   const frequencies=rows.map(x=>100*x.frequency);
   return {summary,brief:repeats+' resamples, '+Math.min(...frequencies).toFixed(1)+'–'+Math.max(...frequencies).toFixed(1)+'% retention'};
 }

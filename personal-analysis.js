@@ -205,8 +205,8 @@ if(personalWorkspace){
     exportButton.onclick=async()=>{
       exportButton.disabled=true;
       try{
-        const references=[...new Set(notes.flatMap(n=>n.references||[]))].map(k=>metal?k:papers[k]).filter(Boolean);
-        const sections=[[(metal?'Metal coordination search':specs[key][1])+' · '+(key==='docking'?receptor+' / '+(metal?.ion||ligand||'import'):state.source)],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),'Exploratory analysis.'],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
+        const references=[...new Set(notes.flatMap(n=>n.references||[]))].map((k,i)=>metal?'['+(i+1)+'] '+k:papers[k]).filter(Boolean);
+        const sections=[[(metal?'Metal coordination search':specs[key][1])+' · '+(key==='docking'?receptor+' / '+(metal?.ion||ligand||'import'):state.source)],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),...(metal?[]:['Exploratory analysis.'])],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
         const word=await docx(sections,figures.map((f,i)=>({number:i+1,panels:[f]})));
         archive.file('analysis.docx',await word.arrayBuffer());
         archive.file('settings.json',JSON.stringify(metal?{receptor,ion:metal.ion,input:ligand,taxon:s.dockSpecies,method:'Rigid metal coordination search',parameters:response.parameters,resources:sources}:{dataset:key==='docking'?null:state.source,reference:r?.ref,comparison:r?.test,nA:r?.nA,nB:r?.nB,ligand,taxon:s.dockSpecies,method:s.tfMode||s.scoreMode,thresholds:cuts,genes:hubs,resources:sources},null,2));
