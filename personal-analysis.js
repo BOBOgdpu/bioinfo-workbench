@@ -82,9 +82,9 @@ if(personalWorkspace){
       if(key==='scope')control(key,lng('聚类样本','Clustering samples'),'select','case',[['case',lng('比较组','Comparison')],['all',lng('全部','All')]]);
       if(key==='drugFile')control(key,lng('DGIdb TSV（可选）','DGIdb TSV (optional)'),'file');
       if(key==='dockFile')control(key,lng('对接结果 TSV/PDBQT（可选）','Docking TSV/PDBQT (optional)'),'file');
-      if(['dockTarget','dockDrug','dockSource'].includes(key))control(key,{dockTarget:lng('受体蛋白基因符号（如 CDK1）','Receptor gene symbol (e.g. CDK1)'),dockDrug:lng('配体英文名或 PubChem CID','Ligand name or PubChem CID'),dockSource:lng('仅导入 PDBQT 时填结构来源','Structure source for PDBQT import')}[key],'text','');
+      if(['dockTarget','dockDrug','dockSource'].includes(key))control(key,{dockTarget:lng('受体基因符号或别名（如 STING）','Receptor gene symbol or alias (e.g. STING)'),dockDrug:lng('配体英文名、别名或 PubChem CID','Ligand name, alias or PubChem CID'),dockSource:lng('仅导入 PDBQT 时填结构来源','Structure source for PDBQT import')}[key],'text','');
       if(key==='pocketCode')control(key,lng('可选 · 共晶配体三字码，限定口袋','Optional co-crystal ligand code'),'text','');
-      if(key==='full')control(key,lng('标准搜索预算','Standard search budget'),'checkbox',true);
+      if(key==='full')control(key,lng('标准搜索预算（大型配体建议勾选）','Standard search budget'),'checkbox',true);
     }
     $('personalExtraForm').querySelector('button').disabled=busy;
   }
@@ -111,7 +111,7 @@ if(personalWorkspace){
     const ligand=(s.dockDrug||'').trim().toUpperCase();
     if(key==='docking'){
       if(!/^[A-Z0-9][A-Z0-9.-]{0,39}$/.test(receptor))throw Error(lng('请填写一个受体基因符号。','One receptor symbol required.'));
-      if(!s.dockFile&&!/^[A-Z0-9(][A-Z0-9(), .+'-]{0,119}$/.test(ligand))throw Error(lng('请填写配体英文名或数字 CID。','Enter a ligand name or numeric CID.'));
+      if(!s.dockFile&&!/^[A-Z0-9(][A-Z0-9(), .+'‐‑–-]{0,119}$/.test(ligand))throw Error(lng('请填写配体英文名或数字 CID。','Enter a ligand name or numeric CID.'));
     }
     const hubs=key==='docking'?[receptor]:requested.length?requested:state.advancedReports.ppi?.rows?.slice(1,6).map(row=>row[0])||[];
     if(specs[key][3].includes('genes')&&!hubs.length)throw Error(lng('请填写基因符号，或先运行 PPI 以获取候选基因。','Enter gene symbols or run PPI first.'));
@@ -189,7 +189,7 @@ if(personalWorkspace){
       exportButton.disabled=true;
       try{
         const references=[...new Set(notes.flatMap(n=>n.references||[]))].map(k=>papers[k]).filter(Boolean);
-        const sections=[[specs[key][1]+' · '+(key==='docking'?receptor+' / '+(ligand||'import'):state.source)],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),'Single-cohort exploratory analysis.'],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
+        const sections=[[specs[key][1]+' · '+(key==='docking'?receptor+' / '+(ligand||'import'):state.source)],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),'Exploratory analysis.'],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
         const word=await docx(sections,figures.map((f,i)=>({number:i+1,panels:[f]})));
         archive.file('analysis.docx',await word.arrayBuffer());
         archive.file('settings.json',JSON.stringify({dataset:key==='docking'?null:state.source,reference:r?.ref,comparison:r?.test,nA:r?.nA,nB:r?.nB,ligand,taxon:s.dockSpecies,method:s.tfMode||s.scoreMode,thresholds:cuts,genes:hubs,resources:sources},null,2));

@@ -1,6 +1,6 @@
 'use strict';
 
-// Retrieve only target identifiers and DGIdb molecule names, never expression profiles.
+// Structure lookups use identifiers only, never expression profiles.
 async function structureRequest(url,kind='text'){
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),25000);
@@ -33,25 +33,68 @@ function residueContacts(atoms,ligand){
   return [...distances].map(([key,d])=>[key,Math.sqrt(d)]).sort((a,b)=>a[1]-b[1]);
 }
 
-function pocketFromPdb(pdb,chain,accession,pocketCode){
-  const valid=pdb.split('\n').some(line=>{
-    const ref=line.split(/\s+/);
-    return ref[0]==='DBREF'&&ref[2]===chain&&ref[5]==='UNP'&&ref[6]===accession;
-  });
-  if(!valid)throw Error('Missing matching UniProt chain reference');
-  const atoms=structureAtoms(pdb.split('ENDMDL')[0]).filter(a=>a.chain===chain);
-  const target=atoms.filter(a=>a.line.startsWith('ATOM'));
+// UniProt species-specific primary names and reviewed synonyms.
+// Only use the known inter-chain pocket when both subunits are present.
+const receptorReferences=[
+  {taxon:9606,symbol:'STING1',aliases:['STING','TMEM173','MITA','ERIS'],accession:'Q86WV6',
+   structures:[{pdb_id:'6DXL',chain_id:'A',ligand:'HG4'},{pdb_id:'4LOH',chain_id:'A',ligand:'1SY'}]}
+];
+
+async function receptorIdentity(input,taxon,local){
+  const known=receptorReferences.find(r=>r.taxon===taxon&&[r.symbol,r.accession,...r.aliases].includes(input));
+  if(known)return known;
+  if(taxon===9606&&Object.hasOwn(local,input)&&local[input])return {symbol:input,accession:local[input]};
+  const query=new URLSearchParams({query:'(gene_exact:'+input+') AND (organism_id:'+taxon+') AND (reviewed:true)',fields:'accession,gene_names,organism_id',format:'json',size:'100'});
+  const data=await structureRequest('https://rest.uniprot.org/uniprotkb/search?'+query,'json');
+  const hits=new Map();
+  for(const entry of data.results){
+    if(entry.organism?.taxonId!==taxon)continue;
+    for(const g of entry.genes||[]){
+      const symbol=g.geneName?.value?.toUpperCase();
+      if(!symbol)continue;
+      if(symbol===input||g.synonyms?.some(x=>x.value.toUpperCase()===input)){
+        hits.set(entry.primaryAccession,{symbol,accession:entry.primaryAccession});
+      }
+    }
+  }
+  const exact=[...hits.values()].filter(x=>x.symbol===input);
+  if(exact.length===1)return exact[0];
+  if(hits.size===1)return [...hits.values()][0];
+  const options=[...hits.values()].map(x=>x.symbol).join(', ');
+  throw Error('UniProt · '+input+' · '+taxon+' · '+(options?
+    lng('别名对应多个蛋白，请用标准基因符号：','Ambiguous alias. Use a primary symbol: ')+options:
+    lng('未匹配到已审核蛋白，请核对物种和基因符号。','No reviewed match. Check species and gene symbol.')));
+}
+
+function pocketFromPdb(pdb,chain,accession,pocketCode,requireDimer=false){
+  const references=pdb.split('\n').filter(line=>line.startsWith('DBREF ')).map(line=>line.split(/\s+/));
+  const chains=new Set(references.filter(ref=>ref[5]==='UNP'&&ref[6]===accession).map(ref=>ref[2]));
+  if(!chains.has(chain))throw Error('Missing matching UniProt chain reference');
+  const atoms=structureAtoms(pdb.split('ENDMDL')[0]);
+  const proteinAtoms=atoms.filter(a=>a.line.startsWith('ATOM')&&chains.has(a.chain));
+  const target=proteinAtoms.filter(a=>a.chain===chain);
   if(new Set(target.map(a=>a.residue)).size<50)throw Error('Insufficient receptor coverage');
   const exclude=new Set('BOG BNG BHG LDA LMT DDM DMU OG NG NGC C8E C10 C12 CHS P6G 1PE PE4 PE5 12P HEM HEC HEA HEB HEO FAD FMN NAD NAP NAI NDP COA PLP SAM SAH GSH GSS ATP ADP AMP GDP GTP HOH WAT DOD GOL SO4 PEG EDO NAG BMA MAN FUC GLC GAL PGE PG4 FME MSE HEP MES TRS ACT PO4 MPD EPE BME DMS'.split(' '));
   const bound=new Map();
   for(const atom of atoms){
-    if(!atom.line.startsWith('HETATM')||exclude.has(atom.name)||(pocketCode&&atom.name!==pocketCode))continue;
+    if((!pocketCode&&atom.chain!==chain)||!atom.line.startsWith('HETATM')||exclude.has(atom.name)||(pocketCode&&atom.name!==pocketCode))continue;
     if(!bound.has(atom.residue))bound.set(atom.residue,[]);
     bound.get(atom.residue).push(atom);
   }
   for(const [residue,group] of [...bound].sort((a,b)=>b[1].length-a[1].length)){
     if(group.length<10||group.length>70||group.filter(a=>a.atom.startsWith('C')).length<5)continue;
-    const contacts=residueContacts(target,group).filter(([,d])=>d<5);
+    const primaryContacts=residueContacts(target,group).filter(([,d])=>d<5);
+    if(!primaryContacts.length)continue;
+    // Keep other chains of the same accession that actually line this pocket.
+    const retained=[chain];
+    for(const other of chains){
+      if(other===chain)continue;
+      const subunit=proteinAtoms.filter(a=>a.chain===other);
+      if(residueContacts(subunit,group).filter(([,d])=>d<5).length>=2)retained.push(other);
+    }
+    if(requireDimer&&retained.length!==2)continue;
+    const receptor=proteinAtoms.filter(a=>retained.includes(a.chain));
+    const contacts=residueContacts(receptor,group).filter(([,d])=>d<5);
     if(contacts.length<4||contacts[0][1]<1.8)continue;
     const center=[0,1,2].map(j=>Number(avg(group.map(a=>a.xyz[j])).toFixed(3)));
     const serials=new Set(group.map(a=>Number(a.line.slice(6,11))));
@@ -65,17 +108,19 @@ function pocketFromPdb(pdb,chain,accession,pocketCode){
     }
     const nativeLigand=[...group.map(a=>a.line),...bonds,'END',''].join('\n');
     const resolution=pdb.match(/^REMARK   2 RESOLUTION\.\s+([\d.]+)\s+ANGSTROMS/m)?.[1]||'unreported';
-    const missing=pdb.split('\n').filter(l=>/^REMARK 465\s+(?:\d+\s+)?\w{3}\s+\S\s*-?\d/.test(l)&&l[19]===chain)
+    const missing=pdb.split('\n').filter(l=>/^REMARK 465\s+(?:\d+\s+)?\w{3}\s+\S\s*-?\d/.test(l)&&retained.includes(l[19]))
       .map(l=>l.slice(15,27).trim().replace(/\s+/g,' '));
-    return {nativeLigand,resolution,missing,protein:target.map(a=>a.line).join('\n')+'\nTER\nEND\n',center,residue,chain};
+    return {nativeLigand,resolution,missing,protein:retained.map(id=>receptor.filter(a=>a.chain===id).map(a=>a.line).join('\n')).join('\nTER\n')+'\nTER\nEND\n',center,residue,chain:retained.join('+')};
   }
   throw Error('No eligible co-crystal pocket');
 }
 
-async function resolvePocket(accession,cache,report,taxon,pocketCode){
+async function resolvePocket(identity,cache,report,taxon,pocketCode){
+  const {accession,structures}=identity;
+  const preferred=structures?.filter(x=>!pocketCode||x.ligand===pocketCode)||[];
   const local=pocketCode?null:cache.proteins[accession];
-  let choices=local?[local]:[];
-  if(!local){
+  const choices=preferred.length?preferred:local?[local]:[];
+  if(!choices.length){
     let result;
     try{result=await structureRequest('https://www.ebi.ac.uk/pdbe/api/mappings/best_structures/'+accession,'json');}
     catch(error){
@@ -104,34 +149,75 @@ async function resolvePocket(accession,cache,report,taxon,pocketCode){
       let text=record.text;
       if(!text){try{text=await structureRequest('https://files.rcsb.org/download/'+pdb+'.pdb');}
       catch(error){report('RCSB file unavailable: '+error.message+'; trying PDBe archive');text=await structureRequest('https://www.ebi.ac.uk/pdbe/entry-files/download/pdb'+pdb.toLowerCase()+'.ent');}}
-      return {...pocketFromPdb(text,record.chain_id,accession,pocketCode),pdb,accession,raw:text,local:!!record.text,retrieved:record.text?sourceDate(record.retrieved):new Date().toISOString().slice(0,10)};
+      return {...pocketFromPdb(text,record.chain_id,accession,pocketCode||record.ligand,!!structures),pdb,accession,raw:text,local:!!record.text,retrieved:record.text?sourceDate(record.retrieved):new Date().toISOString().slice(0,10)};
     }catch(error){report(pdb+' '+record.chain_id+' · '+error.message);}
   }
   throw Error('No eligible co-crystal pocket among the screened structures');
 }
 
-function validateConformer(sdf){
+// PubChem lacks a calculated 3D conformer for some large compounds.
+// Curated CCD links are stereospecific, not name-similarity substitutions.
+const ligandReferences=[
+  {aliases:['ABT263','NAVITOCLAX','24978538','CCD:1XJ'],cid:'24978538',name:'Navitoclax',
+    ccd:'1XJ',key:'JLYAXFNOILIKPP-KXQOOQHDSA-N',formula:{C:47,Cl:1,F:3,N:5,O:6,S:3}}
+];
+
+function validateConformer(sdf,reference){
   const lines=sdf.split(/\r?\n/);
-  if(!/^\d+$/.test(lines[0])||!lines[1]?.includes('3D')||!lines[3]?.includes('V2000'))throw Error('Missing PubChem 3D conformer');
+  if(!lines[3]?.includes('V2000'))throw Error('Missing V2000 ligand coordinates');
+  if(!reference&&(!/^\d+$/.test(lines[0])||!lines[1].includes('3D')))throw Error('Missing PubChem 3D conformer');
   const n=Number(lines[3].slice(0,3)),m=Number(lines[3].slice(3,6));
-  const elements=lines.slice(4,4+n).map(line=>line.slice(31,34).trim());
+  if(!Number.isInteger(n)||!Number.isInteger(m)||n<6||n>300||m<n-1||lines.length<n+m+4)throw Error('Incomplete ligand file');
+  const atoms=lines.slice(4,4+n);
+  const elements=atoms.map(line=>line.slice(31,34).trim());
   const heavy=elements.filter(e=>e!=='H').length;
-  if(!elements.includes('C')||heavy<6||heavy>55||elements.some(e=>!['C','H','N','O','S','P','F','Cl','Br','I'].includes(e)))throw Error('Unsupported size or elements');
+  if(!elements.includes('C')||heavy<6||heavy>80||elements.some(e=>!['C','H','N','O','S','P','F','Cl','Br','I'].includes(e)))throw Error('Unsupported ligand size (6–80 heavy atoms) or elements');
+  const coordinates=atoms.map(line=>[0,10,20].map(j=>parseFloat(line.slice(j,j+10))));
+  if(!coordinates.flat().every(Number.isFinite))throw Error('Invalid ligand coordinates');
+  if(reference){
+    const z=coordinates.map(x=>x[2]);
+    if(Math.max(...z)-Math.min(...z)<0.001)throw Error('Missing 3D geometry');
+    const formula=reference.formula;
+    if(heavy!==Object.values(formula).reduce((a,b)=>a+b,0)||Object.entries(formula).some(([e,count])=>elements.filter(x=>x===e).length!==count))throw Error('CCD formula mismatch');
+  }
   const graph=Array.from({length:n+1},()=>[]);
   for(const line of lines.slice(4+n,4+n+m)){
     const a=Number(line.slice(0,3)),b=Number(line.slice(3,6));
+    if(!graph[a]||!graph[b]||!a||!b)throw Error('Invalid ligand bond');
     graph[a].push(b);
     graph[b].push(a);
   }
   const seen=new Set([1]);
   for(const i of seen)for(const j of graph[i])seen.add(j);
   if(seen.size!==n)throw Error('Multiple components');
-  return lines[0];
+  return {cid:reference?.cid||lines[0],heavy};
+}
+
+async function resolveLigand(drug,cache){
+  const key=drug.replace(/[\s‐‑–-]/g,'');
+  const ref=ligandReferences.find(item=>item.aliases.includes(key));
+  if(ref){
+    const errors=[];
+    for(const mode of ['download','view']){
+      const url='https://files.rcsb.org/ligands/'+mode+'/'+ref.ccd+'_ideal.sdf';
+      try{
+        const sdf=await structureRequest(url);
+        return {...validateConformer(sdf,ref),sdf,url,source:'RCSB CCD '+ref.ccd+' ideal coordinates',name:ref.name,key:ref.key};
+      }catch(error){errors.push(error.message);}
+    }
+    throw Error('RCSB CCD '+ref.ccd+' · '+errors.join(' / '));
+  }
+  const route=/^\d+$/.test(drug)?'cid/':'name/';
+  const base='https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/';
+  const cached=Object.hasOwn(cache.drugs,drug);
+  const sdf=cached?cache.drugs[drug]:await structureRequest(base+route+encodeURIComponent(drug)+'/SDF?record_type=3d');
+  const {cid,heavy}=validateConformer(sdf);
+  return {cid,heavy,sdf,cached,source:'PubChem 3D conformer',url:base+'cid/'+cid+'/SDF?record_type=3d',name:drug};
 }
 
 function runVina(config){
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('docking/worker.js');
+    const worker=new Worker('docking/worker.js'+releaseQuery);
     function end(result){
       clearTimeout(timer);
       worker.terminate();
@@ -199,62 +285,56 @@ async function autoDock(hubs,opts,outputs){
   const taxon=opts.taxon;
   if(![9606,10090].includes(taxon))throw Error('Choose a human or mouse receptor.');
   const gene=hubs[0];
-  let accession=taxon===9606?uniprot[gene]:null;
-  if(!accession){
-    outputs.progress('UniProt · '+gene);
-    const query=new URLSearchParams({query:'(gene_exact:'+gene+') AND (organism_id:'+taxon+') AND (reviewed:true)',fields:'accession,gene_names,organism_id',format:'json',size:'10'});
-    const responseData=await structureRequest('https://rest.uniprot.org/uniprotkb/search?'+query,'json');
-    const exact=responseData.results.filter(x=>x.organism.taxonId===taxon&&x.genes?.some(g=>g.geneName?.value.toUpperCase()===gene));
-    if(exact.length!==1)throw Error('UniProt · '+gene+' · '+taxon+' · '+exact.length+' reviewed matches. Check the primary symbol and species.');
-    accession=exact[0].primaryAccession;
-  }
-  const byTarget=[{gene,accession,drugs:[opts.manualLigand]}];
+  outputs.progress('UniProt · '+gene);
+  const identity=await receptorIdentity(gene,taxon,uniprot);
+  const {symbol,accession}=identity;
+  audit.push([gene,'','resolved',symbol+' · '+accession+' · '+taxon]);
+  outputs.resources?.('UniProt',symbol+' · '+accession);
   const budget=opts.dockFull?0:100000;
-  const start=Date.now();
-  for(const {gene,accession,drugs} of byTarget){
-    if(runs.length>=opts.pairLimit)break;
-    outputs.progress(lng('匹配结构和共晶口袋 · ','Matching structure and pocket · ')+gene);
-    let structure;
-    try{
-      structure=await resolvePocket(accession,cache,detail=>audit.push([gene,'','skip',detail]),taxon,opts.pocketCode);
-    }catch(error){
-      audit.push([gene,'','skip',error.message]);
-      continue;
-    }
-    const {protein,pdb,chain,residue,center}=structure;
-    for(const drug of drugs.slice(0,6)){
-      outputs.progress(lng('准备配体 · ','Preparing ligand · ')+gene+' / '+drug);
-      try{
-        const sdf=cache.drugs[drug]||await structureRequest('https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/'+(/^\d+$/.test(drug)?'cid/':'name/')+encodeURIComponent(drug)+'/SDF?record_type=3d');
-        const cid=validateConformer(sdf);
-        const config={center,box:24,exhaustiveness:8,seed:2026,poses:9,budget};
-        outputs.progress('AutoDock Vina · '+gene+' / '+drug+' · '+pdb);
-        const result=await runVina({protein,sdf,...config});
-        const label='PDB '+pdb+' chain '+chain+' / '+residue+' / PubChem CID '+cid;
-        const scores=parseVinaPoses(result.poses,{dockDrug:drug,dockTarget:gene,dockSource:label});
-        const pose=structureAtoms(result.poses.split('ENDMDL')[0]);
-        if(!pose.length)throw Error('No ligand coordinates');
-        const contacts=residueContacts(structureAtoms(protein),pose).slice(0,12);
-        const path='docking/'+gene+'-'+pdb+'-'+cid+'/';
-        const record={dataset:gene+"-"+taxon,taxon,gene,drug,pdb,chain,residue,accession,cid,config,
-          resolution_A:structure.resolution,missing_residues_REMARK465:structure.missing,
-          pocket:'Centroid of co-crystal ligand heavy atoms with ≥4 contacting residues within 5 Å',
-          pdbRetrieval:structure.retrieved,pdbRead:new Date().toISOString(),
-          structureURL:'https://files.rcsb.org/download/'+pdb+'.pdb',
-          sdfURL:'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/'+cid+'/SDF?record_type=3d',
-          cachedStructure:structure.local,cachedLigand:!!cache.drugs[drug]};
-        outputs.resources?.('PDB',pdb+' chain '+chain,structure.retrieved);
-        outputs.resources?.('PubChem','CID '+cid,cache.drugs[drug]?cache.drugRetrieved?.[drug]:new Date().toISOString());
-        const folder=outputs.archive.folder(path);
-        folder.file('source.pdb',structure.raw);
-        folder.file('clean.pdb',protein);
-        folder.file('input.sdf',sdf);
-        folder.file('receptor.pdbqt',result.receptor);
-        folder.file('ligand.pdbqt',result.ligand);
-        folder.file('poses.pdbqt',result.poses);
-        const coordinates=pose.map(a=>'HETATM'+a.line.slice(6,66).padEnd(70)+({CL:'Cl',BR:'Br'}[a.atom.toUpperCase()]||a.atom[0]).padStart(2));
-        folder.file('pose.pdb',coordinates.join('\n')+'\nEND\n');
-        folder.file('view.pml',`load clean.pdb, receptor
+  const drug=opts.manualLigand;
+  outputs.progress(lng('匹配结构和共晶口袋 · ','Matching structure and pocket · ')+symbol+' / '+accession);
+  let structure,ligand;
+  try{
+    structure=await resolvePocket(identity,cache,detail=>audit.push([gene,'','skip',detail]),taxon,opts.pocketCode);
+  }catch(error){
+    throw Error(symbol+' · '+accession+' · '+error.message+' · '+audit.slice(1).reverse().slice(0,2).map(row=>row[3]).join(' · '));
+  }
+  const {protein,pdb,chain,residue,center}=structure;
+  outputs.progress(lng('准备配体 · ','Preparing ligand · ')+drug);
+  try{
+    ligand=await resolveLigand(drug,cache);
+  }catch(error){
+    throw Error(drug+' · '+error.message+' · '+lng('请检查配体名称或 CID、三维结构可用性和数据库连接。','Check the name or CID, 3D availability and database connection.'));
+  }
+  const {sdf,cid,heavy}=ligand;
+  const config={center,box:heavy>55?28:24,exhaustiveness:8,seed:2026,poses:9,budget};
+  outputs.progress('AutoDock Vina · '+symbol+' / '+ligand.name+' · '+pdb+' · '+ligand.source);
+  const result=await runVina({protein,sdf,...config});
+  const label='PDB '+pdb+' · '+chain+' / '+residue+' / CID '+cid;
+  const scores=parseVinaPoses(result.poses,{dockDrug:drug,dockTarget:gene,dockSource:label});
+  const pose=structureAtoms(result.poses.split('ENDMDL')[0]);
+  if(!pose.length)throw Error('No ligand coordinates');
+  const contacts=residueContacts(structureAtoms(protein),pose).slice(0,12);
+  const path='docking/'+gene+'-'+pdb+'-'+cid+'/';
+  const record={dataset:gene+"-"+taxon,taxon,gene,symbol,drug,ligandName:ligand.name,ligandSource:ligand.source,inchiKey:ligand.key,heavy,torsions:result.torsions,pdb,chain,residue,accession,cid,config,
+    resolution_A:structure.resolution,missing_residues_REMARK465:structure.missing,
+    pocket:'Centroid of co-crystal ligand heavy atoms with ≥4 contacting residues within 5 Å',
+    pdbRetrieval:structure.retrieved,pdbRead:new Date().toISOString(),
+    structureURL:'https://files.rcsb.org/download/'+pdb+'.pdb',
+    sdfURL:ligand.url,
+    cachedStructure:structure.local,cachedLigand:!!ligand.cached};
+  outputs.resources?.('PDB',pdb+' chain '+chain,structure.retrieved);
+  outputs.resources?.(ligand.source,'CID '+cid,ligand.cached?cache.drugRetrieved?.[drug]:new Date().toISOString());
+  const folder=outputs.archive.folder(path);
+  folder.file('source.pdb',structure.raw);
+  folder.file('clean.pdb',protein);
+  folder.file('input.sdf',sdf);
+  folder.file('receptor.pdbqt',result.receptor);
+  folder.file('ligand.pdbqt',result.ligand);
+  folder.file('poses.pdbqt',result.poses);
+  const coordinates=pose.map(a=>'HETATM'+a.line.slice(6,66).padEnd(70)+({CL:'Cl',BR:'Br'}[a.atom.toUpperCase()]||a.atom[0]).padStart(2));
+  folder.file('pose.pdb',coordinates.join('\n')+'\nEND\n');
+  folder.file('view.pml',`load clean.pdb, receptor
 load pose.pdb, ligand
 hide everything
 show cartoon, receptor
@@ -270,31 +350,22 @@ orient ligand
 zoom ligand, 6
 png pocket.png, 2400, 1800, dpi=300, ray=1
 `);
-        outputs.progress(lng('共晶配体重对接质控 · ','Native ligand redocking · ')+pdb);
-        const validation=await redockPocket(structure,config,folder);
-        record.redocking=validation;
-        folder.file('parameters.json',JSON.stringify(record,null,2));
-        folder.file('preparation.log',result.log);
-        folder.file('nearest-residues.tsv',asTsv([['residue','min_heavy_atom_distance_angstrom'],...contacts]));
-        runs.push({protein,gene,drug,record,validation,label,contacts,pose,best:scores[0].energy,center});
-        rows.push(...scores);
-        audit.push([gene,drug,'completed',label]);
-        break;
-      }catch(error){
-        audit.push([gene,drug,'skip',error.message]);
-        if(/worker|wasm/i.test(error.message))break;
-      }
-    }
-  }
+  outputs.progress(lng('共晶配体重对接质控 · ','Native ligand redocking · ')+pdb);
+  const validation=await redockPocket(structure,config,folder);
+  record.redocking=validation;
+  folder.file('parameters.json',JSON.stringify(record,null,2));
+  folder.file('preparation.log',result.log);
+  folder.file('nearest-residues.tsv',asTsv([['residue','min_heavy_atom_distance_angstrom'],...contacts]));
+  runs.push({protein,gene,drug,record,validation,label,contacts,pose,best:scores[0].energy,center});
+  rows.push(...scores);
+  audit.push([gene,drug,'completed',label]);
   outputs.tsv('docking-audit',audit);
-  if(!rows.length){
-    throw Error(audit.slice(1).reverse().slice(0,3).map(row=>row[3]).join(' · ')||'No eligible pocket or 3D ligand');
-  }
-  outputs.tsv('docking-QC',[['dataset','target','drug','PDB','chain','resolution_A','missing_REMARK465','CID','pocket_ligand','center_A','box_A','exhaustiveness','seed','budget','retrieved','read_at','top_pose_RMSD_A','min_RMSD_A','validation'],
-    ...runs.map(({record:v,validation:t})=>[v.dataset,v.gene,v.drug,v.pdb,v.chain,v.resolution_A,v.missing_residues_REMARK465.join(', ')||'none reported',v.cid,v.residue,v.config.center.join(', '),v.config.box,v.config.exhaustiveness,v.config.seed,v.config.budget||'standard',v.pdbRetrieval,v.pdbRead,t.rmsd[0]??'NA',t.rmsd.length?Math.min(...t.rmsd):'NA',t.detail])]);
+  outputs.tsv('docking-QC',[['dataset','target','primary_symbol','UniProt','drug','ligand_source','heavy_atoms','torsions','PDB','chain','resolution_A','missing_REMARK465','CID','pocket_ligand','center_A','box_A','exhaustiveness','seed','budget','retrieved','read_at','top_pose_RMSD_A','min_RMSD_A','validation'],
+    ...runs.map(({record:v,validation:t})=>[v.dataset,v.gene,v.symbol,v.accession,v.drug,v.ligandSource,v.heavy,v.torsions,v.pdb,v.chain,v.resolution_A,v.missing_residues_REMARK465.join(', ')||'none reported',v.cid,v.residue,v.config.center.join(', '),v.config.box,v.config.exhaustiveness,v.config.seed,v.config.budget||'standard',v.pdbRetrieval,v.pdbRead,t.rmsd[0]??'NA',t.rmsd.length?Math.min(...t.rmsd):'NA',t.detail])]);
   const charts=runs.map(run=>({label:run.gene+' / '+run.drug,canvas:dockingContacts(run),pocket:pocketView(run)}));
-  const description=runs.map(x=>(x.validation.rmsd[0]==null?'Unvalidated pocket. ':x.validation.rmsd[0]>2?'Pocket QC failed (top-pose RMSD > 2 Å). Exclude this score from interpretation. ':'')+x.gene+' with '+x.drug+' ('+x.label+', resolution '+x.record.resolution_A+' Å, '+x.record.missing_residues_REMARK465.length+' missing residues reported for the chain, center '+x.center.join(', ')+' Å, best score '+x.best.toFixed(3)+' kcal/mol). '+x.validation.detail).join(' ');
-  return {rows,charts,description,methods:'We investigated the user-selected '+(taxon===9606?'human':'mouse')+' receptor and ligand. Reviewed UniProt accessions were checked against the PDB chain. We centered a 24 Å cube on a bound organic ligand selected after excluding common additives and cofactors, contacting at least four chain residues within 5 Å. We removed waters, other chains and heteroatoms. Open Babel 3.1.1 prepared the rigid chain and a PubChem 3D conformer at nominal pH 7.4 with Gasteiger charges. Single-threaded AutoDock Vina 1.2.7 used seed 2026, exhaustiveness 8, up to nine modes and '+(budget?'100,000 evaluations per search.':'its standard search budget.')+' We redocked the native co-crystal ligand in the same box and evaluated heavy-atom RMSD by atom identity in the receptor frame without superposition or symmetry correction. All scores were exploratory.'};
+  const samplingWarning=heavy>55||result.torsions>15?' Large or flexible ligand ('+heavy+' heavy atoms, '+result.torsions+' torsions). Sampling may be incomplete.':'';
+  const description=runs.map(x=>(x.validation.rmsd[0]==null?'Unvalidated pocket. ':x.validation.rmsd[0]>2?'Pocket QC failed (top-pose RMSD > 2 Å). Exclude this score from interpretation. ':'')+symbol+' ['+accession+'] with '+ligand.name+' ('+ligand.source+', '+x.label+', resolution '+x.record.resolution_A+' Å, '+x.record.missing_residues_REMARK465.length+' missing residues reported for the chain, center '+x.center.join(', ')+' Å, best score '+x.best.toFixed(3)+' kcal/mol). '+x.validation.detail).join(' ')+samplingWarning;
+  return {rows,charts,description,methods:'We investigated the user-selected '+(taxon===9606?'human':'mouse')+' receptor and ligand. Reviewed UniProt accessions were checked against the PDB chain. We centered a '+config.box+' Å cube on a bound organic ligand selected after excluding common additives and cofactors, contacting at least four chain residues within 5 Å. We retained the receptor chain and same-accession chains with at least two residues within 5 Å of the bound ligand, excluding waters and heteroatoms. Open Babel 3.1.1 prepared the rigid receptor and the ligand from '+ligand.source+' at nominal pH 7.4 with Gasteiger charges. Single-threaded AutoDock Vina 1.2.7 used seed 2026, exhaustiveness 8, up to nine modes and '+(budget?'100,000 evaluations per search.':'its standard search budget.')+' We redocked the native co-crystal ligand in the same box and evaluated heavy-atom RMSD by atom identity in the receptor frame without superposition or symmetry correction. All scores were exploratory.'};
 }
 
 function dockingContacts({gene,drug,label,contacts,pose,best}){
