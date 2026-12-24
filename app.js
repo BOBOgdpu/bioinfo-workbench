@@ -818,7 +818,7 @@ function renderWordChoices(){
     ...(state.networkResult?[['wgcna',lng('WGCNA 模块结果','WGCNA module results')]]:[]),
     ...(state.expressionResult?[['expression',lng('基因表达与相关性','Gene expression and correlation')]]:[]),
     ...Object.keys(state.advancedReports||{}).map(key=>['advanced:'+key,lng(...advancedNames[key])]),
-    ...[...(state.personalReports||[])].map(([key,report])=>['personal:'+key,report.name]),
+    ...[...(state.personalReports||[])].filter(([key])=>key!=='docking').map(([key,report])=>['personal:'+key,report.name]),
     ...(state.overlap?[['overlap',lng('基因列表交集','Gene list overlap')]]:[]),
     ...[...state.enrichments].map(([key,o])=>[key,enrichmentLabel(o)])
   ];
@@ -1121,8 +1121,8 @@ async function buildManuscript({download=true,pageExport}={}){
     }
   }
   if(selected.has('qc')&&hasSampleQC()){
-    methods.push(`Sample correlation quality control used pairwise Spearman correlations ${cite('spearman')} over ${qcReport.features} variable complete features. Group-level summaries used within- and between-group medians.`);
-    const name=figure($('sampleQCPlot'),'Pairwise Spearman sample correlations, annotated by group.');
+    methods.push(`Sample correlation quality control used pairwise ${qcReport.metric} correlations${qcReport.metric==='Spearman'?' '+cite('spearman'):''} over ${qcReport.features} variable complete features. Group-level summaries used within- and between-group medians.`);
+    const name=figure($('sampleQCPlot'),'Pairwise '+qcReport.metric+' sample correlations, annotated by group.');
     result.push(`Sample correlations were reviewed across ${qcReport.rows.length} samples (${name}).`);
   }
   writeOra(o=>['all','up','down'].includes(o.direction),'Functional themes in the differential gene lists',()=>'de-ora');
@@ -1170,7 +1170,7 @@ async function buildManuscript({download=true,pageExport}={}){
   if(selected.has('expression')&&state.expressionResult){
     const e=state.expressionResult;
     heading(result,'Expression of candidate genes');
-    methods.push(`Expression was summarized within the selected contrast on the ${e.scale} scale. Where two features were selected, Pearson correlation was calculated across the contrast samples.`);
+    methods.push(`Expression was summarized within the selected contrast on the ${e.scale} scale. ${e.plot?e.metric+' correlations were summarized across samples and within each group. Estimates were descriptive.':''}`);
     result.push(e.summary+(e.plot?' ('+figure($('expressionCorrelation'),'Paired sample expression, colored by group. '+(e.fit?'The line is a pooled ordinary least-squares fit.':''))+').':''));
   }
   writeOra(o=>o.direction==='gsea','Exploratory annotation of GSEA leading-edge genes',o=>'ora:'+o.sourceLabels?.[1]);

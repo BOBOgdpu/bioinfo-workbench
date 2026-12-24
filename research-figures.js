@@ -221,8 +221,24 @@ function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
     ['CollecTRI activity / Hub links','CollecTRI TF activity and Hub annotation'],
     ['DGIdb','DGIdb associations'],
     ['ceRNA links','ceRNA'],
-    ['Molecular docking','Molecular docking']
+    ['Hub collinearity','Hub collinearity and truncation'],
+    ['Focused phenotype','Focused phenotype score']
   ].filter(([,key])=>highlights.has(key));
+  if(protocol.layout!=='branches'){
+    const c=r.cohort,cv=outputs.validation;
+    const items=[
+      ['Samples',r.ref+' (n='+r.nA+') vs '+r.test+' (n='+r.nB+')'],
+      ['Quality control',c.sourceN+' input · '+c.excluded+' excluded · '+c.paired+' paired · '+r.flagSummary],
+      [r.method+' · BH P '+r.operator+' '+r.alpha+' · |log₂FC| ≥ '+r.effect,mapping.n+' DEGs · '+mapping.up+' up · '+mapping.down+' down'],
+      ...context.map(([label,key])=>[label,highlights.get(key)]),
+      ['WGCNA ∩ DEG',highlights.get('WGCNA module ∩ DEG')||'Unavailable'],
+      ['STRING ≥ '+protocol.network/1000+' · '+protocol.algorithms+' metrics · Top '+protocol.top,highlights.get('STRING and topology intersection')||highlights.get('STRING / topology')||'No eligible genes'],
+      ['Hub expression',hubs.join(' / ')||'No eligible hubs'],
+      ...downstream.map(([label,key])=>[label,highlights.get(key)])
+    ];
+    if(protocol.stars===3)items.push(['Internal validation · five-fold CV',cv?'OOF AUC '+cv.auc+' · Brier '+cv.brier+' · Sens '+cv.sensitivity+' · Spec '+cv.specificity:'Unavailable']);
+    return workflowPrint(items,protocol.layout,state.source+'   /   '+c.n+' samples   /   '+size(r.rows.length)+' tested features');
+  }
   const w=1680,margin=60,width=750,right=w-margin-width;
   const start=459;
   const midHeight=Math.max(685,context.length*91+26);
@@ -317,5 +333,46 @@ function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
       label('Classification threshold 0.5    ·    calibration and decision curves',w/2,bottom+218,'28',ink,'center');
     }
   }
+  return canvas;
+}
+
+function workflowPrint(items,layout,subtitle){
+  const journal=layout==='journal';
+  const canvas=document.createElement('canvas');
+  const half=Math.ceil(items.length/2);
+  const step=journal?163:94;
+  canvas.width=1800;
+  canvas.height=250+step*(journal?half:items.length);
+  const ctx=figureContext(canvas);
+  const ink='#182f41',accent=journal?'#923c24':'#146e70';
+  ctx.fillStyle='white';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  function print(value,x,y,font,color,align,width){
+    ctx.font=font;ctx.fillStyle=color;ctx.textAlign=align;
+    ctx.fillText(String(value),x,y,width);
+  }
+  print('Study workflow and findings',900,88,journal?'bold 62px Georgia':'bold 54px Arial',ink,'center',1650);
+  print(subtitle,900,144,'34px Arial',accent,'center',1650);
+  ctx.fillStyle=journal?ink:'#a7c7c7';
+  if(journal)ctx.fillRect(65,185,1670,4);
+  else ctx.fillRect(898,255,4,step*(items.length-1));
+  items.forEach(([title,detail],i)=>{
+    const y=255+step*(journal?i%half:i);
+    const n=String(i+1).padStart(2,'0');
+    if(journal){
+      const x=i<half?65:940;
+      print(n,x,y,'italic 44px Georgia',accent,'left',65);
+      print(title,x+82,y,'bold 34px Arial',ink,'left',715);
+      print(detail,x+82,y+52,'32px Arial',ink,'left',715);
+      ctx.fillStyle='#ced5d8';ctx.fillRect(x,y+88,795,2);
+    }else{
+      const right=i%2===1,x=right?975:825,align=right?'left':'right';
+      ctx.fillStyle=right?accent:ink;
+      ctx.beginPath();ctx.arc(900,y,32,0,Math.PI*2);ctx.fill();
+      print(n,900,y+10,'bold 27px Arial','white','center',50);
+      print(title,x,y-5,'bold 34px Arial',right?accent:ink,align,760);
+      print(detail,x,y+40,'31px Arial',ink,align,760);
+    }
+  });
   return canvas;
 }

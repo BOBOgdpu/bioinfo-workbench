@@ -2,7 +2,6 @@
 
 const analysisTabs={enrichment:'enrichmentView',expression:'expressionPanel',network:'networkPanel'};
 function selectView(view){
-  state.assistantStage=({charts:'differential',venn:'overlap'})[view]||view;
   const analysis=Object.hasOwn(analysisTabs,view);
   $('results').hidden=view!=='charts'&&view!=='gallery'&&!analysis;
   $('design').hidden=view!=='charts';
@@ -56,6 +55,5 @@ document.addEventListener('click',event=>{
     return;
   }
   if(view){event.preventDefault();goToView(view);}
-  if(id==='#assistant'){event.preventDefault();$('assistant').open=true;$('assistant').scrollIntoView({block:'start'});$('assistantInput').focus({preventScroll:true});}
 });
 selectView('charts');

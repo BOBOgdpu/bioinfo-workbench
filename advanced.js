@@ -21,7 +21,7 @@ const advancedSettings={
   tf:[['number','tfLimit','候选靶基因数（10–1000）','Candidate targets (10–1000)',300,10,1000]]
 };
 advancedSettings.ppi.push(['number','ppiConfidence','STRING 最低置信分','Minimum STRING score',.4,.001,1,.001]);
-advancedSettings.gsea.push(['number','gseaQ','GSEA FDR ≤','GSEA FDR ≤',.05,.000001,1]);
+advancedSettings.gsea.push(['select','rankMetric','排序依据','Rank by',[['signed','Signed −log₁₀(P)'],['fc','log₂FC']]],['number','gseaQ','GSEA FDR ≤','GSEA FDR ≤',.05,.000001,1]);
 advancedSettings.gsva.push(['number','gsvaQ','GSVA FDR ≤','GSVA FDR ≤',.05,.000001,1]);
 advancedSettings.immune.push(['number','immuneCoverage','MCP 最低覆盖率 (%)','MCP coverage (%)',30,0,100,1]);
 advancedSettings.pathwayScores.push(['number','scoreCoverage','最低覆盖率 (%)','Minimum coverage (%)',20,0,100,1]);
@@ -81,7 +81,7 @@ const advancedHints={
   prediction:['每组至少 5 个独立样本。输入预先指定的基因（空格、逗号或顿号分隔），比较组为阳性，阈值 0.5。多探针按样本取均值。','At least five independent samples per group. Enter prespecified genes separated by commas or spaces. Positive class: comparison. Threshold 0.5. Probes are averaged.'],
   deletion:['移除共表达网络中的目标节点，查看其他特征损失的连接权重。多探针按样本取均值。','Remove a coexpression node and measure lost edge weights. Probes are averaged.'],
   gsva:['用 GSVA 给每个样本和通路打分，比较两组均值并下载样本评分矩阵。','Score pathways per sample using GSVA, compare group means, and export the score matrix.'],
-  gsea:['以差异分析的全基因排序运行预排序 GSEA。以带方向的 −log₁₀(P) 排序，使用 999 次基因集置换。','Preranked GSEA using signed −log₁₀(P) and 999 gene-set permutations.'],
+  gsea:['以差异分析的全基因排序运行预排序 GSEA。可按带方向的 −log₁₀(P) 或 log₂FC 排序，使用 999 次基因集置换。','Preranked GSEA using signed −log₁₀(P) and 999 gene-set permutations.'],
   ppi:['按差异 FDR 选候选基因，查询 STRING 交互并按 degree 排序。分析只向 STRING 发送候选基因符号，不发送表达矩阵。','Ranks candidates by adjusted P, queries STRING, and reports node degree. Only candidate symbols are sent to STRING.'],
   immune:['MCP-counter（人）或 mMCP-counter（小鼠）按标记表达打分。CIBERSORT 模式使用内置人类 LM22，估计免疫细胞相对比例。','MCP-counter (human) or mMCP-counter (mouse) computes marker scores. CIBERSORT mode uses bundled human LM22 and estimates relative immune fractions.'],
   pathwayScores:['选择一个 Hallmark 通路，查看每个样本中该通路的表达概况。若通路由同批数据筛出，此处用于查看样本分布。','Display sample-level expression for a Hallmark pathway. If selected in the same cohort, interpret the scores descriptively.'],
@@ -136,7 +136,10 @@ function advAdjust(rows){
 async function runPreranked(r,genes,criteria=null){
   const lib=criteria?.library||$('advLibrary').value;
   const defs=advancedGmt(await response(libraries[lib][1]).then(x=>x.text()));
-  const ranked=advRank(genes), weights=ranked.map(g=>Math.abs(g.rank));
+  const byEffect=criteria?.metric==='fc';
+  const ranked=byEffect?genes.map(row=>({gene:row.gene,rank:row.fc}))
+    .sort((a,b)=>b.rank-a.rank||a.gene.localeCompare(b.gene)):advRank(genes);
+  const weights=ranked.map(g=>Math.abs(g.rank));
   if(ranked.length<50||!weights.some(Boolean))throw Error(lng('全基因排序至少需要 50 个有统计结果的基因。','At least 50 ranked genes with test statistics are required.'));
   const lookup=new Map(ranked.map(({gene},i)=>[gene,i]));
   const valid=defs.map(([name,members])=>[name,[...members].filter(g=>lookup.has(g)).map(g=>lookup.get(g)).sort((a,b)=>a-b)])
@@ -180,8 +183,8 @@ async function runPreranked(r,genes,criteria=null){
   const leading=significant.slice(0,2).map(t=>[t.name,fmt(t.nes),fmt(t.q)]);
   const leadingZh=leading.map(([name,nes,q])=>`${name}（NES ${nes}，FDR ${q}）`).join('、');
   const leadingEn=leading.map(([name,nes,q])=>`${name} (NES ${nes}, FDR ${q})`).join(' and ');
-  return {fdr:r.alpha,flow:ranked.length+' ranked genes → '+reports.length+' gene sets',library:lib,method:`Preranked GSEA used ${libraries[lib][0]} and a signed −log10 nominal P ranking. Gene sets with 15–500 mapped genes were assessed using 999 same-size random sets, with sign-specific normalization and BH correction across eligible sets.`,caption:'Running enrichment scores and gene-hit positions for up to three top-ranked sets.',rows:[['pathway','size','ES','NES','p','BH_FDR','leading_edge'],...reports.map(o=>[o.name,o.k,o.es,o.nes??'',o.p,o.q,o.leading.map(i=>ranked[i].gene).join(';')])],
-    extra:[['gene','signed_neg_log10_p'],...ranked.map(row=>[row.gene,row.rank])],
+  return {fdr:r.alpha,flow:ranked.length+' ranked genes → '+reports.length+' gene sets',library:lib,method:`Preranked GSEA used ${libraries[lib][0]} and a ${byEffect?'log2 fold change':'signed −log10 nominal P'} ranking. Gene sets with 15–500 mapped genes were assessed using 999 same-size random sets, with sign-specific normalization and BH correction across eligible sets.`,caption:'Running enrichment scores and gene-hit positions for up to three top-ranked sets.',rows:[['pathway','size','ES','NES','p','BH_FDR','leading_edge'],...reports.map(o=>[o.name,o.k,o.es,o.nes??'',o.p,o.q,o.leading.map(i=>ranked[i].gene).join(';')])],
+    extra:[['gene',byEffect?'log2fc':'signed_neg_log10_p'],...ranked.map(row=>[row.gene,row.rank])],
     summary:[`检验了 ${reports.length} 个基因集，${significant.length} 个通过 FDR ${criteria?.strict?'<':'≤'} ${r.alpha}。 `+
       (leading.length?`其中 ${towardsTest} 个偏向 ${r.test}、${towardsRef} 个偏向 ${r.ref}，排名靠前的包括 ${leadingZh}。`:`排名第一的 ${top.name} 未达到阈值（FDR ${fmt(top.q)}）。`),
       `Of ${reports.length} tested gene sets, ${significant.length} met FDR ${criteria?.strict?'<':'≤'} ${r.alpha}. `+
@@ -218,7 +221,7 @@ function drawTopGsea(pathways,weights,criteria){
     for(const i of pathway.hits)ctx.fillRect(x(i),top+269,2,23);
   }
   ctx.fillStyle='#182a47';ctx.textAlign='center';ctx.font='27px Arial';
-  ctx.fillText('Genes ranked by signed −log₁₀(P)  →',720,1330);
+  ctx.fillText(criteria.metric==='fc'?'Genes ranked by log₂FC  →':'Genes ranked by signed −log₁₀(P)  →',720,1330);
   ctx.textAlign='left';
 }
 function rankedCandidates(genes,limit){
@@ -637,7 +640,7 @@ async function runAdvanced(kind){
   if(!['immune','prediction','deletion'].includes(kind)&&state.organism&&!/Homo sapiens/i.test(state.organism))throw Error(lng('此模块当前使用人类数据或人类基因集。','This module currently uses human data or human gene sets.'));
   const genes=['prediction','deletion','immune'].includes(kind)?null:advancedGenes(r);
   message(kind+'AdvancedStatus',lng('正在运行分析…','Running analysis…'));
-  const report=await ({prediction:()=>runPrediction(r),deletion:()=>runDeletion(r),gsea:()=>runPreranked({...r,alpha:$('gseaQ').valueAsNumber},genes),gsva:()=>runGsva(r,genes),ppi:()=>runPpi(genes),immune:()=>runImmune(r),pathwayScores:()=>runPathwayScores(r),tf:()=>runTf(genes)})[kind]();
+  const report=await ({prediction:()=>runPrediction(r),deletion:()=>runDeletion(r),gsea:()=>runPreranked({...r,alpha:$('gseaQ').valueAsNumber},genes,{metric:$('rankMetric').value,fdr:$('gseaQ').valueAsNumber}),gsva:()=>runGsva(r,genes),ppi:()=>runPpi(genes),immune:()=>runImmune(r),pathwayScores:()=>runPathwayScores(r),tf:()=>runTf(genes)})[kind]();
   if(state.result!==r)return;
   advancedReports[kind]=report;
   addFlow(advancedNames[kind],report.flow);

@@ -77,7 +77,7 @@
           frame.src=url.href;
         }
         sync();
-        if(!state.matrix)message('workspaceNotice',lng('先在上方导入数据，再进入个性化分析。','Import a dataset above before analysis.'));
+        if(!state.matrix)message('workspaceNotice',lng('分子对接可直接运行，表达分析请先导入数据。','Docking can run directly. Import data for expression analyses.'));
       }else {message('workspaceNotice','');selectView(state.planExport?'gallery':'charts');}
     };
     $('researchMode').onclick=()=>mode(false);
@@ -96,9 +96,9 @@
       a.addEventListener('click',event=>{
         if(a.hash==='#researchPlanner'){mode(false);return;}
         if(a.hash==='#data')return;
-        if(['#assistant','#manuscript'].includes(a.hash)){
+        if(a.hash==='#manuscript'){
           event.preventDefault();event.stopPropagation();mode(true);
-          if(ready)frame.contentWindow.openPersonalView(a.hash==='#manuscript'?'word':'assistant');
+          if(ready)frame.contentWindow.openPersonalView('word');
           frame.scrollIntoView({block:'start'});
         }else if(personal){
           event.preventDefault();event.stopPropagation();
@@ -119,8 +119,7 @@
   }
   function returnWorkspaceLinks(){
     window.openPersonalView = view => {
-      if(view==='assistant'){$('assistant').open=true;$('assistant').scrollIntoView({block:'start'});}
-      else goToView(view);
+      goToView(view);
     };
     document.addEventListener('workbenchactioncomplete',()=>{
       if(window.parent!==window)parent.postMessage({kind:'personal-workspace-idle'},location.origin);

@@ -5,13 +5,14 @@ const moduleMarkup=`
 <form id="expressionForm" class="settings">
 <label><span data-zh="基因符号或特征 ID" data-en="Gene symbol or feature ID"></span><input id="expressionGene" required></label>
 <label><span data-zh="第二个基因（可选）" data-en="Second gene (optional)"></span><input id="expressionSecond"></label>
+<label><span data-zh="相关性方法" data-en="Correlation"></span><select id="expressionMetric"><option>Pearson</option><option>Spearman</option></select></label>
 <button data-zh="查看表达" data-en="Inspect expression"></button>
 </form>
 <div id="expressionFigure" hidden><div class="plot"><canvas id="expressionCorrelation" width="1440" height="1440" aria-label="Gene expression correlation scatter plot"></canvas></div><div class="actions" data-plot="expressionCorrelation"></div></div><div id="expressionOutput" aria-live="polite"></div></details>
 <details id="networkPanel"><summary data-zh="WGCNA · 在线共表达分析" data-en="WGCNA · Online co-expression analysis"></summary>
 <p data-zh="直接使用当前表达矩阵，至少需 15 个样本。使用有符号网络、TOM 和动态剪枝识别模块。不同批次或细胞类型混合时，请先确认样本可比性。" data-en="Use the current expression matrix with at least 15 samples. This workflow uses a signed network, TOM and dynamic tree cutting. Review comparability across batches and cell types."></p>
 <form id="networkForm" class="settings">
-<label><span data-zh="样本范围" data-en="Sample scope"></span><select id="networkScope"><option value="all" data-zh="全部导入样本" data-en="All imported samples"></option><option value="contrast" data-zh="仅本次比较的样本" data-en="Contrast samples only"></option></select></label>
+<label><span data-zh="样本范围" data-en="Sample scope"></span><select id="networkScope"><option value="all" data-zh="全部导入样本" data-en="All imported samples"></option><option value="contrast" selected data-zh="仅本次比较的样本" data-en="Contrast samples only"></option></select></label>
 <label><span data-zh="高变异特征数" data-en="Most variable features"></span><input id="networkGenes" type="number" min="100" max="2000" value="800" required></label>
 <label><span data-zh="软阈值 β" data-en="Soft power β"></span><input id="networkPower" type="number" min="1" max="30" value="6" required></label>
 <label><span data-zh="最小模块大小" data-en="Minimum module size"></span><input id="networkMinSize" type="number" min="5" max="100" value="30" required></label>
@@ -78,7 +79,20 @@ $('expressionForm').onsubmit=event=>{
   const scale=totals?'log₂ CPM':'log₂';
   const display=f=>f.gene&&f.gene!==f.id?`${f.gene} (${f.id})`:f.id;
   const pairs=y?indices.map((i,j)=>({x:x[j],y:y[j],group:state.samples[i].group})).filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)):[];
-  const corr=pearson(pairs.map(p=>p.x),pairs.map(p=>p.y));
+  const metric=$('expressionMetric').value;
+  const metricLabel=metric==='Spearman'?'Spearman ρ':'Pearson r';
+  function coefficient(points){
+    if(points.length<3)return NaN;
+    const axis=k=>points.map(p=>p[k]);
+    const transform=metric==='Spearman'?cohortRanks:values=>values;
+    return pearson(transform(axis('x')),transform(axis('y')));
+  }
+  const corr=coefficient(pairs);
+  const within=b?[r.ref,r.test].map(group=>{
+    const subset=pairs.filter(p=>p.group===group);
+    const value=coefficient(subset);
+    return group+' (n='+subset.length+'): '+(Number.isFinite(value)?value.toFixed(3):'NA');
+  }).join(', '):'';
   let fit=false,redraw=null;
   if(pairs.length){
     const xs=pairs.map(p=>p.x),ys=pairs.map(p=>p.y);
@@ -86,7 +100,7 @@ $('expressionForm').onsubmit=event=>{
     const mx=mean(xs),my=mean(ys);
     const variance=xs.reduce((sum,value)=>sum+(value-mx)**2,0);
     const slope=variance?xs.reduce((sum,value,i)=>sum+(value-mx)*(ys[i]-my),0)/variance:NaN;
-    const fitted=Number.isFinite(slope)&&pairs.length>=3?[{color:'#202e42',line:true,points:[Math.min(...xs),Math.max(...xs)].map(x=>({x,y:my+slope*(x-mx)}))}]:[];
+    const fitted=metric==="Pearson"&&Number.isFinite(slope)&&pairs.length>=3?[{color:'#202e42',line:true,points:[Math.min(...xs),Math.max(...xs)].map(x=>({x,y:my+slope*(x-mx)}))}]:[];
     fit=fitted.length>0;
     const title=f=>f.gene||f.id;
     redraw=()=>{
@@ -95,7 +109,7 @@ $('expressionForm').onsubmit=event=>{
       const byGroup=new Map(colors);
       if(fit)fitted[0].color=style.fit;
       scatter('expressionCorrelation',title(a)+' vs '+title(b),
-        (Number.isFinite(corr)?`Pooled Pearson r = ${corr.toFixed(3)} · `:'')+`n = ${pairs.length}`+(fitted.length?' · Pooled linear fit':''),
+        (Number.isFinite(corr)?`Pooled ${metricLabel} = ${corr.toFixed(3)} · `:'')+`n = ${pairs.length}`+(fitted.length?' · Pooled linear fit':''),
         pairs.map(p=>({...p,r:style.radius,color:byGroup.get(p.group)||'#8793a1'})),
         title(a)+' ('+scale+')',title(b)+' ('+scale+')',colors,[],fitted);
     };
@@ -107,9 +121,10 @@ $('expressionForm').onsubmit=event=>{
     return `${display(feature)} · ${r.ref}: ${fmt(mean(values.slice(0,r.nA)))} · ${r.test}: ${fmt(mean(values.slice(r.nA)))}`;
   };
   summary.textContent=lng('各组均值','Group means')+' ('+scale+') — '+groupMeans(a,x)+
-    (b?' | '+groupMeans(b,y)+(Number.isFinite(corr)?` | Pearson r = ${corr.toFixed(3)} (n = ${pairs.length})`:lng(' | 无法估计 Pearson 相关',' | Pearson correlation unavailable')):'');
+    (b?' | '+groupMeans(b,y)+(Number.isFinite(corr)?` | ${metricLabel} = ${corr.toFixed(3)} (n = ${pairs.length})`:lng(' | 无法估计 相关',' | Correlation unavailable')):'');
   addFlow(['基因表达与相关性','Gene expression'],[a,b].filter(Boolean).map(display).join(' · ')+' → '+indices.length+' samples');
-  state.expressionResult={scale,redraw,plot:pairs.length>0,fit,summary:groupMeans(a,x)+(b?'; '+groupMeans(b,y)+(Number.isFinite(corr)?`; Pearson r = ${corr.toFixed(3)} across ${pairs.length} samples`:''):'')+'.'};
+  if(b)summary.textContent+=' · '+lng('组内 ','Within groups ')+metricLabel+' '+within;
+  state.expressionResult={metric,scale,redraw,plot:pairs.length>0,fit,summary:groupMeans(a,x)+(b?'; '+groupMeans(b,y)+(Number.isFinite(corr)?`; ${metricLabel} = ${corr.toFixed(3)} across ${pairs.length} samples. Within-group estimates were ${within}`:''):'')+'.'};
   invalidateWord();renderWordChoices();
   const wrapper=document.createElement('div');wrapper.className='table';wrapper.id='expressionTable';
   output.append(summary,wrapper);
@@ -176,7 +191,7 @@ $('networkForm').onsubmit=event=>{
       message('networkResults',lng(
         `已完成：${indices.length} 个样本，${assignments.length} 个表达特征，${modules.length} 个模块。${modules.length?'':' 当前设置没有检出模块，可调整软阈值或最小模块大小。'}`,
         `Completed: ${indices.length} samples, ${assignments.length} features, ${modules.length} modules.${modules.length?'':' No modules detected. Review the soft power and minimum module size.'}`)+' '+powerNote);
-      state.assistantStage='network';renderWordChoices();
+      renderWordChoices();
     } finally {controls.forEach(control=>control.disabled=false);}
   });
 };

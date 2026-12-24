@@ -3,13 +3,14 @@
 if(personalWorkspace){
   const specs={
     estimate:['ESTIMATE 基质/免疫评分','ESTIMATE',[],['tumor'],['immune','expression']],
-    activity:['TF 活性推断','DoRothEA TF activity',['minTargets','tfQ'],[],['tf','expression']],
+    signatures:['免疫与基质评分','Immune signatures',['immQ'],['scoreMode','tech'],['immune','expression']],
+    activity:['TF 活性推断','TF activity',['minTargets','tfQ'],['tfMode'],['tf','expression']],
     dgidb:['DGIdb 药物互作','DGIdb',[''],['genes','drugFile'],['ppi','docking']],
     tide:[...optionalStudies.tide,['tideCut'],['tumor','cancer'],['immune','expression']],
     cmap:[...optionalStudies.cmap,['cmapN','cmapQ'],[],['dgidb','docking']],
     ceRNA:[...optionalStudies.ceRNA,['ceSources'],['genes'],['tf','expression']],
     consensus:[...optionalStudies.consensus,['clusterK','clusterReps','clusterGenes'],['scope'],['gsva','immune']],
-    docking:[...optionalStudies.docking,['dockCut'],['genes','drugFile','dockFile','dockTarget','dockDrug','dockSource','full'],['dgidb','expression']],
+    docking:['分子对接','Molecular docking',['dockCut'],['dockSpecies','dockTarget','dockDrug','full','dockFile','dockSource'],['dgidb','expression']],
     association:['Hub–免疫关联','Hub–immune association',['rho','immP'],['genes','tumor'],['immune','gsva']]
   };
   specs.dgidb[2]=[];
@@ -49,7 +50,7 @@ if(personalWorkspace){
   function renderForm(){
     const [zh,en,cuts,fields]=specs[active],box=$('personalExtraFields'),saved=settings.get(active)||{};
     $('personalExtraTitle').textContent=lng(zh,en);
-    $('personalExtraIntro').textContent=lng('独立运行。基于本工作区的差异分析与输入基因。','Independent run using this workspace’s differential results and input genes.');
+    $('personalExtraIntro').textContent=active==='docking'?lng('无需表达矩阵。输入一个受体基因和一个小分子，自动寻找带共晶口袋的 PDB 结构，去水后运行 Vina。也可导入已有结果。','No matrix required. Select one receptor and ligand for water-stripped co-crystal docking or import existing results.'):lng('独立运行。基于本工作区的差异分析与输入基因。','Independent run using this workspace’s differential results and input genes.');
     box.replaceChildren();
     function control(name,label,type,value,opts){
       const wrap=document.createElement('label');
@@ -71,13 +72,17 @@ if(personalWorkspace){
       Object.assign(input,{min,max,step:step||'any',required:true});
     }
     for(const key of fields){
+      if(key==='tfMode')control(key,lng('调控库','Regulons'),'select','dorothea',[['dorothea','DoRothEA A/B'],['collectri','CollecTRI']]);
+      if(key==='scoreMode')control(key,lng('评分方法','Scoring method'),'select','xcell',[['xcell','xCell'],['markers','MCP-counter marker mean + ssGSEA']]);
+      if(key==='tech')control(key,lng('xCell 校准平台','xCell platform'),'select',state.tcga||state.geoCounts||state.result?.method!=='limma'?'rna':'array',[['rna','RNA-seq'],['array','Microarray']]);
+      if(key==='dockSpecies')control(key,lng('受体物种','Receptor species'),'select','9606',[['9606','人 · Human'],['10090','小鼠 · Mouse']]);
       if(key==='genes')control(key,lng('基因符号（逗号/空格分隔）','Gene symbols (comma or space separated)'),'text','');
       if(key==='tumor')control(key,lng('确认比较组为肿瘤','Confirm comparison tumors'),'checkbox',false);
       if(key==='cancer')control(key,'TIDE','select','Other',[['Other','Other'],['Melanoma','Melanoma'],['NSCLC','NSCLC']]);
       if(key==='scope')control(key,lng('聚类样本','Clustering samples'),'select','case',[['case',lng('比较组','Comparison')],['all',lng('全部','All')]]);
       if(key==='drugFile')control(key,lng('DGIdb TSV（可选）','DGIdb TSV (optional)'),'file');
       if(key==='dockFile')control(key,lng('对接结果 TSV/PDBQT（可选）','Docking TSV/PDBQT (optional)'),'file');
-      if(['dockTarget','dockDrug','dockSource'].includes(key))control(key,{dockTarget:'Target (PDBQT)',dockDrug:'Ligand (PDBQT)',dockSource:'Structure source (PDBQT)'}[key],'text','');
+      if(['dockTarget','dockDrug','dockSource'].includes(key))control(key,{dockTarget:lng('受体蛋白基因符号（如 CDK1）','Receptor gene symbol (e.g. CDK1)'),dockDrug:lng('配体英文名或 PubChem CID','Ligand name or PubChem CID'),dockSource:lng('仅导入 PDBQT 时填结构来源','Structure source for PDBQT import')}[key],'text','');
       if(key==='full')control(key,lng('标准搜索预算','Standard search budget'),'checkbox',true);
     }
     $('personalExtraForm').querySelector('button').disabled=busy;
@@ -95,13 +100,19 @@ if(personalWorkspace){
   }
   async function execute(key,s){
     const r=state.result;
-    if(!r)throw Error(lng('请先在此工作区运行差异分析。','Run differential analysis in this workspace first.'));
-    if(state.organism&&!/Homo sapiens/i.test(state.organism))throw Error(lng('该扩展分析使用人类参考库。','This analysis uses a human reference.'));
+    if(!r&&key!=='docking')throw Error(lng('请先在此工作区运行差异分析。','Run differential analysis in this workspace first.'));
+    if(key!=='docking'&&state.organism&&!/Homo sapiens/i.test(state.organism))throw Error(lng('该扩展分析使用人类参考库。','This analysis uses a human reference.'));
     const cuts={...stageDefaults(researchProtocols.validation)};
     for(const k of specs[key][2])cuts[k]=Number(s[k]);
-    const genes=advancedGenes(r);
+    const genes=r?advancedGenes(r):[];
     const requested=[...new Set((s.genes||'').toUpperCase().split(/[\s,，、;]+/).filter(Boolean))];
-    const hubs=requested.length?requested:state.advancedReports.ppi?.rows?.slice(1,6).map(row=>row[0])||[];
+    const receptor=(s.dockTarget||'').trim().toUpperCase();
+    const ligand=(s.dockDrug||'').trim().toUpperCase();
+    if(key==='docking'){
+      if(!/^[A-Z0-9][A-Z0-9.-]{0,39}$/.test(receptor))throw Error(lng('请填写一个受体基因符号。','One receptor symbol required.'));
+      if(!s.dockFile&&!/^[A-Z0-9(][A-Z0-9(), .+'-]{0,119}$/.test(ligand))throw Error(lng('请填写配体英文名或数字 CID。','Enter a ligand name or numeric CID.'));
+    }
+    const hubs=key==='docking'?[receptor]:requested.length?requested:state.advancedReports.ppi?.rows?.slice(1,6).map(row=>row[0])||[];
     if(specs[key][3].includes('genes')&&!hubs.length)throw Error(lng('请填写基因符号，或先运行 PPI 以获取候选基因。','Enter gene symbols or run PPI first.'));
     const archive=new JSZip(),notes=[],figures=[],tables=[],sources=[];
     const outputs={personal:true,cuts,archive,notes,progress(text){statuses.set(key,text);if(active===key)message('personalExtraStatus',text);},tsv(name,rows){tables.push({name,rows});archive.file(name+'.tsv',resultTable(rows));},resources(...args){sources.push(args);},
@@ -112,10 +123,11 @@ if(personalWorkspace){
         copy.id='personal-'+key+'-'+name;
         figures.push({canvas:copy,name,caption});
       }};
-    const profile=profileFor(r,s);
+    const profile=profileFor(r||{method:'limma'},s);
     let response;
     if(key==='estimate')response=await cohortEstimate(r,profile,outputs);
-    if(key==='activity')response=await cohortActivity(r,outputs,hubs);
+    if(key==='activity')response=s.tfMode==='collectri'?await cohortCollectri(r,outputs,hubs):await cohortActivity(r,outputs,hubs);
+    if(key==='signatures')response=s.scoreMode==='xcell'?await cohortXcell(r,{...profile,type:s.tech},outputs):await cohortOrthogonalImmune(r,null,outputs);
     if(key==='dgidb')response={summary:'DGIdb records: '+await planDgidb(hubs,s.drugFile,outputs)};
     if(key==='tide'){
       if(!profile.tumor||r.nB<5)throw Error(lng('需要确认比较组至少五份肿瘤样本。','Confirm at least five comparison tumors.'));
@@ -129,7 +141,7 @@ if(personalWorkspace){
       response=await clusterSamples(r,indices,outputs);
     }
     if(key==='docking'){
-      if(!s.dockFile)await planDgidb(hubs,s.drugFile,outputs);
+      Object.assign(profile.extras,{taxon:Number(s.dockSpecies),manualLigand:ligand});
       response=await dockingEvidence(hubs,profile,s.dockFile,outputs);
     }
     if(key==='association'){
@@ -154,7 +166,7 @@ if(personalWorkspace){
       const summary=document.createElement('summary');summary.textContent=item.name+' · '+Math.max(0,item.rows.length-1)+' records';
       const preview=document.createElement('div');preview.className='table';preview.id='personal-table-'+key+'-'+item.name;
       const download=document.createElement('button');download.type='button';download.className='secondary';download.textContent=lng('下载 TSV','Download TSV');
-      details.append(summary,download,preview);node.append(details);
+      details.open=item.name==='docking-scores';details.append(summary,download,preview);node.append(details);
       download.onclick=()=>showDownload(null,new File([resultTable(item.rows)],datasetFilename('personal-'+item.name+'.tsv'),{type:'text/tab-separated-values'}),lng);
       details.addEventListener('toggle',()=>{if(details.open&&!preview.childNodes.length)table(preview.id,item.rows[0],item.rows.slice(1,21));});
     }
@@ -176,10 +188,10 @@ if(personalWorkspace){
       exportButton.disabled=true;
       try{
         const references=[...new Set(notes.flatMap(n=>n.references||[]))].map(k=>papers[k]).filter(Boolean);
-        const sections=[[specs[key][1]+' · '+state.source],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),'Single-cohort exploratory analysis.'],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
+        const sections=[[specs[key][1]+' · '+(key==='docking'?receptor+' / '+(ligand||'import'):state.source)],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),'Single-cohort exploratory analysis.'],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
         const word=await docx(sections,figures.map((f,i)=>({number:i+1,panels:[f]})));
         archive.file('analysis.docx',await word.arrayBuffer());
-        archive.file('settings.json',JSON.stringify({dataset:state.source,reference:r.ref,comparison:r.test,nA:r.nA,nB:r.nB,thresholds:cuts,genes:hubs,resources:sources},null,2));
+        archive.file('settings.json',JSON.stringify({dataset:key==='docking'?null:state.source,reference:r?.ref,comparison:r?.test,nA:r?.nA,nB:r?.nB,ligand,taxon:s.dockSpecies,method:s.tfMode||s.scoreMode,thresholds:cuts,genes:hubs,resources:sources},null,2));
         for(const f of figures)for(const format of ['png','pdf','tiff','svg']){
           const file=await figureFile(f.canvas,format);archive.file('figures/'+f.name+'.'+format,await file.arrayBuffer());
         }

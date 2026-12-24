@@ -183,30 +183,3 @@ async function runDeletion(r){
  summary:[target.name+'（匹配 '+target.hits.length+' 个特征）移除后，连接权重合计减少 '+total+'，损失最大的是 '+edges[0][0]+'。仅反映网络结构，不能预测真实敲除后的表达变化。','Removing '+target.name+' reduced total edge weight by '+total+'. The largest loss involved '+edges[0][0]+'. This descriptive network measure does not estimate expression responses to knockout.']};
 }
 
-assistantModules.prediction=advancedNames.prediction;
-assistantModules.deletion=advancedNames.deletion;
-$('outputNav').append($('outputNav').querySelector('[data-view=word]'),$('outputNav').querySelector('[data-view=history]'));
-const chatStep=document.createElement('p');
-$('assistant').querySelector('summary').after(chatStep);
-let previousContrast;
-function placeChat(){
- const chat=$('assistant');
- if(previousContrast!==state.result){
-   previousContrast=state.result;
-   $('assistantClear').click();
- }
- const guides=[...document.querySelectorAll('.result-guidance')].filter(el=>el.getClientRects().length);
- const guide=guides.find(el=>el.contains(document.activeElement))||guides.at(-1);
- if(guide){
-   const summary=guide.querySelector('p');
-   if(summary&&summary.nextElementSibling!==chat)summary.after(chat);
-   const stage=$('outputNav').querySelector('[aria-pressed=true]')?.textContent||'';
-   const context=[/^(GSE[0-9]+|TCGA-[A-Z]+)$/.test(state.source)?state.source:lng('本地数据','Local data'),stage,lng('你希望下一步解决什么问题？','What would you like to learn next?')].join(' · ');
-   if(chatStep.textContent!==context)chatStep.textContent=context;
- }else{
-   if(chatStep.textContent)chatStep.textContent='';
-   if(chat.previousElementSibling!==$('history'))$('history').after(chat);
- }
-}
-new MutationObserver(placeChat).observe($('outputNav').parentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','open','aria-pressed']});
-placeChat();

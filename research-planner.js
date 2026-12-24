@@ -15,7 +15,7 @@ const researchProtocols={
   network:{stars:1,name:['基础版','Basic'],network:400,algorithms:2,top:10,max:5,
     steps:[...cohortCommonSteps,
       ['双算法筛选','Two-rank intersection','STRING {score} · Degree ∩ MCC · Top {top}'],
-      ['Hub 表达与调控药物互作','Hub expression, regulation and drugs','TRRUST / DoRothEA · Top {tf} · DGIdb']]},
+      ['Hub 表达与调控药物互作','Hub expression, regulation and drugs','TRRUST · Top {tf} · DGIdb']]},
   stability:{stars:2,name:['进阶版','Advanced'],network:700,algorithms:3,top:10,max:5,
     steps:[...cohortCommonSteps,...deeperSteps,
       ['三算法筛选','Three-rank intersection','STRING {score} · Degree ∩ MCC ∩ MNC · Top {top}'],
@@ -28,7 +28,7 @@ const researchProtocols={
       hubAuditStep,
       ['Hub 分组 GSVA','Hub-stratified GSVA','Hallmark + KEGG · {permutations} permutations · BH < {gsvaQ}'],
       ['分层五折内部交叉验证','Five-fold internal CV','Ridge logistic · ROC, PR, calibration, DCA, MCC, balanced accuracy · cutoff 0.5 · supplementary {decision}'],
-      ['校正后的免疫关联','Adjusted immune associations','Partial Spearman |ρ| > {rho} · BH < {immP}'],activityStep,['TF–Hub 定向注释','Directed TF–Hub annotations','TRRUST / DoRothEA / CollecTRI'],['药物互作与自动对接','Drug interactions and automatic docking','DGIdb · structure availability · Vina']]}
+      ['校正后的免疫关联','Adjusted immune associations','Partial Spearman |ρ| > {rho} · BH < {immP}'],activityStep,['TF–Hub 定向注释','Directed TF–Hub annotations','TRRUST / DoRothEA / CollecTRI'],['药物互作','Drug interactions','DGIdb']]}
 };
 
 function cohortAlgorithms(plan,profile){
@@ -139,7 +139,9 @@ async function runResearchProtocol(id,profile,files){
     title.textContent=step+' · '+lng(({completed:'完成',unavailable:'不可用',dependency:'依赖未满足',partial:'部分完成',empty:'无符合条件的结果'})[status]||status,status);
     detail.textContent=lng('输入：','Input: ')+input+' · '+lng('输出：','Output: ')+output+' · '+threshold;
     li.append(title,detail);
-    $('researchLog').append(li);
+    li.dataset.status=status;
+    $('researchLog').prepend(li);
+    $('auditCount').textContent=audit.length;
     addProtocolFlow({step,status,input,threshold,output});
   };
   const step=async(name,input,threshold,version,evidence,work)=>{
@@ -175,6 +177,7 @@ async function runResearchProtocol(id,profile,files){
   notes.push({methods:'The single cohort was profiled by '+(profile.type==='rna'?'bulk RNA sequencing':'expression microarray')+'.'+
     (r.method==='limma'?'':' Gene-level expression summaries used log2[10⁶ × (count + 0.5) / (library size + 1)].')});
   if(protocol.algorithms!==researchProtocols[id].algorithms)notes.push({methods:'The predefined small-cohort rule (total n < 40 or either group n < 10) reduced six topology ranks to Degree, MCC and MNC. This heuristic limits ranking complexity in small datasets.'});
+  notes.push({methods:'We used differential expression and phenotype-associated co-expression to define the candidate set for network analysis. Pathway and cell-composition analyses provided biological context and did not determine eligibility. Multiplicity adjustments were applied within the reported test families. All follow-up analyses used the same cohort and were exploratory.'});
   const flagged=inspectPca(r,outputs);
   r.pcaFlags=outputs.flags;
   drawPca(r);
@@ -289,8 +292,8 @@ async function runResearchProtocol(id,profile,files){
     else if(!immune)mark('Hub–immune association','dependency',hubs.length,'LM22 required','—','Immune data unavailable','Interpretation');
     else await step('Hub–immune association',hubs.length+' × '+immune.length,'|ρ| > '+cuts.rho+' · BH < '+cuts.immP,'Partial Spearman / R','Adjusted correlations',()=>cohortAssociation(r,hubs,immune,estimate,profile,outputs));
   }
-  if(protocol.stars>=2||hubs.length)await step('Global inferred TF activity differences (DoRothEA)',genes.length,'Targets ≥ '+cuts.minTargets+' · BH < '+cuts.tfQ,'DoRothEA 1.7.4 A/B','Computational prediction',()=>cohortActivity(r,outputs,hubs));
-  if(protocol.stars>=2||hubs.length)await step('CollecTRI TF activity and Hub annotation',genes.length,'Signed target mean · BH < '+cuts.tfQ,'OmniPath CollecTRI','Computational prediction',()=>cohortCollectri(r,outputs,hubs));
+  if(protocol.stars>=2)await step('Global inferred TF activity differences (DoRothEA)',genes.length,'Targets ≥ '+cuts.minTargets+' · BH < '+cuts.tfQ,'DoRothEA 1.7.4 A/B','Computational prediction',()=>cohortActivity(r,outputs,hubs));
+  if(protocol.stars>=2)await step('CollecTRI TF activity and Hub annotation',genes.length,'Signed target mean · BH < '+cuts.tfQ,'OmniPath CollecTRI','Computational prediction',()=>cohortCollectri(r,outputs,hubs));
   if(final.length){
       await step('DGIdb associations',final.length,'Curated interaction records','DGIdb download, snapshot or uploaded evidence','Hypothesis generation only',async()=>{
         const count=await planDgidb(final,files.dgidb,outputs);
@@ -298,10 +301,10 @@ async function runResearchProtocol(id,profile,files){
       });
   }else if(protocol.stars>1)needsHub('DGIdb associations');
   section='optional';
-  const additional={...profile,extras:{...profile.extras,docking:protocol.stars===3||profile.extras.docking,cmap:protocol.stars===2||profile.extras.cmap}};
-  await runOptionalStudies({r,genes,hubs,profile:additional,files,outputs,step,mark});
+  await runOptionalStudies({r,genes,hubs,profile,files,outputs,step,mark});
   if(protocol.stars===3)notes.push({supplement:true,label:'Alternative splicing availability',results:'Transcript-level splicing analysis was omitted because this workflow takes a gene-level expression matrix. Junction counts or adequately annotated aligned reads and a dedicated splicing pipeline would be needed.'});
   message('researchRunStatus',lng('正在绘制研究流程图…','Drawing study workflow…'));
+  protocol.layout=profile.layout;
   const overview=studyWorkflow(r,protocol,highlights,hubs,flagged,outputs);
   await outputs.figure(overview,'Study-workflow',r.cohort.summary+' Cohort, analysis branches and principal results. Counts refer to unique gene symbols after mapping. The analysis log records any unmet prerequisites or data access limits.'+(outputs.validation?' Internal validation repeated feature selection within each training fold.':''),false);
   const first=previews.pop();
@@ -326,17 +329,22 @@ async function runResearchProtocol(id,profile,files){
   }
   r.software=software;
   const conclusion=final.length?'The retained network hubs were '+final.join(', ')+'.':'No final network hubs could be established.';
-  const keyStage=['DGIdb associations','Hub-stratified GSVA','Internal cross-validation'][protocol.stars-1];
+  const keyStage=['DGIdb associations','Full-pipeline bootstrap feature selection','Internal cross-validation'][protocol.stars-1];
   const primary=audit.find(row=>row[0]===keyStage&&['completed','partial'].includes(row[1]));
   const keyResult=protocol.stars===1?[outputs.trrustSummary,outputs.drugSummary].filter(Boolean).join(' '):
-    primary?(protocol.stars===2?outputs.gsvaSummary:primary[5]):'';
+    protocol.stars===2?[primary?.[5],outputs.gsvaSummary].filter(Boolean).join(' '):primary?.[5]||'';
   const summary=[outputs.immuneSummary,module?'The positive module screen yielded '+module.length+' overlapping genes.':'',conclusion,keyResult].filter(Boolean).join(' ');
   const completed=name=>audit.some(row=>row[0]===name&&row[1]==='completed');
   const abstractMethods=(completed('Immune composition')?' We estimated relative immune composition using LM22.':'')+(module?' We screened phenotype-associated co-expression modules.':'')+(completed('STRING and topology intersection')?' We ranked the intersecting genes using STRING topology.':'');
   const repeatedTests=r.design.repeated&&completed('Immune composition')&&completed('WGCNA module ∩ DEG')?
     (r.design.paired===r.design.blocks.size?' LM22 and module tests used paired contrasts.':' LM22 and module tests used participant-clustered inference.'):'';
-  const focus=[[outputs.trrustSummary?'We tested TRRUST target enrichment.':'',outputs.drugSummary?'We queried DGIdb for drug interactions.':''].filter(Boolean).join(' '),'We evaluated within-cohort expression stability and hub-stratified pathway scores.','We evaluated ridge logistic models by stratified five-fold cross-validation with fold-specific feature selection.'][protocol.stars-1];
-  notes.push({abstractMethods:abstractMethods+repeatedTests+(primary||protocol.stars===1?' '+focus:''),abstract:summary,discussion:final.length?
+  const stabilityMethods=[
+    completed('Internal bootstrap stability')?'We resampled the cohort to assess expression contrasts for fixed hubs.':'',
+    completed('Full-pipeline bootstrap feature selection')?'We separately estimated selection frequencies by repeating the screening pipeline.':'',
+    completed('Hub-stratified GSVA')?'We compared pathway scores across hub expression strata.':''
+  ].filter(Boolean).join(' ');
+  const focus=[[outputs.trrustSummary?'We tested TRRUST target enrichment.':'',outputs.drugSummary?'We queried DGIdb for drug interactions.':''].filter(Boolean).join(' '),stabilityMethods,'We evaluated ridge logistic models by stratified five-fold cross-validation with fold-specific feature selection.'][protocol.stars-1];
+  notes.push({abstractMethods:abstractMethods+repeatedTests+(primary||protocol.stars!==3?' '+focus:''),abstract:summary,discussion:final.length?
     'The overlap of differential expression with positive co-expression and network connectivity prioritized '+final.join(', ')+'. Hub prioritization is exploratory and sensitive to the STRING confidence cutoff, the centrality measures and the rank threshold. Shared expression patterns may also reflect cell mixture. All analyses use a single cohort, and causal relationships require independent testing.':
     'Additional evidence would be required to prioritize individual hubs in this contrast.'});
   outputs.tsv('research-step-audit',[['step','status','input','threshold','tool_version','output','evidence'],...audit]);
@@ -469,6 +477,13 @@ function installResearchPlanner(){
       <label><span id="rpEffectLabel"></span><input id="rpEffect" type="number" min="0" step="any" value="1" required></label>
       <label><span id="rpAlphaLabel"></span><input id="rpAlpha" type="number" min="0.0001" max="1" step="any" value="0.05" required></label>
     </div>
+    <label class="layout-picker"><span id="layoutLabel"></span>
+      <select id="rpLayout">
+        <option value="timeline">时间轴 / Timeline</option>
+        <option value="branches">双轨分支 / Parallel tracks</option>
+        <option value="journal">期刊分栏 / Editorial columns</option>
+      </select>
+    </label>
     <details id="rpProtocolDetails">
       <summary id="rpProtocolTitle"></summary>
       <div id="rpProtocol"></div><div class="stage-fields" id="stageCutoffs"></div>
@@ -494,7 +509,7 @@ function installResearchPlanner(){
     <div id="researchWord" class="file-ready"></div>
     <div id="researchDownload" class="file-ready"></div>
     <button id="rpFigureTitle" type="button" class="secondary" hidden></button>
-    <ol id="researchLog"></ol>
+    <details class="run-audit"><summary><span id="auditLabel"></span> <b id="auditCount">0</b></summary><ol id="researchLog"></ol></details>
   `;
   $('data').after(section);
   optionalPanel();
@@ -517,6 +532,8 @@ function installResearchPlanner(){
     rpRuntimeHelp:['检查浏览器 R 环境的实际软件包加载状态。检查可能需要下载依赖；失败会显示具体报错。','Check whether required R packages actually load in the browser. This can download dependencies; failures are displayed.'],
     rpCheckPackages:['检查当前方案所需 R 包','Check required R packages'],
     rpDrugLabel:['DGIdb 官方互作表（可选）','DGIdb curated interaction TSV (optional)'],
+    auditLabel:['运行记录与参数','Run log and parameters'],
+    layoutLabel:['Figure 1 · 流程图样式','Figure 1 · Workflow layout'],
     rpProtocolTitle:['分析步骤与阈值 · 复用设置','Steps, thresholds and saved settings'],
     rpReuseLabel:['复用上一份结果包里的 run-settings.json','Reuse run-settings.json from a previous archive'],
     rpAlphaLabel:['方案 FDR 上限','Plan FDR cutoff'],
@@ -536,7 +553,7 @@ function installResearchPlanner(){
     rpTech:[['unknown','未确定（请核对）','Unknown (confirm)'],['rna','Bulk RNA-seq','Bulk RNA-seq'],['array','表达芯片','Microarray']],
     rpScale:[['log','log₂(x)','log₂(x)'],['log1','log₂(x + 1)','log₂(x + 1)'],['linear','线性表达 / counts','Linear / counts']]
   };
-  let currentMatrix,selection='network',latest=null,running=false,checking=false,contrastKey='',forcedDockChoice=null,forcedCmapChoice=null;
+  let currentMatrix,selection='network',latest=null,running=false,checking=false,contrastKey='';
   let manualSelection = false;
   const choices = new Map();
   for (const [key, plan] of Object.entries(researchProtocols)) {
@@ -605,6 +622,7 @@ function installResearchPlanner(){
     state.planExport=null;
     document.dispatchEvent(new Event('figureschanged'));
     $('researchLog').replaceChildren();
+    $('auditCount').textContent='0';
     message('researchRunStatus','');
   }
   function selectPlan(key) {
@@ -671,11 +689,11 @@ function installResearchPlanner(){
     refresh();
   }
   function refresh(){
-    const files={dock:$('dockFile').files[0],dgidb:$('rpDrug').files[0]};
+    const files={dgidb:$('rpDrug').files[0]};
     const ref=$('reference').value,test=$('case').value;
     const selected=(state.samples||[]).filter(s=>s.group&&(s.group===ref||s.group===test));
     if($('method').value!=='limma'||state.tcga||state.geoCounts)$('rpTech').value='rna';
-    const profile={extras:getOptions(),hasMatrix:!!state.matrix,species:$('rpSpecies').value,type:$('rpTech').value,
+    const profile={layout:$('rpLayout').value,extras:getOptions(),hasMatrix:!!state.matrix,species:$('rpSpecies').value,type:$('rpTech').value,
       confirmed:$('confirmGroups').checked,referenceN:selected.filter(s=>s.group===ref).length,
       comparisonN:selected.filter(s=>s.group===test).length,
       disease:$('rpDisease').value.trim(),scale:$('method').value==='limma'?$('rpScale').value:'linear',
@@ -726,16 +744,7 @@ function installResearchPlanner(){
     $('rpOptional').inert=running||checking;
     $('splicingNote').hidden=selection!=='validation';
     const plan = researchProtocols[selection];
-    const high=plan.stars===3,advanced=plan.stars===2;
-    if(advanced&&forcedCmapChoice===null)forcedCmapChoice=$('use-cmap').checked;
-    if(!advanced&&forcedCmapChoice!==null){$('use-cmap').checked=forcedCmapChoice;forcedCmapChoice=null;}
-    $('use-cmap').disabled=advanced;
-    if(advanced)$('use-cmap').checked=true;
-    if(high&&forcedDockChoice===null)forcedDockChoice=$('use-docking').checked;
-    if(!high&&forcedDockChoice!==null){$('use-docking').checked=forcedDockChoice;forcedDockChoice=null;}
-    $('use-docking').disabled=high;
-    if(high)$('use-docking').checked=true;
-    showOptions({...profile,extras:{...profile.extras,docking:high||profile.extras.docking,cmap:advanced||profile.extras.cmap}});
+    showOptions(profile);
     drawCatalog(finding);
     const available = finding.eligible.includes(selection);
     $('rpReview').hidden=!profile.hasMatrix;
@@ -748,7 +757,7 @@ function installResearchPlanner(){
     pane.classList.toggle('needs-data',!available&&profile.hasMatrix);
     const panel=$('rpProtocol');
     const list = document.createElement('ol');
-    for (const [zh, en, detail] of plan.steps.concat(extraSteps({...profile,extras:{...profile.extras,docking:plan.stars===3||profile.extras.docking,cmap:plan.stars===2||profile.extras.cmap}}).filter(x=>plan.stars!==3||x[1]!=='Molecular docking'))) {
+    for (const [zh,en,detail] of plan.steps.concat(extraSteps(profile))) {
       const item = document.createElement('li');
       const name = document.createElement('strong');
       const text = document.createElement('small');
@@ -767,7 +776,7 @@ function installResearchPlanner(){
     }
     for(const input of fields.querySelectorAll('input')){
       const key=input.dataset.cut;
-      input.closest('label').hidden=(extraCutGroup[key]&&!profile.extras[extraCutGroup[key]]&&!(plan.stars===3&&key==='dockCut')&&!(plan.stars===2&&extraCutGroup[key]==='cmap'))||((key==='permutations'||key==='gsvaQ'&&!profile.groupGsva)&&plan.stars<2&&!profile.pathways)||
+      input.closest('label').hidden=(extraCutGroup[key]&&!profile.extras[extraCutGroup[key]])||((key==='permutations'||key==='gsvaQ'&&!profile.groupGsva)&&plan.stars<2&&!profile.pathways)||
         (['rho','immP'].includes(key)&&plan.stars<2&&!profile.association);
     }
     const scope=$('rpScope');
@@ -872,13 +881,11 @@ function installResearchPlanner(){
       // Data, cohort evidence, annotations and credentials must belong to this run.
       resetResults();
       manualSelection=true;
+      $('rpLayout').value=['branches','journal'].includes(saved.profile?.layout)?saved.profile.layout:'timeline';
       selectPlan(saved.protocol);
       if(saved.profile?.extras){
         const extras=saved.profile.extras;
         for(const key of Object.keys(optionalStudies))$('use-'+key).checked=extras[key]===true;
-        $('dockPairs').value=[1,2,3].includes(extras.pairLimit)?String(extras.pairLimit):'1';
-        $('dockFull').checked=extras.dockFull===true;
-        for(const key of ['targetFilter','ligandFilter'])$(key).value=typeof extras[key]==='string'?extras[key].slice(0,$(key).maxLength):'';
         if([...$('focusedPhenotype').options].some(o=>o.value===extras.signature))$('focusedPhenotype').value=extras.signature;
         if(['case','all'].includes(extras.clusterScope))$('clusterScope').value=extras.clusterScope;
         if(['NSCLC','Melanoma','Other'].includes(extras.cancer))$('extraCancer').value=extras.cancer;
@@ -970,7 +977,7 @@ function installResearchPlanner(){
     clearPlanOutput();
     message('researchRunStatus',lng('正在运行差异分析…','Running differential expression…'));
     const finishProgress=trackRun();
-    const controls=['data','design','language','outputNav','results','assistant','figureStylePicker'].map($).filter(Boolean);
+    const controls=['data','design','language','outputNav','results','figureStylePicker'].map($).filter(Boolean);
     const previous=controls.map(element=>element.inert);
     controls.forEach(element=>element.inert=true);
     try{await new Promise(resolve=>setTimeout(resolve,30));await action('research','researchRunStatus',()=>runResearchProtocol(id,profile,files));}

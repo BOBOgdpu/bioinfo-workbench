@@ -108,7 +108,7 @@ function addProtocolResults(notes,methods,results,figure,cite){
   const supplemental=[];
   const names={
     de:'Differential expression and pathway context',immune:'Immune microenvironment',
-    network:'WGCNA and hub selection',functional:'Hub-stratified pathway associations',
+    network:'WGCNA and hub selection',functional:'Internal stability and pathway associations',optional:'Exploratory analyses',
     model:'Model performance',exploration:'Immune associations, TF activity and drug exploration'
   };
   let links=new Set();

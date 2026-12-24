@@ -5,7 +5,6 @@ const optionalStudies={
   cmap:['CMap 药物反向匹配','CMap signature reversal'],
   ceRNA:['ceRNA 调控网络','ceRNA regulatory network'],
   consensus:['共识聚类','Consensus clustering'],
-  docking:['分子对接','Molecular docking'],
   phenotype:['聚焦表型评分','Focused phenotype score']
 };
 
@@ -19,50 +18,32 @@ function optionalPanel(){
     if(key==='tide')row.insertAdjacentHTML('beforeend','<select id="extraCancer" aria-label="TIDE model"><option>Other</option><option>Melanoma</option><option>NSCLC</option></select>');
     if(key==='consensus')row.insertAdjacentHTML('beforeend','<select id="clusterScope" aria-label="Consensus clustering samples"><option value="case"></option><option value="all"></option></select>');
     if(key==='phenotype')row.insertAdjacentHTML('beforeend','<select id="focusedPhenotype" aria-label="Focused Hallmark signature"><option value="HYPOXIA">Hypoxia / 缺氧</option><option value="EPITHELIAL_MESENCHYMAL_TRANSITION">EMT / 上皮间质转化</option><option value="E2F_TARGETS">Proliferation / 增殖</option></select>');
-    if(key==='docking')row.insertAdjacentHTML('beforeend',[
-      '<div id="dockAuto"><label><span id="pairCountLabel"></span><select id="dockPairs"><option>1</option><option>2</option><option>3</option></select></label>',
-      '<label><span id="targetFilterLabel"></span><input id="targetFilter" maxlength="35"></label>',
-      '<label><span id="ligandFilterLabel"></span><input id="ligandFilter" maxlength="95"></label>',
-      '<label><input id="dockFull" type="checkbox"><span id="fullLabel"></span></label></div>',
-      '<details id="dockInput" ><summary id="dockLabel"></summary><p id="dockFormat"></p>',
-      '<label>Vina PDBQT / TSV<input id="dockFile" type="file" accept=".pdbqt,.tsv,.txt"></label>',
-      '<label><span id="drugLabel"></span><input id="dockDrug" maxlength="80" placeholder="Dinaciclib"></label>',
-      '<label><span id="targetLabel"></span><input id="dockTarget" maxlength="35" placeholder="CDK1"></label>',
-      '<label><span id="pdbLabel"></span><input id="dockSource" maxlength="90" placeholder="PDB 6GU6"></label>',
-      '<a id="dockTemplate" href="docking-template.tsv" download></a></details>'].join(''));
     section.append(row);
   }
   for(const [id,value] of [['extraAll',true],['extraNone',false]])$(id).onclick=()=>{
     for(const key of Object.keys(optionalStudies))if(!$('use-'+key).disabled)$('use-'+key).checked=value;
     section.dispatchEvent(new Event('change',{bubbles:true}));
   };
-  $('dockFile').onchange=()=>{if($('dockFile').files.length)$('use-docking').checked=true;};
 }
 
 function resetOptions(){
   for(const key of Object.keys(optionalStudies))$('use-'+key).checked=false;
-  for(const field of ['dockFile','dockDrug','dockTarget','dockSource','targetFilter','ligandFilter'])$(field).value='';
   $('extraCancer').value=/SKCM|melanoma|GSE15605/i.test(state.source+' '+state.geoTitle)?'Melanoma':
     /TCGA-LUAD|TCGA-LUSC|NSCLC/i.test(state.source+' '+state.geoTitle)?'NSCLC':'Other';
   $('clusterScope').value='case';
   $('focusedPhenotype').value='HYPOXIA';
-  $('dockFull').checked=false;
-  $('dockPairs').value='1';
+
 }
 
 function getOptions(){
   return {
     ...Object.fromEntries(Object.keys(optionalStudies).map(k=>[k,$('use-'+k).checked])),
     signature:$('focusedPhenotype').value,cancer:$('extraCancer').value,clusterScope:$('clusterScope').value,
-    pairLimit:Number($('dockPairs').value),dockFull:$('dockFull').checked,
-    targetFilter:$('targetFilter').value.trim().toUpperCase(),ligandFilter:$('ligandFilter').value.trim().toUpperCase(),
-    dockTarget:$('dockTarget').value.trim().toUpperCase(),dockDrug:$('dockDrug').value.trim(),dockSource:$('dockSource').value.trim()
   };
 }
 function showOptions(profile){
   const opts=profile.extras;
   const n=opts.clusterScope==='case'?profile.comparisonN:profile.comparisonN+profile.referenceN;
-  const file=$('dockFile').files[0];
   const count=Object.keys(optionalStudies).filter(k=>opts[k]).length;
   $('optionalTitle').textContent=lng('可选分析','Optional analyses')+' · '+count+'/'+Object.keys(optionalStudies).length;
   $('extraAll').textContent=lng('全选','Select all');
@@ -73,18 +54,6 @@ function showOptions(profile){
   $('clusterScope').hidden=!opts.consensus;
   $('focusedPhenotype').hidden=!opts.phenotype;
   $('extraCancer').hidden=!opts.tide;
-  $('dockAuto').hidden=!opts.docking||!!file;
-  $('pairCountLabel').textContent=lng('最多对接几种靶蛋白（每种一个配体）','Maximum targets, one ligand each');
-  $('targetFilterLabel').textContent=lng('指定本次 Hub（留空自动匹配）','Restrict to a selected hub (optional)');
-  $('ligandFilterLabel').textContent=lng('指定 DGIdb 药名（留空自动匹配）','Exact DGIdb drug name (optional)');
-  $('fullLabel').textContent=lng('标准搜索预算（耗时较长）','Standard search budget (slower)');
-  $('dockInput').hidden=!opts.docking;
-  $('dockLabel').textContent=lng('导入自己的对接结果','Import your docking results');
-  $('drugLabel').textContent=lng('配体名称（PDBQT）','Ligand (PDBQT)');
-  $('targetLabel').textContent=lng('靶基因（PDBQT）','Target gene (PDBQT)');
-  $('pdbLabel').textContent=lng('结构来源（PDBQT）','Structure source (PDBQT)');
-  $('dockFormat').textContent=lng('上传文件后优先使用你的结果。PDBQT 须含 VINA RESULT 并填写下列三项。','Uploads override automatic docking. For PDBQT, include VINA RESULT lines and specify all three fields.');
-  $('dockTemplate').textContent=lng('下载 TSV 表头模板','Download TSV header');
   const help=(key,condition,text)=>{
     const hint=$('hint-'+key);
     hint.textContent=text;
@@ -99,9 +68,6 @@ function showOptions(profile){
   help('consensus',n>=15,n<15?lng('当前 '+n+' 例，至少需 15 例。可切换到两组全部样本。','Only '+n+' samples. Requires ≥15. Try all samples.'):
     lng(n+' 例 · 仅用高变基因聚类，组别用于结果对照。',n+' samples · variable genes only. Group labels annotate the result.'));
   help('phenotype',true,lng('预设 Hallmark 缺氧、EMT 或 E2F 增殖评分。','Prespecified Hallmark hypoxia, EMT or E2F proliferation score.'));
-  const ready=file&&(!/\.pdbqt$/i.test(file.name)||opts.dockTarget&&opts.dockDrug&&opts.dockSource);
-  help('docking',!file||ready,file?(ready?lng('核对上传文件与本次 Hub。','Match uploaded results to this run.'):lng('请补全配体、靶基因和结构来源。','Supply ligand, target and receptor source.')):
-    lng('自动匹配 Hub 与 DGIdb 小分子，优先使用已收录的结构。按需向 PDBe、PDB 和 PubChem 查询蛋白编号或药名，在浏览器去水并运行 Vina（exhaustiveness 8），重对接共晶配体检查 RMSD。需有共晶口袋和 3D 配体。','Match hubs to DGIdb molecules. Prefer archived structures, otherwise request IDs or names from PDBe, PDB and PubChem. Remove waters and run Vina (exhaustiveness 8) and native ligand redocking locally. Requires a co-crystal pocket and a 3D conformer.'));
 
 }
 
@@ -439,21 +405,22 @@ async function dockingEvidence(hubs,profile,file,outputs){
     rows=simulation.rows;
   }
   const hits=rows.filter(x=>hubs.includes(x.target)).sort((a,b)=>a.energy-b.energy);
-  if(!hits.length)throw Error(lng('对接靶点须匹配本次 Hub 中的基因。','No docking targets match this run. Expected ')+hubs.join(', '));
+  if(!hits.length)throw Error(lng('对接靶点须匹配填写的受体。','No docking targets match this run. Expected ')+hubs.join(', '));
   const cut=outputs.cuts.dockCut;
   outputs.tsv('docking-scores',[['target','ligand','score_kcal_mol','method','structure','pose','below_or_equal','source'],
     ...hits.map(x=>[x.target,x.drug,x.energy,x.method,x.structure,x.pose,x.energy<=cut,file?'user':'browser Vina 1.2.7'])]);
-  const chart=effectPlot('Molecular docking scores',file?'User-supplied results   ·   matched targets only':'AutoDock Vina 1.2.7   ·   selected Hub–DGIdb pairs',
+  const chart=effectPlot('Molecular docking scores',file?'User-supplied results   ·   matched targets only':'AutoDock Vina 1.2.7   ·   selected receptor and ligand',
     (simulation&&simulation.charts.length>1?hits.filter(x=>x.pose<=4):hits).slice(0,14).map(x=>({label:x.target+' / '+x.drug+(x.pose?' · '+x.pose:''),value:x.energy,highlight:x.energy<=cut})),'Docking score (kcal/mol)');
   await outputs.figure(chart,'Docking','Exploratory docking scores for retained targets. Color highlights scores ≤ '+cut+' kcal/mol, a descriptive guide. For multi-target runs, up to four poses per pair are shown. The full score table accompanies the figure.');
   for(const [index,view] of (simulation?.charts||[]).entries()){
     const name=index?'Docking-pose-'+(index+1):'Docking-overlay';
+    await outputs.figure(view.pocket,'Binding-site',view.label+'. Coordinate projection of the predicted pose. The accompanying view.pml renders the complex in PyMOL.');
     await outputs.figure(view.canvas,name,view.label+'. Lowest-scoring predicted pose. Lines join projected heavy atoms separated by ≤1.92 Å in three dimensions. Bars give nearest-residue distances, without assigning bond types.');
   }
   const best=hits[0];
-  const summary=simulation?'Exploratory docking. '+simulation.description:hits.length+' of '+rows.length+' docking records matched the hubs. The lowest recorded score was '+best.energy.toFixed(3)+' kcal/mol ('+best.drug+' and '+best.target+'). No redocking validation was performed for imported scores.';
+  const summary=simulation?'Exploratory docking. '+simulation.description:hits.length+' of '+rows.length+' docking records matched the receptor. The lowest recorded score was '+best.energy.toFixed(3)+' kcal/mol ('+best.drug+' and '+best.target+'). No redocking validation was performed for imported scores.';
   outputs.notes.push({supplement:true,label:'Exploratory molecular docking',references:simulation?['vina','obabel','pdb','pubchem']:hits.some(x=>/vina/i.test(x.method))?['vina']:[],methods:simulation?simulation.methods:
-    'We restricted submitted docking records to selected hub symbols. Reported methods were '+[...new Set(hits.map(x=>x.method))].slice(0,5).join(', ')+'.',
+    'We restricted submitted docking records to the selected receptor symbol. Reported methods were '+[...new Set(hits.map(x=>x.method))].slice(0,5).join(', ')+'.',
     results:summary,discussion:'These structure-dependent docking scores are exploratory. Pocket selection, ligand preparation, missing cofactors, partner chains and receptor flexibility may affect the poses. Scores cannot establish affinity, rank efficacy across targets or demonstrate treatment benefit.'});
   return {summary,brief:best.target+'   ·   '+best.energy.toFixed(2)+' kcal/mol (exploratory)'};
 }
@@ -480,11 +447,6 @@ async function runOptionalStudies({r,genes,hubs,profile,files,outputs,step,mark}
       ()=>clusterSamples(r,subset,outputs));
   }
   if(o.phenotype)await step('Focused phenotype score',r.indices.length+' samples',o.signature+' · empirical GSVA','Hallmark 2020','Exploratory phenotype',()=>cohortFocusedPhenotype(r,o.signature,outputs));
-  if(o.docking){
-    const missing=missingHubs||(!files.dock&&!outputs.drugs?.length&&lng('本次 Hub 缺少 DGIdb 药物互作记录。可提供 DGIdb 互作表或上传对接结果。','No DGIdb records for these hubs. Supply the interaction table or docking results.'));
-    await report('Molecular docking',hubs.length,'Score ≤ '+c.dockCut+' kcal/mol',files.dock?'Imported scores':'Vina 1.2.7 / Open Babel 3.1.1','Structural hypothesis',missing,
-      ()=>dockingEvidence(hubs,profile,files.dock,outputs));
-  }
 }
 
 
@@ -495,7 +457,6 @@ function extraSteps(profile){
     ceRNA:'GDCRNATools · ≥ {ceSources} '+lng('个数据库支持每条边','sources per edge'),
     consensus:'ConsensusClusterPlus · Top {clusterGenes} · {clusterReps} × 80% · k ≤ {clusterK}',
     phenotype:profile.extras.signature+' · Hallmark GSVA',
-    docking:lng('参考线','Guide')+' ≤ {dockCut} kcal/mol'
   };
   return Object.keys(optionalStudies).filter(k=>profile.extras[k]).map(k=>[...optionalStudies[k],details[k]]);
 }
@@ -506,6 +467,6 @@ const optionalSources=[
   'CMap. Harmonizome LINCS L1000 chemical perturbation consensus signatures. Local bidirectional signed cosine and overlap tests. Compound identifiers and coverage reflect this release. https://maayanlab.cloud/static/hdfs/harmonizome/data/l1000chempert/gene_set_library_up_crisp.gmt.gz and https://maayanlab.cloud/static/hdfs/harmonizome/data/l1000chempert/gene_set_library_dn_crisp.gmt.gz',
   'ceRNA. GDCRNATools 1.11.1. Filtered to miRNA interactions supported by at least two annotation sources per edge. https://github.com/Jialab-UCR/GDCRNATools/blob/master/R/sysdata.rda',
   'Clustering. ConsensusClusterPlus in WebR. https://bioconductor.org/packages/ConsensusClusterPlus/',
-  'PDBe best structures by human UniProt accession. RCSB PDB structures and PubChem SDF conformers. See docking/*/parameters.json for source URLs and search settings. https://www.ebi.ac.uk/pdbe/api/mappings/best_structures/ https://www.rcsb.org/ https://pubchem.ncbi.nlm.nih.gov/',
+  'PDBe best structures by UniProt accession. RCSB PDB structures and PubChem SDF conformers. See docking/*/parameters.json for source URLs and search settings. https://www.ebi.ac.uk/pdbe/api/mappings/best_structures/ https://www.rcsb.org/ https://pubchem.ncbi.nlm.nih.gov/',
   'Open Babel 3.1.1 and AutoDock Vina 1.2.7. Browser-mode inputs and poses are archived per pair. Uploaded results use their stated provenance.'
 ].join('\n');

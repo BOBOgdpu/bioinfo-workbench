@@ -25,3 +25,22 @@
 
 .research-document .result-guidance,.research-document #chartView [data-view],.research-document #chartView .plot-tools [data-stage]{display:none}
 .personal-document.embedded-workspace main.workbench{min-height:0}
+
+.workspace-switch{gap:16px;padding:20px 24px;border-radius:16px}
+.workspace-switch h2{margin-bottom:5px}
+.workspace-tabs{align-items:center;gap:8px;flex-wrap:wrap}
+#researchPlanner .layout-picker{display:grid;grid-template-columns:1fr minmax(0,1.3fr);gap:10px;align-items:center;padding:12px 0}
+#researchPlanner .layout-picker select{min-width:0;width:100%}
+#researchPlanner .run-audit,#workflow{border:1px solid #879eac44;border-radius:12px;padding:14px 16px}
+#researchPlanner .run-audit summary{cursor:pointer;display:flex;align-items:center;gap:10px}
+.run-audit summary::before{content:'▸'}
+.run-audit[open] summary::before{content:'▾'}
+#auditCount{margin-left:auto;background:#e4f2ee;color:#17584c;padding:2px 10px;border-radius:16px}
+#researchLog,#workflow>ol,#rpProtocol{max-height:min(37vh,350px);overflow:auto;scrollbar-width:thin;padding-right:8px}
+#researchLog li,#workflow li{overflow-wrap:anywhere;line-height:1.55;font-size:.89rem}
+#workflow h2{font-size:1.06rem;margin:0}
+#workflow>p{font-size:.87rem;margin:6px 0 12px}
+#personalAdditional .personal-extra-controls{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:16px;align-items:end;margin:18px 0}
+#personalExtraIntro,#personalExtraStatus{line-height:1.7;overflow-wrap:anywhere}
+#personalExtraFields input,#personalExtraFields select{max-width:100%}
+@media(max-width:640px){#researchPlanner .layout-picker{grid-template-columns:1fr}.workspace-switch{padding:14px}}
