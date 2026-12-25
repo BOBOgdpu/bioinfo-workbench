@@ -205,7 +205,7 @@ function setData(matrix,samples,source,annotation=null,metadata=[]) {
   resetResults();
   $('confirmGroups').checked=false;
   attachClinicalFields(samples,metadata);
-  Object.assign(state,{matrix,samples,source,annotation,metadata,gdcEligible:null,geoCounts:false,geoTechnology:'unknown',tcga:false,bundledTcga:false,bundledGeo:false,geoFiles:[],geoTitle:'',organism:source==='GSE15605'?'Homo sapiens':''});
+  Object.assign(state,{matrix,samples,source,annotation,metadata,gdcEligible:null,geoCounts:false,geoImport:null,geoTechnology:'unknown',tcga:false,bundledTcga:false,bundledGeo:false,geoFiles:[],geoTitle:'',organism:source==='GSE15605'?'Homo sapiens':''});
   const publicId=/^(?:GSE\d+|TCGA-[A-Z0-9]+)$/i.test(source);
   $('exportFolderLabel').hidden=publicId;
   $('exportFolder').placeholder=safeFolderName(source.replace(/\.(?:tsv|txt|csv)(?:\.gz)?$/i,''))||'Transcriptome';
@@ -327,6 +327,7 @@ async function runDifferential(options={}){
   if (!ref || !test || ref===test || a.length<2 || b.length<2) throw Error(lng('请选择两个不同组，每组至少两个样本。','Select two distinct groups with at least two samples each.'));
   if (!(alpha>0 && alpha<=1 && effect>=0 && Number.isFinite(effect))) throw Error(lng('请输入有效阈值。','Enter valid thresholds.'));
   if (state.tcga && method!=='limma') throw Error(lng('TCGA STAR TPM 已按 log₂(TPM + 1) 导入，请选择 limma。','Choose limma for the TCGA STAR log₂(TPM + 1) matrix.'));
+  if (state.geoImport && (state.geoImport.converted || state.geoImport.kind==='log') && method!=='limma') throw Error(lng('该 GEO 矩阵已在对数尺度上，请选择 limma。','Use limma for log-scale GEO expression.'));
   if (state.geoCounts && method==='limma') throw Error(lng('该数据为原始 counts，请选择 limma/voom 或 DESeq2。','Use limma/voom or DESeq2 for these raw counts.'));
   if (state.source==='GSE15605' && method!=='limma') throw Error(lng('示例为 log₂ 微阵列数据，请使用 limma。','This is a log₂ microarray dataset. Use limma.'));
   if(!options.fold)message('runStatus',lng(`正在加载并运行 R / ${method}。首次下载依赖可能需要几分钟…`,`Loading and running R / ${method}. The first package download may take a few minutes…`));
@@ -988,7 +989,7 @@ async function buildManuscript({download=true,pageExport,plan}={}){
     if(!papers[key])throw Error('Missing citation for '+key);
     return '\u001e'+key+'\u001f';
   };
-  const source=state.tcga?`Public STAR TPM expression for ${state.source} was obtained from ${state.tcgaProvider==='gdc'?'the NCI Genomic Data Commons STAR quantification files (https://api.gdc.cancer.gov)':'the UCSC Xena GDC Hub (https://gdc.xenahubs.net)'}. Protein-coding genes were retained. TCGA sample codes 01 and 11 identified primary tumor and solid normal tissue, respectively. Samples were linked by their participant barcode.`:isGeo?`The processed series matrix was obtained from the Gene Expression Omnibus (${state.source}; ${geoUrl(state.source)}) ${cite('geo')}.`:
+  const source=state.tcga?`Public STAR TPM expression for ${state.source} was obtained from ${state.tcgaProvider==='gdc'?'the NCI Genomic Data Commons STAR quantification files (https://api.gdc.cancer.gov)':'the UCSC Xena GDC Hub (https://gdc.xenahubs.net)'}. Protein-coding genes were retained. TCGA sample codes 01 and 11 identified primary tumor and solid normal tissue, respectively. Samples were linked by their participant barcode.`:isGeo?`Expression data and sample annotations were obtained from the Gene Expression Omnibus (${state.source}; ${geoUrl(state.source)}) ${cite('geo')}.`:
     'A user-provided tab-separated expression matrix and confirmed sample labels were used.';
   const supplement=state.tcga?' Expression was supplied as log2(TPM + 1). The coefficient estimates the difference on that transformed scale.'+(state.tcgaProvider==='gdc'?' The GDC query prioritized complete pairs within a download limit of 20 samples per group.'+(state.tcgaFailed?` ${state.tcgaFailed} sample files failed to load and were excluded.`:''):''):state.geoFiles.length?' GEO input files: '+state.geoFiles.join(', ')+'.':'';
   const cohort=r.cohort;
@@ -1030,7 +1031,8 @@ async function buildManuscript({download=true,pageExport,plan}={}){
   const mapping=r.mapping||symbolAudit(r);
   const methods=[];
   heading(methods,'Data source and differential expression');
-  methods.push(source+supplement,cohort.summary+' '+r.fitInfo,design,method,stats,mapping.rules);
+  const geoNote=isGeo?geoMethodNote(state.geoImport,false):'';
+  methods.push(source+supplement+geoNote,cohort.summary+' '+r.fitInfo,design,method,stats,mapping.rules);
   if(r.design.known<cohort.n)methods.push('Samples without participant identifiers were treated as separate observations.');
   if(clinical.results)methods.push('We tabulated available histology and subtype labels by group, retaining a missing category.');
   if(sensitivity)methods.push('For sensitivity analysis we fitted two independent-sample contrasts with one observed tissue per participant. We alternated groups across shuffled paired donors (seed 2026), then switched tissues for every pair. Same-group repeats used the first and last sample IDs in sorted order. Singles were unchanged. We compared each contrast to the full primary DEG list using identical thresholds and sign. Retention below 80% in the joint check flagged the list as exploratory. Only the full primary analysis fed subsequent steps.');
@@ -1277,7 +1279,7 @@ async function buildManuscript({download=true,pageExport,plan}={}){
     settings,r,selected,figures,mapping,clinical,plan:Boolean(plan),
     rows:plan?manuscriptTables(plan.tables):()=>[],
     sourceType:state.tcga?(state.tcgaProvider==='gdc'?'gdc':'xena'):isGeo?'geo':'upload',
-    geoFiles:state.geoFiles,customReference:download&&$('customRef').value.trim(),
+    geoFiles:state.geoFiles,geoImport:state.geoImport,customReference:download&&$('customRef').value.trim(),
     englishNames:[r.ref,r.test].map(name=>reportText(name))
   };
   const chinese=chineseManuscript(study);

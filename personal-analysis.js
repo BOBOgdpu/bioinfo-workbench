@@ -74,7 +74,7 @@ if(personalWorkspace){
     for(const key of fields){
       if(key==='tfMode')control(key,lng('调控库','Regulons'),'select','dorothea',[['dorothea','DoRothEA A/B'],['collectri','CollecTRI']]);
       if(key==='scoreMode')control(key,lng('评分方法','Scoring method'),'select','xcell',[['xcell','xCell'],['markers','MCP-counter marker mean + ssGSEA']]);
-      if(key==='tech')control(key,lng('xCell 校准平台','xCell platform'),'select',state.tcga||state.geoCounts||state.result?.method!=='limma'?'rna':'array',[['rna','RNA-seq'],['array','Microarray']]);
+      if(key==='tech')control(key,lng('xCell 校准平台','xCell platform'),'select',state.tcga||state.geoCounts||state.geoTechnology==='rna'||state.result?.method!=='limma'?'rna':'array',[['rna','RNA-seq'],['array','Microarray']]);
       if(key==='dockSpecies')control(key,lng('受体物种','Receptor species'),'select','9606',[['9606','人 · Human'],['10090','小鼠 · Mouse']]);
       if(key==='genes')control(key,lng('基因符号（逗号/空格分隔）','Gene symbols (comma or space separated)'),'text','');
       if(key==='tumor')control(key,lng('确认比较组为肿瘤','Confirm comparison tumors'),'checkbox',false);
@@ -99,7 +99,7 @@ if(personalWorkspace){
     host.append(record.node);
   }
   function profileFor(r,s){
-    return {tumor:!!s.tumor,affy:state.source==='GSE15605',type:state.tcga||state.geoCounts?'rna':'array',scale:r.method!=='limma'?'linear':state.tcga?'log1':'log',extras:{cancer:s.cancer||'Other',clusterScope:s.scope||'case',pairLimit:1,dockFull:!!s.full,
+    return {tumor:!!s.tumor,affy:state.source==='GSE15605',type:state.tcga||state.geoCounts||state.geoTechnology==='rna'?'rna':'array',scale:r.method!=='limma'?'linear':state.tcga||state.geoImport?.converted?'log1':'log',extras:{cancer:s.cancer||'Other',clusterScope:s.scope||'case',pairLimit:1,dockFull:!!s.full,
       targetFilter:'',ligandFilter:'',dockTarget:(s.dockTarget||'').trim().toUpperCase(),dockDrug:s.dockDrug||'',dockSource:s.dockSource||''}};
   }
   async function execute(key,s){

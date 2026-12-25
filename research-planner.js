@@ -683,7 +683,7 @@ function installResearchPlanner(){
       clearPlanOutput();
       $('rpDrug').value='';
       resetOptions();
-      $('rpScale').value=state.tcga?'log1':state.geoCounts||$('method').value!=='limma'?'linear':'log';
+      $('rpScale').value=state.tcga||state.geoImport?.converted?'log1':state.geoCounts||$('method').value!=='limma'?'linear':'log';
       $('rpAffy').checked=state.source==='GSE15605';
       for(const field of ['rpEstimate','rpPathways','rpAssociation','rpGroupGsva'])$(field).checked=false;
       $('rpSpecies').value=plannerSpecies(state.organism);
@@ -850,7 +850,7 @@ function installResearchPlanner(){
     refresh();
   });
   $('method').addEventListener('change',()=>{
-    $('rpScale').value=$('method').value==='limma'?(state.tcga?'log1':'log'):'linear';
+    $('rpScale').value=$('method').value==='limma'?(state.tcga||state.geoImport?.converted?'log1':'log'):'linear';
     refresh();
   });
   $('language').addEventListener('click',()=>{translate();refreshData();});

@@ -2,23 +2,31 @@
 
 const geoBase='https://ftp.ncbi.nlm.nih.gov/geo/series/';
 const geoFields=line=>line.split('\t').slice(1).map(s=>s.trim().replace(/^"|"$/g,''));
-const cleanSample=value=>String(value??'').trim().toUpperCase().replace(/[-. ]/g,'_');
 const matrixExtensions=/\.(?:txt|tsv|csv|xls|xlsx)(?:\.gz)?$/i;
 const filename=url=>decodeURIComponent(url.split('/').pop());
-const fileKind=value=>/(?:^|[_ .-])(?:raw[_ .-]*)?counts?(?:[_ .-]|$)/i.test(value)&&!/(?:norm|fpkm|rpkm|tpm|cpm)/i.test(value)?'counts':'unknown';
+const geoCountsBase='https://ftp.ncbi.nlm.nih.gov/geo/rnaseq_counts/';
+
+async function geoFetch(url) {
+  try {
+    return await response(url);
+  } catch (error) {
+    if (/^4\d\d\b/.test(error.message)) throw error;
+    return response(url);
+  }
+}
 
 function geoDirectory(id){
   return geoBase+(id.length<=6?'GSEnnn':id.slice(0,-3)+'nnn')+'/'+id+'/';
 }
 async function geoList(dir){
   try {
-    const html=new DOMParser().parseFromString(await response(dir).then(r=>r.text()),'text/html');
+    const html=new DOMParser().parseFromString(await geoFetch(dir).then(r=>r.text()),'text/html');
     return [...html.querySelectorAll('a[href]')].map(a=>a.getAttribute('href'))
       .filter(path=>/^[\w.%-]+$/.test(path)).map(path=>dir+path);
   } catch {return [];}
 }
 async function readGeoSeries(url,preview=false){
-  const res=await response(url);
+  const res=await geoFetch(url);
   const reader=res.body.pipeThrough(new DecompressionStream('gzip')).getReader();
   const decoder=new TextDecoder();
   let text='',length=0;
@@ -60,13 +68,38 @@ function seriesMetadata(raw){
       metadata.get(field)[i]=field===prefix?value:value.slice(colon+2);
     });
   }
+  // Parse identifiers from every description row (there may be several).
+  const aliases=ids.map(()=>[]);
+  const crosswalk=[];
+  for(const line of lines){
+    if(line.startsWith('!Series_overall_design\t')){
+      for(const value of geoFields(line)){
+        const pair=value.trim().match(/^([A-Za-z0-9][\w.-]*)[\s:=,]+(GSM\d+)(?:\s+(?:SAM[NED]\w+|[SED]R[RX]\d+))*\s*$/i);
+        if(pair && !/^GSM\d+$/i.test(pair[1]))crosswalk.push([pair[1],pair[2].toUpperCase()]);
+      }
+    }
+    if(!/^!Sample_(?:description|relation|supplementary_file(?:_\d+)?|characteristics_ch[12])\t/.test(line))continue;
+    geoFields(line).forEach((value,i)=>{
+      if(!value||!aliases[i])return;
+      if(line.startsWith('!Sample_characteristics')){
+        const pair=value.match(/^(?:sample|specimen|library|aliquot|barcode|run)(?:[ _-]?(?:id|number|name|code))?:\s*(.+)$/i);
+        if(pair)aliases[i].push(pair[1]);
+      }else if(line.startsWith('!Sample_relation')){
+        aliases[i].push(...(value.match(/\b(?:SAM[NED]\w+|[SED]R[RX]\d+)\b/gi)||[]));
+      }else if(line.startsWith('!Sample_supplementary_file')){
+        aliases[i].push(value.split('/').pop().replace(/\.gz$/i,'').replace(/\.[^.]+$/,''));
+      }else if(value.length<=128){
+        aliases[i].push(value);
+      }
+    });
+  }
   const cell=metadata.get('cell type'),pd=metadata.get('population doublings');
   if(cell&&pd)metadata.set('Cell type × population doublings',ids.map((_,i)=>cell[i]&&pd[i]?cell[i].replace(/ fibroblasts$/i,'')+' PD'+pd[i]:''));
   const start=lines.findIndex(l=>l==='!series_matrix_table_begin');
   const end=lines.findIndex(l=>l==='!series_matrix_table_end');
   const supplements=lines.filter(l=>l.startsWith('!Series_supplementary_file\t'))
     .flatMap(geoFields).map(url=>url.replace(/^ftp:/,'https:'));
-  return {ids,titles,metadata,supplements,platforms:[...new Set(fields('!Sample_platform_id').length?fields('!Sample_platform_id'):fields('!Series_platform_id'))],organism:[...new Set(fields('!Sample_organism_ch1'))].join(', '),title:fields('!Series_title')[0]||'',types:lines.filter(l=>l.startsWith('!Series_type\t')).flatMap(geoFields),strategies:fields('!Sample_library_strategy'),matrix:end>start+2&&start>=0?lines.slice(start+1,end).join('\n'):''};
+  return {ids,titles,metadata,supplements,aliases,crosswalk,samplePlatforms:fields('!Sample_platform_id'),platforms:[...new Set(fields('!Sample_platform_id').length?fields('!Sample_platform_id'):fields('!Series_platform_id'))],organism:[...new Set(fields('!Sample_organism_ch1'))].join(', '),title:fields('!Series_title')[0]||'',types:lines.filter(l=>l.startsWith('!Series_type\t')).flatMap(geoFields),strategies:fields('!Sample_library_strategy'),matrix:end>start+2&&start>=0?lines.slice(start+1,end).join('\n'):''};
 }
 
 let spreadsheetLoader;
@@ -82,62 +115,21 @@ function spreadsheet(){
   return spreadsheetLoader;
 }
 async function tableSheets(url){
-  const res=await response(url);
-  if(Number(res.headers.get('content-length'))>45*1024*1024)throw Error('File exceeds the browser import limit');
+  const res=await geoFetch(url);
+  if(Number(res.headers.get('content-length'))>100*1024*1024)throw Error(lng('压缩文件超过 100 MB','File exceeds 100 MB'));
   const content=/\.gz$/i.test(url)?res.body.pipeThrough(new DecompressionStream('gzip')):res.body;
   const read=new Response(content);
-  if(/\.xlsx?(?:\.gz)?$/i.test(url)){
-    const xlsx=await spreadsheet();
-    const workbook=xlsx.read(await read.arrayBuffer(),{type:'array',dense:true,cellFormula:false,cellHTML:false});
-    return workbook.SheetNames.map(name=>({name,rows:xlsx.utils.sheet_to_json(workbook.Sheets[name],{header:1,raw:true,defval:''})}));
-  }
-  const input=(await read.text()).trim();
-  if(input.split(/\r?\n/,1)[0].includes('\t'))return [{name:filename(url),rows:input.split(/\r?\n/).map(line=>line.split('\t').map(s=>s.replace(/^"|"$/g,'')))}];
+  const excel=/\.xlsx?(?:\.gz)?$/i.test(url);
+  // Preserve the leading tab in an empty first header cell.
+  const input=excel?await read.arrayBuffer():(await read.text()).replace(/^\uFEFF/,'');
+  if(!excel && input.slice(0,8192).includes('\t'))return [{name:filename(url),rows:input}];
+  if(!excel && !/[,;]/.test(input.slice(0,8192)))return [];
   const xlsx=await spreadsheet();
-  const workbook=xlsx.read(input,{type:'string',raw:true,dense:true});
-  return workbook.SheetNames.map(name=>({name:filename(url),rows:xlsx.utils.sheet_to_json(workbook.Sheets[name],{header:1,raw:true,defval:''})}));
+  const workbook=xlsx.read(input,{type:excel?'array':'string',raw:true,dense:true,cellFormula:false,cellHTML:false,cellText:false});
+  return workbook.SheetNames.map(name=>({name:excel?name:filename(url),
+    rows:xlsx.utils.sheet_to_json(workbook.Sheets[name],{header:1,raw:true,defval:'',blankrows:false})}));
 }
-function matchedTable(rows,metadata,kind,url){
-  const known=new Map();
-  const ambiguous=new Set();
-  metadata.ids.forEach((id,i)=>{
-    for(const alias of [id,metadata.titles[i]]){
-      const key=cleanSample(alias);
-      if(!key)continue;
-      if(known.has(key)&&known.get(key)!==id)ambiguous.add(key);
-      else known.set(key,id);
-    }
-  });
-  for(const key of ambiguous)known.delete(key);
-  for(let i=0;i<Math.min(rows.length,20);i++){
-    const header=rows[i];
-    const cols=header.flatMap((cell,j)=>known.has(cleanSample(cell))?[[known.get(cleanSample(cell)),j]]:[]);
-    if(!cols.length||new Set(cols.map(([id])=>id)).size!==cols.length)continue;
-    const geneCol=header.findIndex(x=>/^(?:id_ref|ensembl_gene_id|gene(?:[_. ]?id)?|geneid|entrez_gene_id|feature(?:_id)?|probe(?:_id)?)$/i.test(String(x).trim()));
-    const symbolCol=header.findIndex(x=>/^(?:external_gene_id|gene[_. ]?symbol|symbol)$/i.test(String(x).trim()));
-    const idCol=geneCol>=0?geneCol:0;
-    if(cols.some(([,j])=>j===idCol))continue;
-    const data=new Map(),symbols={};
-    for(const row of rows.slice(i+1)){
-      const id=String(row[idCol]??'').trim();
-      if(!id)continue;
-      if(data.has(id))return null;
-      const values=cols.map(([,j])=>row[j]===''||row[j]==null?NaN:Number(row[j]));
-      if(values.every(v=>!Number.isFinite(v)))continue;
-      if(kind==='counts'&&values.some(v=>!Number.isInteger(v)||v<0))return null;
-      data.set(id,values);
-      if(symbolCol>=0&&row[symbolCol])symbols[id]=String(row[symbolCol]).trim();
-    }
-    if(data.size>=2)return {data,symbols,ids:cols.map(([id])=>id),kind,files:[url]};
-  }
-  return null;
-}
-function mergeGeoTables(a,b){
-  if(a.kind!=='counts'||b.kind!=='counts'||a.ids.some(id=>b.ids.includes(id))||a.data.size!==b.data.size||
-     [...a.data.keys()].some(id=>!b.data.has(id)))return null;
-  const data=new Map([...a.data].map(([id,values])=>[id,values.concat(b.data.get(id))]));
-  return {data,symbols:{...a.symbols,...b.symbols},ids:a.ids.concat(b.ids),kind:'counts',files:a.files.concat(b.files)};
-}
+
 function geoAssay(meta){
   const title=meta.title;
   const types=meta.types.join(' ');
@@ -157,8 +149,8 @@ function rejectGeoAssay(id,meta){
   const assay=geoAssay(meta);
   if(!assay)return false;
   message('geoStatus',lng(
-    `${id} 属于${assay[0]}。本网站当前支持 bulk 转录组，因此无法用当前流程分析此数据。${assay[2]?' 单细胞分析考虑纳入 2.0 版本。':''}`,
-    `${id} is ${assay[1]}. This version analyzes bulk transcriptomes.${assay[2]?' Single-cell analysis is being considered for version 2.0.':''}`),true);
+    `${id} 属于${assay[0]}。这里的导入口适用于 bulk 表达矩阵。${assay[2]?' 请使用单细胞工作区。':''}`,
+    `${id} is ${assay[1]}. This version analyzes bulk transcriptomes.${assay[2]?' Use the single-cell workspace.':''}`),true);
   const a=document.createElement('a');a.href=geoUrl(id);a.target='_blank';a.rel='noopener';a.textContent=meta.title||id;
   $('geoStatus').append(document.createElement('br'),a);
   return true;
@@ -183,111 +175,257 @@ async function platformSymbols(metadata){
     return symbols;
   }catch{return null;}
 }
-async function mountGeoMatrix(id,metadata,matrix,kind,annotation,files){
+async function geoGeneSymbols(metadata,matrix){
+  if(metadata.organism==='Homo sapiens' && matrix.rows.slice(0,20).every(row=>/^\d+$/.test(row.id)) &&
+      metadata.strategies.some(s=>/^RNA-Seq$/i.test(s))){
+    try{
+      const data=await geoFetch(geoCountsBase+'annot/Human.GRCh38.p13.annot.tsv.gz').then(unzip);
+      const symbols=Object.create(null);
+      for(const line of data.split('\n')){
+        const [gene,symbol]=line.split('\t',2);
+        if(gene && symbol && /^\d+$/.test(gene))symbols[gene]=symbol;
+      }
+      if(Object.keys(symbols).length)return symbols;
+    }catch{ /* Keep the original feature IDs if no annotation can be retrieved. */ }
+  }
+  if(matrix.rows.slice(0,20).some(row=>/_at$|^ILMN_|^A_\d+_P|^\d+$/i.test(row.id)))return platformSymbols(metadata);
+  return null;
+}
+
+function geoMethodNote(info,zh){
+  if(!info)return '';
+  const lines=[];
+  if(info.converted)lines.push(zh?'归一化表达值经 log₂(x + 1) 转换后进入线性模型。':
+    'Normalized expression was transformed as log₂(x + 1) before linear modeling.');
+  if(info.kind==='log')lines.push(zh?'直接使用作者提供的对数表达值。':'We used the submitted log-scale expression values.');
+  if(info.platforms.length>1)lines.push(zh?'样本来自多个平台（'+info.platforms.join('、')+'），可能存在平台效应。':
+    'Samples spanned multiple platforms ('+info.platforms.join(', ')+'), a potential source of technical variation.');
+  if(info.external)lines.push(zh?'导入矩阵包含研究设计中明确列出的 '+info.external+' 个外部样本，队列来源与组织部位可能混杂组间差异。':
+    'The input matrix included '+info.external+' external samples identified by GSM accession in the study design. Cohort and tissue source may confound the group contrast.');
+  return lines.length && !zh?' '+lines.join(' '):lines.join('');
+}
+
+function geoAuditButton(matrix,samples,metadata,order){
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='secondary';
+  button.textContent=lng('下载样本匹配表','Download sample mapping');
+  button.onclick=()=>{
+    const columns=['GSM','matrix_column','GEO_title','group','source','platform'];
+    const platforms=metadata.metadata.get('platform');
+    const rows=samples.map((sample,i)=>[
+      sample.id,matrix.names?.[i]||sample.id,sample.title,sample.group,
+      metadata.local.has(sample.id)?'series':'external (study design)',
+      platforms?.[order[i]] || (metadata.local.has(sample.id)?metadata.platforms[0]:'')
+    ]);
+    const tsv=[columns,...rows].map(row=>row.map(v=>String(v??'').replace(/[\t\r\n]/g,' ').replace(/^[=+@-]/,"'$&")).join('\t')).join('\n');
+    showDownload(null,new File(['\uFEFF'+tsv],datasetFilename('GEO-samples.tsv'),{type:'text/tab-separated-values;charset=utf-8'}),lng);
+  };
+  $('geoStatus').append(document.createElement('br'),button);
+}
+
+async function mountGeoMatrix(id,metadata,matrix,kind,annotation,files,extra=[]){
   const order=matrix.ids.map(sample=>metadata.ids.indexOf(sample));
+  if(order.includes(-1))throw Error(lng('样本编号与 GEO 注释不一致。','GSMs do not match GEO metadata.'));
   const options=[...metadata.metadata].map(([label,values])=>({label,values:order.map(i=>values[i]||'')}));
-  const groups=options.find(m=>m.label==='Cell type × population doublings')?.values??[];
-  if(!annotation&&/^GPL/.test(metadata.platforms[0]||'')&&(matrix.rows.slice(0,20).some(row=>/_at$|^ILMN_|^A_\d+_P/i.test(row.id)||/^\d+$/.test(row.id)))) annotation=await platformSymbols(metadata);
-  setData(matrix,matrix.ids.map((sample,i)=>({id:sample,title:metadata.titles[order[i]],group:groups[i]||''})),id,annotation,options);
+  const titles=order.map(i=>metadata.titles[i]);
+  const grouping=GeoMatrix.suggestGroup(options,matrix.names||titles);
+  const samples=matrix.ids.map((sample,i)=>({id:sample,title:titles[i],group:grouping?.values[i]||''}));
+  if(!annotation)annotation=await geoGeneSymbols(metadata,matrix);
+  const external=matrix.ids.filter(sample=>!metadata.local.has(sample)).length;
+  const converted=kind==='normalized'||kind==='abundance';
+  const imported={kind,external,converted,platforms:metadata.platforms,groupField:grouping?.label||''};
+  setData(matrix,samples,id,annotation,options);
+  state.geoImport=imported;
   state.geoTitle=metadata.title;
   state.organism=metadata.organism;
   state.geoFiles=files.map(filename);
   state.geoCounts=kind==='counts';
-  state.geoTechnology=metadata.types.some(t=>/expression profiling by array/i.test(t))?'array':metadata.types.some(t=>/expression profiling by high throughput sequencing/i.test(t))||metadata.strategies.some(t=>/^RNA-Seq$/i.test(t))?'rna':'unknown';
+  state.geoTechnology=metadata.types.some(t=>/expression profiling by array/i.test(t))?'array':
+    metadata.types.some(t=>/expression profiling by high throughput sequencing/i.test(t))||
+    metadata.strategies.some(t=>/^RNA-Seq$/i.test(t))?'rna':'unknown';
   if(state.geoCounts)$('method').value='voom';
-  message('geoStatus',lng(
-    `已从 ${files.length} 个 GEO 文件导入 ${matrix.ids.length}/${metadata.ids.length||matrix.ids.length} 个样本。请核对分组、数据类型和比较方向。`,
-    `Imported ${matrix.ids.length}/${metadata.ids.length||matrix.ids.length} samples from ${files.length} GEO file(s). Verify groups, expression scale, and contrast.`));
-  $('geoStatus').append(document.createElement('br'),state.geoFiles.join(' · '));
+  if(grouping){
+    $('geoGroup').value=String(options.indexOf(grouping));
+    const groups=[...new Set(grouping.values)];
+    const ref=groups.find(g=>GeoMatrix.control.test(g));
+    if(ref && groups.length===2 && ref!==$('reference').value){
+      $('reference').value=ref;
+      updateContrast();
+    }
+  }
+  const scale=state.geoCounts?lng('原始 counts · limma/voom','Raw counts · limma/voom'):
+    converted?lng('已转换为 log₂(x + 1) · limma','Converted to log₂(x + 1) · limma'):
+    kind==='log'?lng('已归一化对数值 · limma','Log-normalized · limma'):lng('请核对表达尺度','Check the input scale');
+  const groupCounts=new Map();
+  for(const sample of samples)if(sample.group)groupCounts.set(sample.group,(groupCounts.get(sample.group)||0)+1);
+  const labels=[...groupCounts].map(([group,n])=>group+' n='+n).join(' / ');
+  const info=[
+    id+' · '+matrix.ids.length+'/'+metadata.ids.length+lng(' 个样本 · ',' samples · ')+matrix.rows.length.toLocaleString('en-US')+lng(' 个表达特征。',' features.'),
+    scale+'。',labels?lng('请核对分组与比较方向。','Verify groups and direction.')+' '+labels:
+      lng('请选择分组字段并核对比较方向。','Select a grouping field and verify the contrast.'),
+    external?lng('其中 '+external+' 个样本来自研究设计列明的外部队列。请核对来源与取材部位，组别差异可能混入批次或组织差异。',
+      external+' external samples were identified in the study design. Cohort or tissue source may confound this contrast.'):'',
+    metadata.platforms.length>1?lng('涉及多个平台，请检查批次效应。','Check platform effects across contributing platforms.'):'',
+    extra.length?lng('未使用的附加列','Unused columns')+' · '+extra.slice(0,4).join(', '):'',
+    state.geoFiles.join(' · ')
+  ];
+  message('geoStatus',info.filter(Boolean).join(' '));
+  geoAuditButton(matrix,samples,metadata,order);
 }
+
 async function readGeoTables(url,metadata){
   const found=[];
+  let problem;
   for(const sheet of await tableSheets(url)){
-    const kind=/^raw[ _-]*counts?$|^counts?$/i.test(sheet.name)?'counts':fileKind(sheet.name);
-    const match=matchedTable(sheet.rows,metadata,kind,url);
-    if(match)found.push(match);
+    try{
+      const table=GeoMatrix.read(sheet,metadata,url);
+      if(table)found.push(table);
+    }catch(error){problem=error;}
   }
+  if(!found.length && problem)throw problem;
   return found;
 }
-async function mountSupplement(id,metadata,best){
-  const columns=new Map(best.ids.map((sample,i)=>[sample,i]));
-  const ids=metadata.ids.filter(sample=>columns.has(sample));
-  const indices=ids.map(sample=>columns.get(sample));
-  const rows=[...best.data].map(([id,values])=>({id,values:Float64Array.from(indices,i=>values[i])}));
-  await mountGeoMatrix(id,metadata,{ids,rows},best.kind,Object.keys(best.symbols).length?best.symbols:null,best.files);
+
+function assembleGeoTables(tables){
+  const merged=[];
+  for(const table of tables){
+    let combined=false;
+    for(let i=0;i<merged.length;i++){
+      const joined=GeoMatrix.merge(merged[i],table);
+      if(!joined)continue;
+      merged[i]=joined;
+      combined=true;
+      break;
+    }
+    if(!combined)merged.push(table);
+  }
+  return merged.sort((a,b)=>b.columns.length-a.columns.length ||
+    Number(b.kind==='counts')-Number(a.kind==='counts') || a.extra.length-b.extra.length);
 }
+
+async function mountSupplement(id,metadata,table){
+  const matrix=GeoMatrix.matrix(table,metadata);
+  const annotation=Object.keys(table.symbols).length?table.symbols:null;
+  await mountGeoMatrix(id,metadata,matrix,table.kind,annotation,table.files,table.extra);
+}
+
+// Consult NCBI's independent recount only when the submitted matrices did not
+// cover the study. An NCBI count column must still match a series GSM.
+async function geoRecounts(id,metadata){
+  if(!metadata||!metadata.strategies.some(s=>/^RNA-Seq$/i.test(s)))return [];
+  const assembly={'Homo sapiens':'GRCh38.p13','Mus musculus':'GRCm39'}[metadata.organism];
+  if(!assembly)return [];
+  const folder=geoCountsBase+geoDirectory(id).slice(geoBase.length).split('/')[0]+'/';
+  const files=(await geoList(folder)).filter(url=>filename(url).startsWith(id+'_raw_counts_') && /_NCBI\.tsv\.gz$/i.test(url));
+  return files.length?files:[folder+id+'_raw_counts_'+assembly+'_NCBI.tsv.gz'];
+}
+
 async function importGeo(id){
   const dir=geoDirectory(id),matrixDir=dir+'matrix/',suppDir=dir+'suppl/';
-  $('geoFiles').replaceChildren();
-  message('geoStatus',lng('正在检查 GEO 表达矩阵和补充文件…','Checking GEO matrices and supplementary files…'));
+  const files=$('geoFiles');
+  files.replaceChildren();
+  message('geoStatus',lng('正在检查 GEO 平台、样本信息和表达矩阵…','Checking GEO platforms, sample metadata and matrices…'));
   const canonical=matrixDir+id+'_series_matrix.txt.gz';
   const [main,suppFiles]=await Promise.all([readGeoSeries(canonical).catch(()=>null),geoList(suppDir)]);
-  let matrixFiles=main?[[canonical,main]]:[];
-  let listed=[];
-  if(!main){
-    listed=(await geoList(matrixDir)).filter(url=>/_series_matrix\.txt\.gz$/i.test(url));
-    if(listed.length===1){
-      const raw=await readGeoSeries(listed[0]).catch(()=>null);
-      if(raw)matrixFiles=[[listed[0],raw]];
-    }
+  const listed=main?[canonical]:(await geoList(matrixDir)).filter(url=>/_series_matrix\.txt\.gz$/i.test(url));
+  const records=new Map(), failures=new Map();
+  for(const url of listed){
+    try{
+      const meta=seriesMetadata(main||await readGeoSeries(url));
+      if(!meta.ids.length)throw Error(lng('没有样本注释','Missing sample metadata'));
+      records.set(url,meta);
+    }catch(error){failures.set(url,error.message);}
   }
-  const [matrixUrl,raw]=matrixFiles[0]??[];
-  const metadata=raw?seriesMetadata(raw):null;
-  if(metadata&&rejectGeoAssay(id,metadata))return;
-  if(metadata?.matrix){
-    await mountGeoMatrix(id,metadata,parseMatrix(metadata.matrix),'unknown',null,[matrixUrl]);
+  const eligible=[...records].filter(([,record])=>!geoAssay(record));
+  if(!eligible.length && records.size && records.size===listed.length){
+    rejectGeoAssay(id,records.values().next().value);
     return;
   }
-  const supplements=[...new Set([...suppFiles,...(metadata?.supplements??[])])].filter(url=>url.startsWith(suppDir));
-  const candidates=supplements.filter(url=>matrixExtensions.test(url));
-  const ready=[];
-  if(metadata?.ids.length){
-    for(const url of candidates.slice(0,8)){
-      try {
-        ready.push(...await readGeoTables(url,metadata));
-        if(ready.some(x=>x.kind==='counts'&&x.ids.length===metadata.ids.length))break;
-      }catch{ /* Continue with other files in the same GEO record. */ }
+  // Platforms may share a submitted gene matrix, but array probes or
+  // different species must never be concatenated just because the GSE matches.
+  const sameSpecies=new Set(eligible.map(([,r])=>r.organism)).size===1;
+  const compatible=sameSpecies && (eligible.length===1 || eligible.every(([,r])=>
+    r.types.some(t=>/expression profiling by high throughput sequencing/i.test(t))));
+  const metadata=compatible?GeoMatrix.combine(eligible.map(([,r])=>r)):null;
+  const complete=records.size===listed.length && eligible.length===listed.length;
+  const supplements=[...new Set([...suppFiles,...eligible.flatMap(([,r])=>r.supplements)])]
+    .filter(url=>url.startsWith(suppDir)&&!url.slice(suppDir.length).includes('/'));
+  if(complete && eligible.length===1 && eligible[0][1].matrix && metadata.ids.length===metadata.local.size){
+    const [url,series]=eligible[0];
+    try{
+      const matrix=parseMatrix(series.matrix);
+      if(matrix.ids.length===metadata.ids.length && matrix.ids.every(x=>metadata.local.has(x))){
+        await mountGeoMatrix(id,metadata,matrix,'unknown',null,[url]);
+        return;
+      }
+    }catch(error){failures.set(url,error.message);}
+  }
+
+  const candidates=supplements.filter(url=>matrixExtensions.test(url))
+    .sort((a,b)=>GeoMatrix.priority(b)-GeoMatrix.priority(a));
+  const coverage=new Map();
+  let ready=[];
+  async function findTable(url){
+    message('geoStatus',lng('正在下载并匹配样本列 · ','Matching sample columns · ')+filename(url));
+    try{
+      const tables=await readGeoTables(url,metadata);
+      coverage.set(url,Math.max(0,...tables.map(t=>t.columns.length)));
+      ready=assembleGeoTables([...ready,...tables]);
+      return ready.find(t=>t.columns.length===metadata.ids.length);
+    }catch(error){
+      failures.set(url,error.message);
+      return null;
     }
   }
-  const counts=ready.filter(x=>x.kind==='counts');
-  const merged=[];
-  for(const table of counts){
-    const compatible=merged.findIndex(other=>mergeGeoTables(other,table));
-    if(compatible<0)merged.push(table);
-    else merged[compatible]=mergeGeoTables(merged[compatible],table);
+
+  if(metadata && complete){
+    for(const url of candidates){
+      const best=await findTable(url);
+      if(best)return mountSupplement(id,metadata,best);
+    }
+    for(const url of await geoRecounts(id,metadata)){
+      const best=await findTable(url);
+      if(best)return mountSupplement(id,metadata,best);
+      if(coverage.get(url))supplements.push(url);
+    }
   }
-  const best=merged.find(x=>x.ids.length===metadata.ids.length)??ready.find(x=>x.ids.length===metadata?.ids.length);
-  if(best){
-    await mountSupplement(id,metadata,best);
-    return;
-  }
-  message('geoStatus',lng(
-    '未找到能与样本完整匹配的表达矩阵。请查看下方文件，选择正确平台或补充矩阵。FASTQ、BAM 或 CEL 需要先定量或预处理。',
-    'No expression matrix could be matched to all samples. Choose the correct platform or supplementary matrix below. FASTQ, BAM, and CEL files require quantification or preprocessing first.'),true);
-  const files=$('geoFiles');
-  for(const url of [...listed,...supplements]){
+  const matched=ready[0]?.columns.length||0;
+  let reason;
+  if(!records.size)reason=lng('未能读取 GEO 样本信息，请检查编号或稍后重试。','Unable to retrieve GEO sample metadata. Check the accession or retry.');
+  else if(!complete||!compatible)reason=lng('平台数据不完整或涉及不同实验类型。请在下方核对并选择单个平台。','Missing or incompatible platforms. Select an individual platform below.');
+  else if(matched)reason=lng('最佳矩阵可靠匹配 '+matched+'/'+metadata.ids.length+' 个样本。请核对覆盖范围后选择导入。','The best matrix matched '+matched+'/'+metadata.ids.length+' samples. Review coverage before importing.');
+  else if(candidates.length)reason=lng('已检查表达文件，未能唯一匹配样本列。请查看下方文件及原因。','Could not uniquely align the expression columns. See the file details below.');
+  else reason=lng('未找到可直接读取的表达矩阵。仅有 FASTQ、BAM 或 CEL 的研究需先定量或预处理。','No readable expression matrix was located. FASTQ, BAM or CEL files require quantification or preprocessing.');
+  message('geoStatus',reason,true);
+  for(const url of [...new Set([...listed,...supplements])]){
     const link=document.createElement('a');
     link.href=url;link.target='_blank';link.rel='noopener';link.textContent=filename(url);
     const item=document.createElement('li');item.append(link);
-    if(listed.includes(url)){
+    if(failures.has(url))item.append(' · '+failures.get(url));
+    if(coverage.has(url))item.append(lng(' · 匹配 ',' · matched ')+coverage.get(url)+'/'+metadata.ids.length);
+    const series=records.get(url);
+    if(series || metadata && matrixExtensions.test(url) && !listed.includes(url)){
       const button=document.createElement('button');
-      button.type='button';button.className='secondary';button.textContent=lng('导入该平台','Import this platform');
+      button.type='button';button.className='secondary';
+      button.textContent=series?lng('导入该平台','Import this platform'):lng('导入此文件','Import this file');
       button.onclick=()=>action('geo','geoStatus',async()=>{
-        const series=seriesMetadata(await readGeoSeries(url));
-        if(rejectGeoAssay(id,series))return;
-        if(!series.matrix)throw Error(lng('该平台的 Series Matrix 只有样本信息。','This platform’s Series Matrix contains sample metadata only.'));
-        await mountGeoMatrix(id,series,parseMatrix(series.matrix),'unknown',null,[url]);files.replaceChildren();
-      });
-      item.append(' ',button);
-    } else if(metadata?.ids.length && matrixExtensions.test(url)){
-      const button=document.createElement('button');
-      button.type='button';button.className='secondary';button.textContent=lng('尝试导入此文件','Try importing this file');
-      button.onclick=()=>action('geo','geoStatus',async()=>{
-        message('geoStatus',lng('正在匹配此文件的样本列…','Matching sample columns in this file…'));
-        const tables=(await readGeoTables(url,metadata)).filter(x=>x.ids.length>=4);
-        const chosen=tables.find(x=>x.kind==='counts')??tables[0];
-        if(!chosen)throw Error(lng('该文件未匹配到至少 4 个 GEO 样本，请核对文件内容后整理为 TSV 上传。','This file did not match at least four GEO samples. Check its contents and upload a TSV.'));
-        await mountSupplement(id,metadata,chosen);
+        if(series && rejectGeoAssay(id,series))return;
+        const scope=series?GeoMatrix.combine([series]):metadata;
+        if(series?.matrix){
+          await mountGeoMatrix(id,scope,parseMatrix(series.matrix),'unknown',null,[url]);
+        }else{
+          const matches=[];
+          for(const candidate of series?candidates:[url]){
+            message('geoStatus',lng('正在匹配样本列 · ','Matching columns · ')+filename(candidate));
+            try{matches.push(...await readGeoTables(candidate,scope));}
+            catch(error){if(!series)throw error;}
+            if(assembleGeoTables(matches).some(x=>x.columns.length===scope.ids.length))break;
+          }
+          const chosen=assembleGeoTables(matches).find(x=>x.columns.length>=4);
+          if(!chosen)throw Error(lng('可唯一匹配的样本不足 4 个。请查看 GEO 实验说明。','Fewer than four unique matches. Check the original experiment.'));
+          await mountSupplement(id,scope,chosen);
+        }
         files.replaceChildren();
       });
       item.append(' ',button);
@@ -314,8 +452,8 @@ function explainGeo(records,platforms){
   if(known.every(Boolean)&&known.every(assay=>assay[1]===known[0][1])&&records.length>=platforms){
     const assay=known[0];
     return {title:records[0].title,text:lng(
-      `识别为${assay[0]}。当前网站支持 bulk 转录组，不能使用现有流程分析这一类型。${assay[2]?' 单细胞分析考虑纳入 2.0。':''}`,
-      `Identified as ${assay[1]}. The current workflow supports bulk transcriptomes.${assay[2]?' Single-cell analysis is being considered for version 2.0.':''}`)};
+      `识别为${assay[0]}。此入口适用于 bulk 表达矩阵。${assay[2]?' 请使用单细胞工作区。':''}`,
+      `Identified as ${assay[1]}. The current workflow supports bulk transcriptomes.${assay[2]?' Use the single-cell workspace.':''}`)};
   }
   if(known.some(Boolean)||records.length<platforms)return {title:records[0].title,text:lng(
     '这个编号可能包含多种数据或平台。请打开 GEO 记录核对，只有 bulk RNA 表达矩阵能进入当前分析流程。',

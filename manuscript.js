@@ -146,7 +146,7 @@ function chineseDesign(r,cite){
     (r.method==='voom'?'随后，结合受试者内相关性重新估计 voom 权重。':'');
 }
 
-function chineseManuscript({r,settings,rows,selected,figures,mapping,clinical,plan,sourceType,geoFiles,customReference}){
+function chineseManuscript({r,settings,rows,selected,figures,mapping,clinical,plan,sourceType,geoFiles,geoImport,customReference}){
   // Cite only methods used in this language version, in order of appearance.
   const refs=new Map();
   const cite=(...keys)=>keys.filter(key=>papers[key]).map(key=>'\u001e'+key+'\u001f').join('');
@@ -176,7 +176,7 @@ function chineseManuscript({r,settings,rows,selected,figures,mapping,clinical,pl
   const origin=geo?'从基因表达综合数据库（GEO）获取 '+source+' 的表达矩阵和样本注释'+cite('geo')+'。'+(geoFiles?.length?'数据文件为 '+geoFiles.join('、')+'。':''):
     sourceType==='upload'?'使用研究者提供的表达矩阵和已核对的组别信息。':
       '从 '+(sourceType==='gdc'?'NCI GDC':'UCSC Xena GDC Hub')+' 获取 '+source+' 的 STAR TPM 数据，保留蛋白编码基因。根据样本条码区分原发肿瘤组织和正常组织，并按受试者编号识别配对样本。表达值按 log₂(TPM + 1) 转换。'+(sourceType==='gdc'?'下载时优先纳入完整配对，每组至多 20 份样本。':'');
-  methods.push(origin+'原始样本共 '+c.sourceN+' 份，依据本次比较设置排除 '+c.excluded+' 份。'+cohort+
+  methods.push(origin+geoMethodNote(geoImport,true)+'原始样本共 '+c.sourceN+' 份，依据本次比较设置排除 '+c.excluded+' 份。'+cohort+
     (c.identified&&c.identified<c.n?'缺少受试者编号的样本视为独立观测。':''));
   methods.push(chineseDesign(r,cite)+'各特征的 P 值采用 Benjamini–Hochberg（BH）法校正'+cite('bh')+'。'+threshold+
     '计算基因层面的结果时剔除未映射或对应多个基因的特征。同一基因有多个特征时，先保留原始 P 值最小者，再应用差异阈值。');

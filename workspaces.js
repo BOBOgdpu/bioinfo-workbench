@@ -2,7 +2,7 @@
 
 {
   const root = document.documentElement;
-  const keys = ['tcga','tcgaProvider','bundledTcga','bundledGeo','geoCounts','geoTechnology','geoTitle','organism','gdcEligible','geoFiles'];
+  const keys = ['tcga','tcgaProvider','bundledTcga','bundledGeo','geoCounts','geoImport','geoTechnology','geoTitle','organism','gdcEligible','geoFiles'];
   root.classList.add(personalWorkspace?'personal-document':'research-document');
   if (personalWorkspace) {
     // All computation, controls, history, figures and exports belong to this document.
