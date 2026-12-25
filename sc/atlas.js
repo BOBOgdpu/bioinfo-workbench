@@ -6,7 +6,7 @@ const hit=r=>valid(r.padj)&&Number(r.padj)<.05;
 const pval=x=>!valid(x)?'—':+x===0?'<1e−300':+x<.001?Number(x).toExponential(2):String(+Number(x).toPrecision(3));
 const unique=values=>[...new Set(values)];
 const plans=['','标准差异发现','调控机制深挖','临床转化探索'];
-const tables={
+const tables={cellmarker_matches:'CellMarker 2024 · 候选与证据',sampleMarkers:'样本平均表达',
   lineage_panel:'作者注释 · 谱系标记复核',
   composition_tests:'细胞比例检验',de_audit:'差异检验覆盖',de:'伪批量差异',markers:'簇标记基因',annotation:'注释复核',marker_expression:'标记表达',
   qc:'各样本质控',cells:'细胞与坐标',composition:'每个样本的组成',trajectory:'轨迹坐标',beam:'分支基因',cytotrace:'分化潜能',
@@ -15,14 +15,14 @@ const tables={
   cellchat:'细胞通讯',communication_overlap:'通讯候选交集',candidate_evidence:'候选基因核对',gene_switches:'状态转换基因',switch_clinical:'临床相关性',
   annotation_status:'注释日志',run_status:'计算记录',advanced_status:'轨迹与网络日志',regulation_status:'调控分析日志',clinical_status:'临床模块日志'
 };
-const figureNames={
+const figureNames={pca:'主成分分析',
   soft_power_all:'联合网络软阈值',soft_power_comparison:'比较组软阈值',soft_power_reference:'参照组软阈值',
   feature:'标记分布',umap:'UMAP',composition:'细胞组成',de:'伪批量差异',marker_expression:'标记基因',trajectory:'轨迹',trajectory_group:'DDRTree 分支',
   trajectory_time:'拟时序',trajectory_genes:'动态基因',beam:'分支检验',cytotrace:'分化潜能',module_traits:'模块关联',module_preservation:'模块保守性',
   module_GO:'模块 GO',module_KEGG:'模块 KEGG',cellchat:'细胞通讯',regulon_network:'调控网络',regulon_heatmap:'调控子活性',
   regulon_umap:'调控子 UMAP',gene_switches:'状态开关',infercnv:'染色体表达趋势'
 };
-const plotNames={feature:'Marker expression',umap:'Single-cell map',composition:'Cell-type composition by sample',de:'Pseudobulk differential expression',
+const plotNames={pca:'Principal component analysis',feature:'Marker expression',umap:'Single-cell map',composition:'Cell-type composition by sample',de:'Pseudobulk differential expression',
   marker_expression:'Cluster marker expression',trajectory:'Monocle 2 · DDRTree'};
 let plan=1, study, active='umap', activeRows=[], page=0, generation=0;
 function saveFile(blob,name){
@@ -70,13 +70,30 @@ async function loadStudy(file){
   el('summaryCard').hidden=el('workspace').hidden=true;
   try{
     let next;
-    if(file)next=await readArchive(file);
+    if(file){
+      next=await readArchive(file);
+      if(next.config.online&&next.zip.file('online.json')){
+        const meta=JSON.parse(await next.zip.file('online.json').async('string'));
+        if(ticket!==generation)return;
+        presentOnline({...next.data,meta,matches:next.data.cellmarker_matches},next.config.name);
+        setPlan(+next.config.plan);return;
+      }
+    }
     else{
       const [base,extra,...sets]=await Promise.all(['core','shared','plan1','plan2','plan3'].map(exampleZip));
       const response=await fetch('sc/pbmc.tsv?v=1');
       if(!response.ok)throw Error('无法载入作者标签复核数据');
       const panel=await response.text();
       extra.data.lineage_panel=tsv(panel);
+      try{
+        const matches=await cellReference.match(base.data.markers||extra.data.markers,'Blood','Human');
+        extra.data.cellmarker_matches=matches;
+        base.zip.file('cellmarker_matches.tsv',toTSV(matches));
+        for(const row of base.data.annotation||extra.data.annotation||[]){
+          row.CellMarker=matches.find(m=>m.cluster===row.cluster)?.candidate||'Unresolved';
+        }
+        base.zip.file('annotation.tsv',toTSV(base.data.annotation||extra.data.annotation||[]));
+      }catch(e){console.warn(e)}
       base.zip.file('lineage_panel.tsv',panel);
       for(const [name,entry] of Object.entries(extra.zip.files))base.zip.files[name]=entry;
       next={...base,markerMap:extra.markerMap,baseData:{...base.data,...extra.data},baseFiles:{...base.zip.files},sets,config:{name:'GSE96583',focus:'CD14+ Monocytes',example:true},demo:true};
@@ -102,6 +119,7 @@ function filename(){return String(study.config.name||'scRNA').replace(/[^\p{L}\d
 function setPlan(id){
   if(!study)return;
   plan=id;
+  if(study.online)onlinePlan(id);
   if(study.demo){
     const subset=study.sets[id-1];
     study.data={...study.baseData,...subset.data};
@@ -112,13 +130,18 @@ function setPlan(id){
   el('demo').hidden=!!demo;
   document.querySelectorAll('[data-plan]').forEach(button=>{
     button.setAttribute('aria-pressed',String(+button.dataset.plan===plan));
-    button.disabled=!demo&&+button.dataset.plan!==plan;
+    button.querySelector('span').textContent=study.online?liveTitles[+button.dataset.plan]+' · 快速版':originalPlanText[button.dataset.plan-1];
+    button.disabled=!demo&&!study.online&&+button.dataset.plan!==plan;
     button.title=button.disabled?'请新建该方案的计算任务':'';
   });
-  el('subtitle').textContent=demo?'公开示例 · 人外周血单个核细胞 · 对照与 IFN-β 刺激':'已载入独立计算结果 · 新建分析可更换方案';
+  el('subtitle').textContent=study.online?'GEO 快速探索 · '+study.meta.tissue+' · '+c.comparison+' vs '+c.reference:demo?'公开示例 · 人外周血单个核细胞 · 对照与 IFN-β 刺激':'已载入独立计算结果 · 新建分析可更换方案';
   el('dataset').textContent=(config.name||'单细胞')+(demo?'  ·  预计算':'');
   el('counts').textContent=fmt(c.cells)+' 个细胞  ·  '+c.donors+' 名供者  ·  '+c.paired_donors+' 对  ·  '+c.clusters+' 个簇';
   el('source').replaceChildren();
+  if(study.online){
+    el('counts').textContent=c.cells+' 个细胞 · '+c.samples+' 个样本 · '+c.clusters+' 个簇';
+    el('source').textContent='分组字段 '+study.meta.key+' · '+study.meta.file+'。作者逐细胞标签优先，? 表示 CellMarker 候选。';
+  }
   if(source.doi==='10.1038/nbt.4042'){
     const a=document.createElement('a');
     a.href='https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE96583';
@@ -138,7 +161,8 @@ function setPlan(id){
   const images=Object.keys(study.zip.files).filter(n=>n.endsWith('.png')&&/^[\w-]+\.png$/.test(n)).map(n=>n.slice(0,-4));
   study.figures=['umap',...(d.lineage_panel?.length?['marker_expression']:[]),...(Object.keys(study.markerMap).length?['feature']:[]),'composition',...(d.de?.length?['de']:[]),...(!d.lineage_panel?.length&&d.marker_expression?.length?['marker_expression']:[]),
     ...(d.trajectory?.length?['trajectory']:[]),...images.filter(k=>!(k in plotNames))];
-  const starting=plan===2?'module_preservation':plan===3?'module_traits':'umap';
+  if(study.online)study.figures=['pca','marker_expression','composition',...(d[liveKeys[id]].length?[liveKeys[id]]:[])];
+  const starting=study.online?'pca':plan===2?'module_preservation':plan===3?'module_traits':'umap';
   const first=study.figures.includes(starting)?starting:plan===2&&images.includes('cellchat')?'cellchat':'umap';
   el('tabs').replaceChildren(...study.figures.map(key=>{
     const button=document.createElement('button');
@@ -152,6 +176,13 @@ function setPlan(id){
 }
 function describe(){
   const {data:d}=study;
+  if(study.online){
+    const sections=onlineArticle(true);
+    el('analysisTitle').textContent=liveTitles[plan]+' · 快速版';
+    el('story').replaceChildren(...[1,3,4].map(i=>{const p=document.createElement('p');p.textContent=sections[i][1];return p}));
+    el('coverage').textContent=liveDetails[plan]+' 详见 CellMarker 候选与证据表。';
+    return;
+  }
   const {zh}=findings();
   el('analysisTitle').textContent=plans[plan];
   el('story').replaceChildren(...zh.map(s=>{const p=document.createElement('p');p.textContent=s;return p}));
@@ -166,7 +197,7 @@ function describe(){
     let done=!!d[key]?.length;
     if(key==='module_traits')done=d[key]?.some(x=>x.trait==='clinical'&&valid(x.r));
     if(key==='annotation')done=d[key]?.some(x=>x.SingleR);
-    tag.textContent=done?(key==='cellmarker_matches'?'已导入':'已计算'):study.demo?(missing[key]||'无可用结果'):'未产生结果';
+    tag.textContent=done?(key==='cellmarker_matches'?'已匹配':'已计算'):study.demo?(missing[key]||'无可用结果'):'未产生结果';
     if(!done)tag.className='missing';
     row.append(name,tag);return row;
   }));
@@ -188,7 +219,7 @@ function draw(canvas,key,color,group){
     makePlot(canvas,'umap',title+' · '+gene,{color:'cell_type',expression,rows:study.data.cells});
     return;
   }
-  makePlot(canvas,key,title,{color,group,rows:getRows(key==='umap'?'cells':key),labels:[c.reference,c.comparison]});
+  makePlot(canvas,key,title,{color,group,rows:getRows(key==='umap'||key==='pca'?'cells':key),labels:[c.reference,c.comparison]});
 }
 let imageUrl, imageRequest=0;
 async function showPlot(key){
@@ -197,7 +228,7 @@ async function showPlot(key){
   const d=study.data,c=study.core;
   const select=el('colorBy'), pop=el('population');
   const colorsBy=key==='marker_expression'&&d.lineage_panel?.length?
-    [['All','全部细胞'],['CTRL','对照 · CTRL'],['STIM','刺激 · STIM']]:key==='feature'?Object.keys(study.markerMap).map(g=>[g,g]):key==='umap'?[['cell_type','按细胞类型'],['group','按组别'],['cluster','按簇'],['donor','按供者']]:
+    [['All','全部细胞'],['CTRL','对照 · CTRL'],['STIM','刺激 · STIM']]:key==='feature'?Object.keys(study.markerMap).map(g=>[g,g]):(key==='umap'||key==='pca')?[['cell_type','按细胞类型'],['group','按组别'],['cluster','按簇'],['donor','按供者']]:
     key==='trajectory'?[['group','按组别'],['State','按状态']]:[];
   selectList(select,colorsBy);
   select.hidden=!colorsBy.length;pop.hidden=key!=='de';
@@ -225,13 +256,14 @@ async function showPlot(key){
     cellchat:'同一配体与受体在两组的 CellChat 得分差。P 值来自组内置换，组间差值仅作描述。',
     module_traits:'元细胞在样本内构建。汇总至供者后检验模块与性状的关联。'
   };
+  if(study.online)Object.assign(descriptions,{pca:'浏览器 PCA · 前 10 个主成分用于 K 均值聚类。',composition:'每个柱代表一个样本。',marker_expression:'簇内检出率与相对平均表达，每簇最多选两个正标记。',[liveKeys[plan]]:liveDetails[plan]});
   el('caption').textContent=descriptions[key]||'聚焦细胞类型 · '+study.config.focus+'。分析参数与检验条件见下方结果表和日志。';
-  const target={marker_expression:d.lineage_panel?.length?'lineage_panel':'marker_expression',feature:'marker_expression',umap:'annotation',composition:'composition_tests',trajectory_group:'trajectory',trajectory_time:'trajectory',trajectory_genes:'trajectory',de:'de',module_traits:plan===3&&d.candidate_evidence?.length?'candidate_evidence':'module_traits'}[key]||key;
+  const target={pca:'cellmarker_matches',marker_expression:d.lineage_panel?.length?'lineage_panel':'marker_expression',feature:'marker_expression',umap:'annotation',composition:'composition_tests',trajectory_group:'trajectory',trajectory_time:'trajectory',trajectory_genes:'trajectory',de:'de',module_traits:plan===3&&d.candidate_evidence?.length?'candidate_evidence':'module_traits'}[key]||key;
   el('whichTable').value=d[target]?.length?target:'composition_tests';
   resetTable();
   if(!canvas.hidden){draw(canvas,key,select.value,pop.value);return}
   img.removeAttribute('src');
-  const blob=await study.zip.file(key+'.png').async('blob');
+  const blob=await Paper.image(await study.zip.file(key+'.png').async('blob'));
   if(token!==imageRequest)return;
   if(imageUrl)URL.revokeObjectURL(imageUrl);
   imageUrl=URL.createObjectURL(new Blob([blob],{type:'image/png'}));img.src=imageUrl;
@@ -275,9 +307,10 @@ el('colorBy').onchange=el('population').onchange=()=>{
 el('saveFig').onclick=()=>{
   const name=filename()+'_'+active+'.png';
   if(active in plotNames)el('chart').toBlob(blob=>saveFile(blob,name));
-  else study.zip.file(active+'.png').async('blob').then(blob=>saveFile(blob,name));
+  else study.zip.file(active+'.png').async('blob').then(Paper.image).then(blob=>saveFile(blob,name));
 };
 el('import').onchange=e=>{const file=e.target.files[0];e.target.value='';if(file)loadStudy(file)};
 el('demo').onclick=()=>loadStudy();
 document.querySelectorAll('[data-plan]').forEach(button=>button.onclick=()=>setPlan(+button.dataset.plan));
+window.addEventListener('paperchange',()=>{if(study)showPlot(active)});
 window.addEventListener('DOMContentLoaded',()=>loadStudy());

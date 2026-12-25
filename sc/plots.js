@@ -1,7 +1,8 @@
 'use strict';
-const colors=['#4b61b8','#d36347','#118880','#8863ab','#ce8b24','#2389c2','#c94d85','#6c9445','#505365','#8372d5','#e88481','#478a99','#987457','#398f65','#9b4d60'];
+const originalColors=['#4b61b8','#d36347','#118880','#8863ab','#ce8b24','#2389c2','#c94d85','#6c9445','#505365','#8372d5','#e88481','#478a99','#987457','#398f65','#9b4d60'];
 const ink='#24364a', dim='#566777';
 function makePlot(canvas,key,title,options){
+  const colors=Paper.series(originalColors);
   const c=canvas.getContext('2d'), {color,group,rows,labels}=options;
   const w=1080,h=650;
   c.setTransform(2,0,0,2,0,0);
@@ -28,8 +29,20 @@ function makePlot(canvas,key,title,options){
     });
   }
   label(title,w/2,36,25,'center',ink,600);
-  if(['umap','trajectory'].includes(key)){
-    const [x,y]=key==='umap'?['UMAP1','UMAP2']:['DDR1','DDR2'];
+  if(liveKeys.includes(key)){
+    const list=rows.slice(0,12),max=Math.max(.001,...list.map(r=>Math.abs(r.value)));
+    const step=480/list.length;
+    line(640,78,640,568,dim);
+    list.forEach((r,i)=>{
+      const y=78+(i+.5)*step,x=640+310*r.value/max;
+      label(r.label,270,y,17,'right',ink,500,250);
+      line(640,y,x,y,colors[r.value<0?0:1],8);
+      point(x,y,7,colors[r.value<0?0:1]);
+      label(r.value,x+(r.value<0?-14:14),y,16,r.value<0?'right':'left');
+    });
+    label('0',640,590,16,'center');
+  }else if(['umap','trajectory','pca'].includes(key)){
+    const [x,y]=key==='pca'?['PC1','PC2']:key==='umap'?['UMAP1','UMAP2']:['DDR1','DDR2'];
     const values=[...new Set(rows.map(r=>r[color]))].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
     const levels=new Map(values.map((s,i)=>[s,i]));
     const bounds=k=>rows.reduce(([a,b],r)=>[Math.min(a,+r[k]),Math.max(b,+r[k])],[Infinity,-Infinity]);
@@ -37,7 +50,7 @@ function makePlot(canvas,key,title,options){
     const scale=Math.min(660/Math.max(.001,right-left),480/Math.max(.001,top-bottom));
     const expr=options.expression;
     const max=expr?expr.reduce((a,b)=>Math.max(a,b),0):0;
-    const intensity=v=>'hsl('+(212-53*v)+' 60% '+(92-67*v)+'%)';
+    const intensity=v=>Paper.active?Paper.scale(v):'hsl('+(212-53*v)+' 60% '+(92-67*v)+'%)';
     const order=rows.map((r,i)=>i);
     if(expr)order.sort((a,b)=>expr[a]-expr[b]);
     c.globalAlpha=rows.length>3000?.76:.84;
@@ -134,7 +147,7 @@ function makePlot(canvas,key,title,options){
     const peak=new Map();
     for(const row of rows)peak.set(row.gene,Math.max(peak.get(row.gene)||1e-8,+row.mean));
     const radius=Math.min(19,.43*dx,.43*dy);
-    const shade=value=>'rgb('+[0,1,2].map(i=>Math.round([226,232,248][i]*(1-value)+[56,38,168][i]*value)).join(',')+')';
+    const shade=value=>Paper.active?Paper.scale(value):'rgb('+[0,1,2].map(i=>Math.round([226,232,248][i]*(1-value)+[56,38,168][i]*value)).join(',')+')';
     types.forEach((type,i)=>{
       const y=76+i*dy;
       if(i%2===0){c.fillStyle='#f7f8fc';c.fillRect(left,y,dx*genes.length,dy)}
@@ -154,10 +167,10 @@ function makePlot(canvas,key,title,options){
       if(ix<0||!(+r.pct>0))continue;
       point(left+(ix+.5)*dx,76+(iy+.5)*dy,radius*Math.sqrt(+r.pct),shade(+r.mean/peak.get(r.gene)));
     }
-    if(!annotated)axis('Leiden cluster',30,270);
+    if(!annotated)axis(study.online?'K-means cluster':'Leiden cluster',30,270);
     label('Cells detected',58,611,17);
     [10,25,50,100].forEach((v,i)=>{
-      point(217+i*85,611,radius*Math.sqrt(v/100),'#7168bc');
+      point(217+i*85,611,radius*Math.sqrt(v/100),shade(.75));
       label(v+'%',240+i*85,611,15);
     });
     label('Mean / gene maximum',610,611,17);

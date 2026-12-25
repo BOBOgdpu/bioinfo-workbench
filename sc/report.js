@@ -90,10 +90,12 @@ function findings(){
   return {zh,en,cn,detail};
 }
 function article(isZh){
+  if(study.online)return onlineArticle(isZh);
   const {core:c,config,source}=study;
   const f=findings();
   const t=(a,b)=>isZh?a:b;
   const method=[
+    ...(study.data.cellmarker_matches?.[0]?.library?[t('优先沿用作者标签，以 Enrichr CellMarker 2024 同组织标记集余弦匹配复核。','Author labels were retained and checked by cosine matching against tissue-specific Enrichr CellMarker 2024 signatures.')]:[]),
     t('按供者标识合并技术重复。分析纳入 '+fmt(c.cells)+' 个细胞、'+c.samples+' 个样本和 '+c.donors+' 名供者，其中 '+c.paired_donors+' 名供者有两组样本。',
       'The analysis included '+fmt(c.cells)+' cells from '+c.samples+' samples and '+c.donors+' donors. '+c.paired_donors+' donors contributed both conditions.'),
     t('保留检测基因数超过 '+c.min_genes_exclusive+' 且总计数为 '+c.min_counts+'–'+c.max_counts+' 的细胞。','Cells were required to express more than '+c.min_genes_exclusive+' genes and have '+c.min_counts+'–'+c.max_counts+' total counts.'),
@@ -151,7 +153,7 @@ function article(isZh){
     key==='marker_expression'&&getRows('lineage_panel').length?t('。按 GEO 作者注释汇总两组细胞。标记依据两组内的表达特异性选取。点面积表示检出率，颜色为各基因均值与峰值之比。','. Both groups were pooled by author-assigned cell type. Markers were selected for consistent enrichment in both conditions. Area indicates detection rate and color indicates mean log-normalized expression relative to the peak for each gene.'):
     key==='marker_expression'?t('。点面积为检出率，颜色表示各基因均值相对其峰值的比例。','. Area indicates detection rate and color shows mean log-normalized expression scaled to the peak for each gene.'):
     key==='composition'?t('。每个堆叠柱代表一个样本。','. Each stacked bar represents one sample.'):
-    key==='de'?t('。红色与蓝色分别表示比较组上调与下调，BH 校正 P < 0.05。','. Red and blue denote higher and lower expression in the comparison group at BH-adjusted P < 0.05.'):''));
+    key==='de'?t('。Higher 与 Lower 分别表示比较组上调与下调，BH 校正 P < 0.05。','. Higher and Lower denote higher and lower expression in the comparison group at BH-adjusted P < 0.05.'):''));
   return [[(config.name||'scRNA')+' · '+t(plans[plan],['','Cell states and composition','Regulatory programs and communication','Candidate markers and trait associations'][plan])],
     [t('摘要','Abstract'),summary],
     [t('方法','Methods'),join(method),join(stats),...(downstream.length?[join(downstream)]:[])],
@@ -171,13 +173,15 @@ async function downloadStudy(kind){
       if(key in plotNames){
         const canvas=document.createElement('canvas');
         canvas.width=2160;canvas.height=1300;
-        const color=key==='umap'?'cell_type':key==='feature'&&active==='feature'?el('colorBy').value:'group';
+        const color=(key==='umap'||key==='pca')?'cell_type':key==='feature'&&active==='feature'?el('colorBy').value:'group';
         draw(canvas,key,color,el('population').value);
         png=canvas.toDataURL('image/png').split(',')[1];
         ratio=canvas.height/canvas.width;
         if(kind==='zip')output.file(key+'.png',png,{base64:true});
       }else{
-        png=await study.zip.file(key+'.png').async('base64');
+        const blob=await Paper.image(await study.zip.file(key+'.png').async('blob'));
+        png=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(blob)});
+        if(kind==='zip')output.file(key+'.png',png,{base64:true});
         const image=new Image();
         image.src='data:image/png;base64,'+png;
         await image.decode();
@@ -191,6 +195,7 @@ async function downloadStudy(kind){
     if(kind==='zip'){
       for(const [name,file] of Object.entries(token.zip.files)){
         if(!/^[\w-]+\.(tsv|png|pdf|json|graphml)$/.test(name))continue;
+        if(name.endsWith('.png'))continue;
         output.file(name,file.async('uint8array'));
       }
       output.file('config.json',JSON.stringify({...token.config,plan:id,reference:token.core.reference,test:token.core.comparison},null,2));

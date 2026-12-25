@@ -16,7 +16,12 @@ function vectorMarkup(canvas){
   const scene=vectorScenes.get(canvas);
   if(!scene)throw Error('Missing drawing geometry for '+(canvas.dataset.figureKey||canvas.id));
   const style=scene.palette?' style="filter:'+xml(scene.palette)+'"':'';
-  return '<g'+style+'>'+scene.nodes.join('')+'</g>';
+  let body=scene.nodes.join('');
+  if(Paper.active)body=body.replace(/(fill|stroke|stop-color)="(#[a-f0-9]{6}|rgb\([\d, ]+\))"/gi,(_,attr,color)=>{
+    const rgb=color.startsWith('#')?color.slice(1).match(/../g).map(s=>parseInt(s,16)):color.match(/\d+/g).map(Number);
+    return attr+'="rgb('+Paper.tint(...rgb).join(',')+')"';
+  });
+  return '<g'+style+'>'+body+'</g>';
 }
 
 function vectorFile(canvas){

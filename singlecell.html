@@ -5,13 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>单细胞转录组 · 转录组分析工作台</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="sc/atlas.css?v=3">
+  <link rel="stylesheet" href="sc/atlas.css?v=5">
   <link rel="stylesheet" href="assays.css?v=2">
   <script defer src="jszip.min.js"></script>
   <script defer src="export.js?v=bulk-2.16.0"></script>
-  <script defer src="sc/plots.js?v=3"></script>
-  <script defer src="sc/atlas.js?v=3"></script>
-  <script defer src="sc/report.js?v=3"></script>
+  <script defer src="paper-colors.js?v=1"></script>
+  <script defer src="sc/reference.js?v=1"></script>
+  <script defer src="sc/online.js?v=1"></script>
+  <script defer src="sc/plots.js?v=5"></script>
+  <script defer src="sc/atlas.js?v=5"></script>
+  <script defer src="sc/report.js?v=5"></script>
   <script defer src="sc/jobs.js"></script>
   <script defer src="sc/preview.js"></script>
 </head>
@@ -29,7 +32,11 @@
   <div class="workspace-grid">
   <div class="workspace-controls">
     <section id="inputs"><h2><span class="import-step">1</span>数据导入</h2>
-    <p>新建两组分析，或导入已计算的 results.zip。</p>
+    <form id="geoLive"><label>单细胞 GEO 编号<input id="geoId" placeholder="GSE86469" list="geoExamples" required></label>
+    <datalist id="geoExamples"><option value="GSE86469">胰岛</option><option value="GSE162183">皮肤</option><option value="GSE96583">外周血 · 预计算</option></datalist>
+    <button class="primary" style="margin-top:8px">下载并自动分析</button></form>
+    <p>快速版支持单份基因 × 细胞 counts 文本矩阵，按样本等距抽取至多 1,800 个细胞。完整方案请用「新建分析」。</p>
+    <div id="paperStyle"></div>
     <div class="actions">
       <button id="demo" hidden>返回示例</button>
       <label class="button">打开结果包<input type="file" id="import" accept=".zip" class="visually-hidden"></label>

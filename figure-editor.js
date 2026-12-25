@@ -59,7 +59,7 @@ function paintPalette(canvas,key){
   if(scene)scene.palette=hue||saturation!==100||contrast!==100?'hue-rotate('+hue+'deg) saturate('+saturation+'%) contrast('+contrast+'%)':'';
   const ctx=canvas.getContext('2d');
   if(!rawPlots.has(canvas)){
-    if(!hue&&saturation===100&&contrast===100)return;
+    if(!Paper.active&&!hue&&saturation===100&&contrast===100)return;
     const base=document.createElement('canvas');
     base.width=canvas.width;
     base.height=canvas.height;
@@ -82,14 +82,17 @@ function paintPalette(canvas,key){
       data[i+2]=mid+((blue-gray)*c+(gray-red)*s)*contrast/100;
     }
     ctx.putImageData(pixels,0,0);
+    Paper.recolor(ctx);
     return;
   }
   ctx.save();
   ctx.resetTransform();
   ctx.globalAlpha=1;
   ctx.filter='hue-rotate('+hue+'deg) saturate('+saturation+'%) contrast('+contrast+'%)';
+  ctx.clearRect(0,0,canvas.width,canvas.height);
   ctx.drawImage(base,0,0);
   ctx.restore();
+  Paper.recolor(ctx);
 }
 
 function beginPlot(canvas){
@@ -329,6 +332,18 @@ function installPlotEditors(){
 }
 $('language').addEventListener('click',installPlotEditors);
 $('figureStylePicker').addEventListener('change',()=>state.planExport?.changed($('volcano')));
+
+window.addEventListener('paperchange',()=>{
+  const session=state.planExport;
+  const plots=new Set([...(session?.previews||[]).map(row=>row.canvas),...document.querySelectorAll('.plot canvas[id]')]);
+  for(const canvas of plots){
+    if(!canvas.width||!canvas.height||(!vectorScenes.has(canvas)&&!rawPlots.has(canvas)))continue;
+    paintPalette(canvas,canvas.dataset.figureKey||canvas.id);
+    refreshFigurePixels(canvas);
+    session?.changed(canvas);
+  }
+  document.dispatchEvent(new Event('figureschanged'));
+});
 
 function installPlanGallery(previews,generate,id,cuts){
   const pending=new Set();
