@@ -48,7 +48,8 @@ async function metadata(id,root){
   const tissue=samples[0].tissue||samples[0].source_name_ch1;
   const file=files.find(n=>/counts?/i.test(n)&&!/(normalized|cpm|tpm|bulk|pseudo|^https?:)/i.test(n)&&/\.(csv|tab|txt|tsv)(\.gz)?$/i.test(n));
   if(!file)throw Error('需要基因 × 细胞的 counts 文本矩阵。该项目未识别到此格式，请用新建分析导入。');
-  return {key,groups,donorKey,species,tissue,file,samples};
+  const markerFile=files.find(n=>/marker/i.test(n)&&/\.(csv|tab|txt|tsv)(\.gz)?$/i.test(n));
+  return {key,groups,donorKey,species,tissue,file,samples,markerFile};
 }
 function align(names,meta){
   const {samples,key,donorKey}=meta;
@@ -183,12 +184,33 @@ function cluster(points){
   }
   return labels;
 }
+async function authorPanel(root,meta){
+  if(!meta.markerFile)return {};
+  const types=new Map();
+  let type,gene;
+  for await(const line of lines(root+'suppl/'+meta.markerFile)){
+    const row=line.split(/\.csv/i.test(meta.markerFile)?',':'\t').map(clean);
+    if(type===undefined){
+      type=row.findIndex(v=>/^cell[ _-]?type$/i.test(v));
+      gene=row.findIndex(v=>/^(marker[ _-]?)?(gene([ _-]?symbol)?|symbol|marker)$/i.test(v));
+      if(type<0||gene<0)return {};
+      continue;
+    }
+    const label=row[type],symbol=row[gene]?.toUpperCase();
+    if(!label||!/^[A-Z0-9._-]+$/.test(symbol))continue;
+    if(!types.has(label))types.set(label,new Set());
+    types.get(label).add(symbol);
+  }
+  return Object.fromEntries([...types].map(([key,set])=>[key,[...set]]));
+}
 async function run(id){
   const root='https://ftp.ncbi.nlm.nih.gov/geo/series/'+id.slice(0,-3)+'nnn/'+id+'/';
   progress('读取 GEO 样本与分组');
   const meta=await metadata(id,root);
   progress('下载 '+meta.file);
   const {cells,genes}=await matrix(root,meta);
+  const panelByType=await authorPanel(root,meta).catch(()=>({}));
+  meta.authorTypes=Object.keys(panelByType).length;
   progress('计算主成分、聚类和簇特异性');
   const axes=pca(genes,cells.length),labels=cluster(axes);
   const size=Array(Math.max(...labels)+1).fill(0);
@@ -213,7 +235,20 @@ async function run(id){
     }
   }
   const markers=stats.flatMap(rows=>rows.filter(r=>r.pct>=.25&&r.rank>0).sort((a,b)=>b.rank-a.rank).slice(0,100));
-  const panel=new Set(stats.flatMap((_,i)=>markers.filter(m=>+m.cluster===i).slice(0,2).map(m=>m.gene)));
+  const authorMatches={};
+  const panel=new Set();
+  for(let i=0;i<size.length;i++){
+    const top=markers.filter(m=>+m.cluster===i).map(m=>m.gene);
+    const matches=Object.entries(panelByType).map(([label,genes])=>{
+      const hits=top.filter(g=>genes.includes(g.toUpperCase()));
+      return {label,hits,score:hits.length/Math.sqrt(genes.length)};
+    }).sort((a,b)=>b.score-a.score);
+    const best=matches[0];
+    if(best&&best.hits.length>=2&&best.score>1.1*(matches[1]?.score||0)){
+      authorMatches[i]={label:best.label,genes:best.hits.join(',')};
+      best.hits.slice(0,2).forEach(g=>panel.add(g));
+    }else top.slice(0,2).forEach(g=>panel.add(g));
+  }
   const marker_expression=stats.flatMap(rows=>rows.filter(r=>panel.has(r.gene)).sort((a,b)=>[...panel].indexOf(a.gene)-[...panel].indexOf(b.gene)));
   const sampleMarkers=[];
   for(const [sample,part] of Object.entries(Object.groupBy(cells,c=>c.sample))){
@@ -223,6 +258,6 @@ async function run(id){
     }
   }
   delete meta.samples;
-  postMessage({meta,cells,markers,marker_expression,sampleMarkers});
+  postMessage({meta,cells,markers,marker_expression,sampleMarkers,authorMatches});
 }
 onmessage=e=>run(e.data).catch(err=>postMessage({error:err.message}));

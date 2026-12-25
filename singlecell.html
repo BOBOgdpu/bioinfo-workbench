@@ -11,9 +11,9 @@
   <script defer src="export.js?v=bulk-2.16.0"></script>
   <script defer src="paper-colors.js?v=1"></script>
   <script defer src="sc/reference.js?v=1"></script>
-  <script defer src="sc/online.js?v=1"></script>
+  <script defer src="sc/online.js?v=2"></script>
   <script defer src="sc/plots.js?v=5"></script>
-  <script defer src="sc/atlas.js?v=5"></script>
+  <script defer src="sc/atlas.js?v=6"></script>
   <script defer src="sc/report.js?v=5"></script>
   <script defer src="sc/jobs.js"></script>
   <script defer src="sc/preview.js"></script>
@@ -78,7 +78,7 @@
     <p>示例展示 GSE96583 第二批公开数据的预计算结果。切换方案可查看相应结果。新建分析时，网页在本机打包数据和参数，在本地或 Google Colab 计算，再用“打开结果包”载入 results.zip。GitHub Pages 提供交互图表和手稿导出。</p>
     <div class="steps">
       <section><h3>矩阵与样本</h3><p>原始整数 UMI，基因为行、细胞为列。支持 TSV、10x MTX 和 h5ad。细胞表需含 cell、sample、donor、group，可加 cell_type、batch、library、clinical。两个条件下同一供者的 donor 相同，sample 应分别命名。clinical 为样本级数值。</p><button id="template">下载细胞表模板</button></section>
-      <section><h3>质控与注释</h3><p>支持按文库清除双细胞。SoupX 还需未过滤液滴。Scanpy 归一化后按高变基因构图，Harmony 仅校正可辨识的批次或个体差异。优先保留原始细胞标签，另列 SingleR 与导入的 CellMarker 评分。请结合原文和簇标记复核。</p><a href="https://bio-bigdata.hrbmu.edu.cn/CellMarker/" target="_blank" rel="noopener">CellMarker ↗</a></section>
+      <section><h3>质控与注释</h3><p>支持按文库清除双细胞。SoupX 还需未过滤液滴。Scanpy 归一化后按高变基因构图，Harmony 仅校正可辨识的批次或个体差异。优先保留原始细胞标签，快速版优先读取作者逐细胞注释或含 cell_type 和 gene 的 marker 表，再匹配 Enrichr CellMarker 2024。完整任务支持 SingleR 与外部评分。请结合原文和簇标记复核。</p><a href="https://bio-bigdata.hrbmu.edu.cn/CellMarker/" target="_blank" rel="noopener">CellMarker ↗</a></section>
       <section><h3>生物学重复</h3><p>按供者、条件和细胞类型聚合原始计数，用 PyDESeq2 比较。每个组合至少 20 个细胞，每组至少 3 名独立供者或 3 对。存在跨组供者时仅用完整配对。组成检验按供者计算，配对用 Wilcoxon 符号秩检验，独立样本用 Mann–Whitney 检验。</p></section>
     </div>
     <h3>可选分析所需的资源</h3>

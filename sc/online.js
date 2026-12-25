@@ -59,16 +59,21 @@ function onlineArticle(zh){
     [t('研究设计','Study design'),m.tissue+' · '+c.comparison+' vs '+c.reference+' ('+m.key+'). '+t('原始 '+m.total+' 个细胞，按样本等距选取 '+m.selected+' 个，质控后 '+c.cells+' 个，来自 '+c.samples+' 个样本。','Of '+m.total+' cells, '+m.selected+' were selected at regular intervals within samples and '+c.cells+' from '+c.samples+' samples passed QC.')],
     [t('方法','Methods'),t('保留检出基因超过 200 的细胞。','Cells with more than 200 detected genes were retained. ')+
       (m.mito?t('线粒体比例低于 15%。','Mitochondrial fraction was below 15%. '):t('未检出线粒体基因，跳过该过滤。','Mitochondrial features were unavailable. '))+
-      t('按每万计数 log1p 转换，取方差最大的至多 600 个特征，以 10 个主成分进行 K 均值聚类。优先保留 GEO 作者逐细胞标签。各簇最多 100 个正向标记与同组织同物种 CellMarker 2024 基因集进行二元余弦匹配。','Counts were log1p transformed after scaling to 10,000 per cell. Ten PCs from up to 600 high-variance features were used for k-means. GEO cell labels took precedence over binary cosine matches of up to 100 positive cluster markers against tissue- and species-specific CellMarker 2024 sets. ')+
+      t('按每万计数 log1p 转换，取方差最大的至多 600 个特征，以 10 个主成分进行 K 均值聚类。优先保留 GEO 作者逐细胞标签，其次匹配作者标记表，再参考数据库。各簇最多 100 个正向标记与同组织同物种 CellMarker 2024 基因集进行二元余弦匹配。','Counts were log1p transformed after scaling to 10,000 per cell. Ten PCs from up to 600 high-variance features were used for k-means. GEO cell labels and then author marker tables took precedence over binary cosine matches of up to 100 positive cluster markers against tissue- and species-specific CellMarker 2024 sets. ')+
       t(liveDetails[plan],['','Sample fractions were averaged with equal weights and the reference mean was subtracted.','Pearson correlations were calculated across sample means of cluster markers.','Each biological unit was omitted in turn to assess directional agreement of fraction shifts.'][plan])],
     [t('结果','Results'),t(c.clusters+' 个簇中 '+candidates+' 个有数据库候选，'+n+' 个细胞保留作者标签。','Database candidates were available for '+candidates+' of '+c.clusters+' clusters. Author labels were retained for '+n+' cells. ')+detail],
     [t('局限','Limitations'),t('浏览器快速探索。未校正批次或双细胞，候选身份需核对。样本构成可影响相关性，结果为描述性比较。','This descriptive browser analysis did not correct for batch effects or doublets. Cell identities require review and composition may influence correlations.')+
       (m.donorKey?'':t('使用 GSM 作为样本单位，供者独立性未知。',' GSM identifiers were used as sampling units. Donor independence is unknown.'))],
-    [t('数据来源','Data sources'),m.file,'GEO '+config.name+' · Enrichr CellMarker_2024']];
+    [t('数据来源','Data sources'),m.file,...(m.authorTypes?[m.markerFile]:[]),'GEO '+config.name+' · Enrichr CellMarker_2024']];
 }
 function presentOnline(raw,id){
   const {meta,cells,markers,marker_expression,matches,sampleMarkers}=raw;
-  const labels=new Map(matches.map(r=>[r.cluster,r.candidate]));
+  for(const row of matches){
+    const original=raw.authorMatches?.[row.cluster];
+    row.author_marker_type=original?.label||row.author_marker_type||'';
+    row.author_marker_genes=original?.genes||row.author_marker_genes||'';
+  }
+  const labels=new Map(matches.map(r=>[r.cluster,r.author_marker_type||r.candidate]));
   for(const c of cells){
     const type=labels.get(c.cluster);
     c.cell_type=c.author||(type&&type!=='Unresolved'?type+' ?':'Cluster '+c.cluster);
@@ -99,7 +104,7 @@ document.getElementById('geoLive').onsubmit=event=>{
   currentWorker?.terminate();
   if(id==='GSE96583'){loadStudy();return}
   const ticket=++generation;
-  const worker=currentWorker=new Worker('sc/geo-worker.js?v=1');
+  const worker=currentWorker=new Worker('sc/geo-worker.js?v=2');
   const message=text=>{if(ticket===generation)el('status').textContent=text};
   worker.onerror=e=>message(e.message||'计算线程启动失败');
   worker.onmessage=async({data})=>{

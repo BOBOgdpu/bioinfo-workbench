@@ -140,7 +140,7 @@ function setPlan(id){
   el('source').replaceChildren();
   if(study.online){
     el('counts').textContent=c.cells+' 个细胞 · '+c.samples+' 个样本 · '+c.clusters+' 个簇';
-    el('source').textContent='分组字段 '+study.meta.key+' · '+study.meta.file+'。作者逐细胞标签优先，? 表示 CellMarker 候选。';
+    el('source').textContent='分组字段 '+study.meta.key+' · '+study.meta.file+'。作者逐细胞标签优先，? 表示标记表或 CellMarker 候选。';
   }
   if(source.doi==='10.1038/nbt.4042'){
     const a=document.createElement('a');
@@ -247,7 +247,7 @@ async function showPlot(key){
     umap:'Scanpy · '+fmt(c.hvg)+' 个高变基因 · '+c.pcs+' 个主成分 · Leiden 分辨率 '+c.resolution+'。'+(c.harmonized!=='none'?'Harmony 校正 '+c.harmonized+'。':'')+
       (c.cell_type==='cluster only'?'当前仅有簇编号，细胞身份待确认。':c.cell_type==='provisional'?'数据库候选标签，需人工复核。':'保留逐细胞原始注释。'),
     composition:'每根柱代表一个样本。下表按供者汇总比较，差值为 '+c.comparison+' 减 '+c.reference+'，在细胞类型间进行 BH 校正。',
-    de:'红色为表达升高，蓝色为降低，灰色未达阈值。水平线表示 BH 校正 P = 0.05，纵坐标上限为 300。每种细胞类型单独校正。',
+    de:'Higher 为表达升高，Lower 为降低，灰色未达阈值。水平线表示 BH 校正 P = 0.05，纵坐标上限为 300。每种细胞类型单独校正。',
     marker_expression:d.lineage_panel?.length?
       '按 Kang 等在 GEO 提交的细胞类型汇总。每类选取两个在 CTRL 和 STIM 中均有较高相对表达的候选标记。点面积表示检出率，颜色按每个基因在当前视图中的最高均值缩放。下表 target_vs_next 是目标细胞与其他类型最高均值之比。标记用于同队列复核，低检出率仍需留意。':
       '按 Leiden 簇展示，点面积表示检出率，颜色表示各基因相对其峰值的平均表达。优先显示原文标记，最多展示 38 个基因。',
