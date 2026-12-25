@@ -344,16 +344,11 @@ async function runResearchProtocol(id,profile,files){
     protocol.stars===2?[primary?.[5],outputs.gsvaSummary].filter(Boolean).join(' '):primary?.[5]||'';
   const summary=[outputs.immuneSummary,module?'The positive module screen yielded '+module.length+' overlapping genes.':'',conclusion,keyResult].filter(Boolean).join(' ');
   const completed=name=>audit.some(row=>row[0]===name&&row[1]==='completed');
-  const abstractMethods=(completed('Immune composition')?' We estimated relative immune composition using LM22.':'')+(module?' We screened phenotype-associated co-expression modules.':'')+(completed('STRING and topology intersection')?' We ranked the intersecting genes using STRING topology.':'');
-  const repeatedTests=r.design.repeated&&completed('Immune composition')&&completed('WGCNA module ∩ DEG')?
-    (r.design.paired===r.design.blocks.size?' LM22 and module tests used paired contrasts.':' LM22 and module tests used participant-clustered inference.'):'';
-  const stabilityMethods=[
-    completed('Internal bootstrap stability')?'We resampled the cohort to assess expression contrasts for fixed hubs.':'',
-    completed('Full-pipeline bootstrap feature selection')?'We separately estimated selection frequencies by repeating the screening pipeline.':'',
-    completed('Hub-stratified GSVA')?'We compared pathway scores across hub expression strata.':''
-  ].filter(Boolean).join(' ');
-  const focus=[[outputs.trrustSummary?'We tested TRRUST target enrichment.':'',outputs.drugSummary?'We queried DGIdb for drug interactions.':''].filter(Boolean).join(' '),stabilityMethods,'We evaluated ridge logistic models by stratified five-fold cross-validation with fold-specific feature selection.'][protocol.stars-1];
-  notes.push({abstractMethods:abstractMethods+repeatedTests+(primary||protocol.stars!==3?' '+focus:''),abstract:summary,discussion:final.length?
+  const abstractMethods=protocolAbstractMethods({
+    completed,hasModule:!!module,repeated:r.design.repeated,fullyPaired:r.design.repeated&&r.design.paired===r.design.blocks.size,
+    stars:protocol.stars,primary,trrust:outputs.trrustSummary,drugs:outputs.drugSummary
+  });
+  notes.push({abstractMethods,abstract:summary,discussion:final.length?
     'The overlap of differential expression with positive co-expression and network connectivity prioritized '+final.join(', ')+'. Hub prioritization is exploratory and sensitive to the STRING confidence cutoff, the centrality measures and the rank threshold. Shared expression patterns may also reflect cell mixture. All analyses use a single cohort, and causal relationships require independent testing.':
     'Additional evidence would be required to prioritize individual hubs in this contrast.'});
   outputs.tsv('research-step-audit',[['step','status','input','threshold','tool_version','output','evidence'],...audit]);

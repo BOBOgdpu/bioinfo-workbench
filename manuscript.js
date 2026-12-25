@@ -1,10 +1,38 @@
 'use strict';
 
+function protocolAbstractMethods({completed,hasModule,repeated,fullyPaired,stars,primary,trrust,drugs}){
+  const immune=completed('Immune composition');
+  const network=completed('STRING and topology intersection');
+  const steps=[];
+  if(immune)steps.push('estimated relative immune cell fractions using LM22');
+  if(hasModule)steps.push('identified phenotype-associated co-expression modules');
+  if(network)steps.push('ranked overlapping genes by their centrality in the STRING network');
+  const sentences=[];
+  const describe=items=>{
+    const verbs=items.filter(Boolean);
+    if(verbs.length)sentences.push('We '+new Intl.ListFormat('en').format(verbs)+'.');
+  };
+  describe(steps);
+  if(repeated&&immune&&completed('WGCNA module ∩ DEG'))
+    sentences.push('Tests of immune fractions and module associations used '+(fullyPaired?'paired contrasts.':'participant-clustered inference.'));
+  if(stars===1)describe([trrust&&'tested enrichment of TRRUST targets',drugs&&'queried DGIdb for drug interactions']);
+  if(stars===2){
+    describe([completed('Internal bootstrap stability')&&'resampled the cohort to assess expression differences for fixed hubs',
+      completed('Full-pipeline bootstrap feature selection')&&'repeated the screening procedure to estimate selection frequencies']);
+    if(completed('Hub-stratified GSVA'))sentences.push('GSVA scores were compared between high and low hub expression groups.');
+  }
+  if(stars===3&&primary)sentences.push('Stratified five-fold cross-validation of the ridge logistic model included feature selection within each training fold.');
+  return sentences.length?' '+sentences.join(' '):'';
+}
+
 // Paragraphs follow the scientific argument. Never combine references, figure
 // captions, declarations or material belonging to different subheadings.
 function englishParagraphs(sections){
   return sections.map(([title,...lines])=>{
-    if(title==='Abstract')return [title,lines.join(' ')];
+    if(title==='Abstract')return [title,lines.join(' ').replace(
+      /Full cohort \(n = (\d+)\): (\d+) of (\d+) contrasts met BH-adjusted P /g,
+      'Across the full cohort (n = $1), $2 of $3 hub-stratified GSVA contrasts met BH-adjusted P '
+    )];
     if(!['Methods','Results','Discussion','Supplementary analyses'].includes(title))return [title,...lines];
     const out=[title];
     let paragraphs=[],words=0;

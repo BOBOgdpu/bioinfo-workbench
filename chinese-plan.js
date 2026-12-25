@@ -42,7 +42,7 @@ function chinesePlan({rows,settings,ref,test,cite}) {
       enrichment.push('以可唯一映射的实测基因为背景，对差异基因进行单侧超几何检验'+cite('enrichr',...ora.map(lib=>lib.key))+'。');
       const observed=ora.map(({name,table})=>{
         const top=table.find(x=>passes(x.padj,cuts.oraQ));
-        return name+' 中达到阈值的条目为 '+hits(table,cuts.oraQ)+'/'+table.length+
+        return name+(name==='KEGG'?' ':'')+'中达到阈值的条目为 '+hits(table,cuts.oraQ)+'/'+table.length+
           (top?'，其中 '+top.term+' 涉及 '+top.overlap+' 个差异基因（校正 P '+probability(top.padj)+'）':'');
       });
       results.push(observed.join('。')+'。');
@@ -166,10 +166,10 @@ function chinesePlan({rows,settings,ref,test,cite}) {
       steps.push('另从差异分析开始重复筛选 '+draws.length+' 次，每次重新选择代表特征、构建共表达网络并计算 STRING 拓扑排名'+cite('resample')+'。以成功运行次数为分母，计入未选出基因的轮次。');
       const selected=completed.map(x=>new Set(x.retained.split(';').filter(Boolean)));
       const counts=hubs.map(g=>g+' '+selected.filter(s=>s.has(g)).length+'/'+completed.length);
-      const summary='全流程重筛完成 '+completed.length+'/'+draws.length+' 次。'+(counts.length?'原候选基因的再入选情况为 '+counts.join('、')+'。':'');
+      const summary='在 '+draws.length+' 次重抽样中，'+completed.length+' 次完成了从差异分析到网络筛选的全部流程。'+(counts.length?'各候选基因再次入选的频率为 '+counts.join('、')+'。':'');
       results.push(summary+'其中 '+selected.filter(set=>set.size===0).length+' 次未选出基因。');
       findings.push(summary);
-      discussion.push('重筛频率反映候选名单对样本构成的敏感程度，其精度受重抽次数限制。'+(fixed.length?'固定基因后估计的效应保留率只回答表达差异是否稳定，不能替代名单重筛。':''));
+      discussion.push('再次入选的频率反映候选名单对样本构成的敏感程度，估计精度受重抽样次数限制。'+(fixed.length?'固定基因后估计的效应保留率只回答表达差异是否稳定，不能替代名单重筛。':''));
     }
     methods.push(steps.join(''));
   }
@@ -267,7 +267,8 @@ function chinesePlan({rows,settings,ref,test,cite}) {
         (hubs.length?'，其中 '+countDistinct(linked,'TF')+' 个在枢纽基因中有靶点注释（'+linked.length+'/'+links.length+' 条关联）':'')+'。';
     }).join(''));
   }
-  if(targets.length||factors.length)discussion.push('调控方向与转录因子活性来自数据库注释或表达推断，可能受组织成分影响，尚需实验检验其直接调控关系。');
+  if(factors.length)discussion.push('转录因子活性根据靶基因表达推断，可能受组织成分影响。数据库收录的调控关系仍需在本研究组织中进行实验验证。');
+  else if(targets.length)discussion.push('转录因子与枢纽基因的关系来自 TRRUST 注释，仍需实验检验其在本研究组织中的直接调控作用。');
   if(drugTest) {
     const summary='DGIdb 共返回 '+drugs.length+' 条互作记录，覆盖 '+countDistinct(drugs,'gene')+'/'+hubs.length+' 个枢纽基因。';
     methods.push('用枢纽基因查询 DGIdb，提取药物名称、互作类型、来源和可用的文献标识'+cite('dgidb')+'。');

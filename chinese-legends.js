@@ -106,7 +106,7 @@ function chineseLegend(key,caption,{rows=()=>[],settings={},ref,test,r={}}){
       return '在每轮重抽样中重新进行差异表达、WGCNA、STRING 和拓扑筛选后，各基因进入最终名单的频率。分母为'+(draws?`成功完成的 ${draws} 轮`:'成功完成的轮数')+'，包括最终名单为空的轮次。';
     }
     case 'GSVA-phenotype':
-      return `按原始分组计算的 GSVA 通路评分均值差（${contrast}），按${testName('GSVA-phenotype')}的 P 值排序。`+significance(cuts.gsvaQ);
+      return `原始两组之间的 GSVA 通路评分均值差（${contrast}）。排序依据为${testName('GSVA-phenotype')}所得的 P 值。`+significance(cuts.gsvaQ);
     case 'GSVA-permutation':
     case 'GSVA-case': {
       const within=key==='GSVA-case';
