@@ -42,7 +42,7 @@
   } else {
     const bar=document.createElement('section');
     bar.className='workspace-switch';
-    bar.innerHTML='<div><h2 id="workspaceTitle">选择分析工作区</h2><p id="workspaceHint">共享表达矩阵与样本注释，每个工作区单独计算、绘图、保存和生成手稿。</p></div><div class="workspace-tabs" role="group" aria-labelledby="workspaceTitle"><button type="button" id="researchMode" aria-pressed="true">研究方案推荐</button><button type="button" id="personalMode" aria-pressed="false">个性化分析模块</button><button type="button" id="researchHistory" class="secondary">方案历史</button></div><p id="workspaceNotice" role="status"></p>';
+    bar.innerHTML='<div><h2 id="workspaceTitle">选择分析工作区</h2><p id="workspaceHint">两种 Bulk 分析共享输入。单细胞工作区独立读取细胞计数和供者信息。</p></div><div class="workspace-tabs" role="group" aria-labelledby="workspaceTitle"><button type="button" id="researchMode" aria-pressed="true">研究方案推荐</button><button type="button" id="personalMode" aria-pressed="false">个性化分析模块</button><a id="singleCellMode" href="singlecell.html" style="border:1px solid currentColor;border-radius:10px;font-weight:650;padding:9px 14px;text-decoration:none">单细胞转录组 ↗</a><button type="button" id="researchHistory" class="secondary">方案历史</button></div><p id="workspaceNotice" role="status"></p>';
     const grid=document.querySelector('.workspace-grid');
     grid.before(bar);
     const frame=document.createElement('iframe');
@@ -109,9 +109,10 @@
     });
     $('language').addEventListener('click',()=>{
       $('workspaceTitle').textContent=lng('选择分析工作区','Choose a workspace');
-      $('workspaceHint').textContent=lng('共享表达矩阵与样本注释，每个工作区单独计算、绘图、保存和生成手稿。','Shared input, independent analyses, figures, history and manuscripts.');
+      $('workspaceHint').textContent=lng('两种 Bulk 分析共享输入。单细胞工作区独立读取细胞计数和供者信息。','Bulk workspaces share inputs. Single-cell studies use their own counts and donor metadata.');
       $('researchMode').textContent=lng('研究方案推荐','Research plans');
       $('personalMode').textContent=lng('个性化分析模块','Personal analyses');
+      $('singleCellMode').textContent=lng('单细胞转录组 ↗','Single cell ↗');
       $('researchHistory').textContent=lng('方案历史','Research history');
       if(ready&&frame.contentDocument.documentElement.lang!==root.lang)frame.contentDocument.getElementById('language').click();
     });

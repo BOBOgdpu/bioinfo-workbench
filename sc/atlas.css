@@ -1,0 +1,80 @@
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#172b3b;--sub:#556979;--teal:#086760;--line:#dce5e8;--soft:#ecf6f3;--bg:#f4f7f8}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.6 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+button,.button,select,input{font:inherit;color:inherit;background:white;border:1px solid #cddadd;border-radius:8px;line-height:1.55;padding:8px 13px;min-width:0;max-width:100%}
+button,.button,select,summary,input[type=file]{cursor:pointer}
+a{color:var(--teal);font-weight:600;text-underline-offset:4px}
+button,.button{font-weight:600;font-size:14px}
+button:disabled{opacity:.55;cursor:default}
+.primary{color:white;background:var(--teal);border-color:var(--teal)}
+button:not(:disabled):hover,.button:hover,.button:focus-within{box-shadow:0 0 0 2px #08797026;border-color:var(--teal)}
+:focus-visible{outline:3px solid #1fa597;outline-offset:2px}
+[hidden]{display:none!important}
+.visually-hidden{position:absolute;width:1px;height:1px;opacity:0;padding:0}
+header{background:#102e36;color:white}
+nav,main{max-width:1560px;margin:auto;padding-inline:clamp(16px,4.4vw,70px)}
+nav,.bar,.top,.actions,.brand,.plotbar,#pager{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav{gap:30px}
+nav a{font-size:14px;text-decoration:none;color:#c2d7d9;line-height:61px}
+nav a[aria-current],nav a:hover{color:white;box-shadow:inset 0 -3px #68ddbf}
+.brand{font-size:17px;font-weight:650;color:white;letter-spacing:.03em;margin-right:28px}
+.brand i{width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 30% 34%,#89e7d0 0 17%,transparent 19%),radial-gradient(circle at 73% 27%,#f7bc84 0 13%,transparent 15%),radial-gradient(circle at 66% 71%,#82c8ff 0 23%,transparent 25%),radial-gradient(circle at 19% 73%,#fff 0 9%,transparent 11%)}
+.end{margin-left:auto}
+.top,.bar,.plotbar{justify-content:space-between}
+.top{margin:30px 0 22px}
+h1,h2,h3,p{margin:0}
+h1{font-size:30px;letter-spacing:-.03em}h2{font-size:18px}h3{font-size:16px}
+p,.bar span{color:var(--sub);font-size:14px}
+.actions{gap:8px}
+.plans,.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.plans button{position:relative;text-align:left;padding:17px 20px;font-weight:400;border-radius:13px;border-color:var(--line)}
+.plans strong{font-size:18px;line-height:1.7;display:block}
+.plans small{color:var(--teal);font-weight:650;font-size:13px}
+.plans span{display:block;color:var(--sub);margin-top:4px}
+.plans button::after{content:"";position:absolute;right:16px;top:17px;width:13px;height:13px;border-radius:50%;border:1px solid #aebfc2}
+.plans [aria-pressed=true]{border-color:#1e897b;background:var(--soft);box-shadow:inset 0 0 0 1px #1e897b}
+.plans [aria-pressed=true]::after{background:var(--teal);box-shadow:inset 0 0 0 3px white;border:2px solid var(--teal)}
+.notice:not(:empty){margin:12px 0;background:#fff2dc;color:#804b0d;padding:12px 16px;border-radius:10px}
+#workspace>.bar{padding-block:21px 14px}
+#dataset{display:inline-block;margin-right:14px;font-size:17px}
+.grid{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(315px,1fr);gap:18px;align-items:start}
+.card,dialog{background:white;border:1px solid var(--line);border-radius:15px;box-shadow:0 2px 6px #15383f05;padding:22px;min-width:0}
+.viewer{padding-top:0}
+#tabs{display:flex;gap:20px;overflow:auto;border-bottom:1px solid var(--line);scrollbar-width:thin}
+#tabs button{padding:15px 0 12px;border:0;border-bottom:3px solid transparent;color:var(--sub);border-radius:0;white-space:nowrap;box-shadow:none}
+#tabs button[aria-pressed=true],#tabs button:hover{border-bottom-color:var(--teal);color:var(--teal)}
+.plotbar{margin:14px 0}
+.actions select,.actions input{font-size:14px;max-width:min(238px,65vw)}
+canvas,.viewer img{display:block;width:100%;height:auto}
+.viewer img{max-height:680px;object-fit:contain}
+#caption,#source,#story p{font-size:14px;line-height:1.75;color:var(--sub);margin-top:14px;overflow-wrap:anywhere}
+#caption,#source{border-top:1px solid var(--line);padding-top:13px}
+#story p:first-child{color:var(--ink);background:#eff7f5;border-radius:10px;padding:13px 15px}
+#coverage{margin:14px 0;font-size:14px}
+#coverage div{display:flex;align-items:center;justify-content:space-between;padding:6px 0;gap:5px}
+#coverage span{font-size:13px;color:var(--teal)}
+#coverage .missing{color:#925817}
+#source{font-size:13px}
+.below{margin-top:18px}
+#table{overflow:auto;max-height:510px;margin-top:15px}
+table{width:100%;font-size:14px;text-align:left;border-spacing:0;font-variant-numeric:tabular-nums}
+td,th{padding:9px 13px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{background:#f1f5f6;position:sticky;top:0}
+td:last-child{max-width:560px;white-space:normal;overflow-wrap:anywhere}
+#pager{justify-content:flex-end;margin-top:12px;color:var(--sub);font-size:14px}
+#nrows{margin-right:auto}
+#method{margin-bottom:56px}
+summary{font-size:16px;font-weight:650}
+#method p,dialog p,.steps{margin:14px 0;line-height:1.8}
+.steps{gap:24px}
+dialog{max-width:min(720px,94vw);max-height:90vh;color:inherit;padding:24px}
+dialog::backdrop{background:#13283377}
+fieldset{border:0;padding:0;margin:0;min-width:0}
+dialog label{font-size:14px;font-weight:600;display:block;margin:12px 0}
+dialog label input,dialog label select{width:100%;margin-top:5px;font-weight:400}
+dialog details{padding:12px 0;border-top:1px solid var(--line)}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}
+.link{border:0;text-decoration:underline;color:var(--teal);padding:0}
+#inspect,#jobStatus{color:var(--teal);overflow-wrap:anywhere}
+@media(max-width:990px){.grid{grid-template-columns:1fr}.plans span{font-size:13px}.plans button{padding-inline:13px}.plans strong{font-size:16px}.top{margin-block:20px}nav{gap:16px}}
+@media(max-width:690px){nav{gap:0 20px}nav a{font-size:13px;line-height:42px}.brand{width:100%;font-size:16px;line-height:48px}h1{font-size:24px}.card{padding:14px}.viewer{padding-top:0}.plans{gap:6px}.plans button{padding:10px}.plans strong{font-size:14px}.plans button::after{width:8px;height:8px;top:16px;right:8px}.plans span{display:none}.steps{grid-template-columns:1fr}#workspace>.bar{padding-block:14px}.actions{gap:6px}button,.button{font-size:13px;padding:8px 10px}.bar span{display:block}.fields{grid-template-columns:1fr}.actions select,.actions input{max-width:100%}.plotbar .actions{max-width:100%}#method{margin-bottom:20px}}

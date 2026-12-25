@@ -1,0 +1,16 @@
+# Tested with Python 3.12. Run pySCENIC in its separate Python 3.10 environment.
+scanpy==1.11.5
+anndata==0.12.6
+numpy==2.3.5
+pandas==2.2.3
+scipy==1.17.0
+scikit-learn==1.7.2
+scikit-image==0.26.0
+pydeseq2==0.5.3
+leidenalg==0.10.2
+igraph==0.11.9
+harmonypy==0.0.10
+umap-learn==0.6.1
+pynndescent==0.8.2
+numba==0.63.1
+h5py==3.16.0
