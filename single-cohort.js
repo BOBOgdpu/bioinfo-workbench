@@ -239,8 +239,11 @@ async function cohortCrossValidate(r,protocol,outputs){
     const repeat=await cohortCrossValidateRound(r,protocol,outputs,2027,false);
     const aucs=[primary.auc,repeat.auc],mean=avg(aucs),sd=Math.abs(aucs[0]-aucs[1])/Math.sqrt(2);
     outputs.tsv('CV-repeat-summary',[['seed','pooled_AUC'],[2026,aucs[0]],[2027,aucs[1]],['mean',mean],['sample_SD',sd]]);
-    outputs.notes.push({supplement:true,label:'Repeated internal CV',methods:'A second five-fold participant-grouped or stratified partition (seed 2027) repeated the complete training-only feature selection and model fitting. No bootstrap optimism correction was performed.',results:'Two pooled AUCs were '+aucs.map(x=>x.toFixed(3)).join(', ')+'; mean '+mean.toFixed(3)+', sample SD '+sd.toFixed(3)+'.'});
-    return {summary:primary.summary+' Repeated CV AUC mean ± SD: '+mean.toFixed(3)+' ± '+sd.toFixed(3)+'.'};
+    const digits=sd>0&&sd<0.0005?5:3;
+    const sdLabel=sd>0&&sd<0.000005?sd.toExponential(2):sd.toFixed(digits);
+    const meanLabel=mean.toFixed(digits);
+    outputs.notes.push({supplement:true,label:'Repeated internal CV',methods:'A second five-fold participant-grouped or stratified partition (seed 2027) repeated the complete training-only feature selection and model fitting. No bootstrap optimism correction was performed.',results:'Two pooled AUCs were '+aucs.map(x=>x.toFixed(digits)).join(', ')+'; mean '+meanLabel+', sample SD '+sdLabel+'.'});
+    return {summary:primary.summary+' Repeated CV AUC mean ± SD: '+meanLabel+' ± '+sdLabel+'.'};
   }catch(error){
     outputs.notes.push({supplement:true,label:'Repeated internal CV',results:'The second repetition was unavailable: '+error.message});
     return {summary:primary.summary+' Second CV repetition unavailable: '+error.message,status:'partial'};

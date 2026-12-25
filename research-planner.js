@@ -305,8 +305,9 @@ async function runResearchProtocol(id,profile,files){
   section='optional';
   await runOptionalStudies({r,genes,hubs,profile,files,outputs,step,mark});
   if(outputs.sharedFit){
+    const fitScope=protocol.stars===3?'training fold':'full-pipeline bootstrap replicate';
     notes.push({section:protocol.stars===3?'model':'functional',methods:
-      'The within-participant correlation was re-estimated separately in each resample or training fold. For complete unweighted expression rows with at most two tissues per participant, the REML fits could share the residualized block-design decomposition within that draw. The implementation checked eight gene-wise Fisher transforms against limma (tolerance 0.00001) and reverted to standard duplicateCorrelation on failure. The resampling tables record the estimator used for each fit.'});
+      'The within-participant correlation was re-estimated in each '+fitScope+'. For complete unweighted expression rows with at most two tissues per participant, the REML fits could share the residualized block-design decomposition within that draw. The implementation checked eight gene-wise Fisher transforms against limma (tolerance 0.00001) and reverted to standard duplicateCorrelation on failure. The resampling tables record the estimator used for each fit.'});
   }
   if(protocol.stars===3)notes.push({supplement:true,label:'Alternative splicing availability',results:'Transcript-level splicing analysis was omitted because this workflow takes a gene-level expression matrix. Junction counts or adequately annotated aligned reads and a dedicated splicing pipeline would be needed.'});
   message('researchRunStatus',lng('正在绘制研究流程图…','Drawing study workflow…'));
