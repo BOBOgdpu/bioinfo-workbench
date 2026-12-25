@@ -1,0 +1,5 @@
+.assay-tabs {display:flex;gap:6px;max-width:100%;width:fit-content;margin:0 0 var(--gap);padding:4px;background:white;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+.assay-tabs a {display:block;text-decoration:none;padding:.55rem clamp(.8rem,2vw,2rem);line-height:1.55;border-radius:10px;font-weight:650;font-size:clamp(.85rem,2.2vw,1rem);color:var(--muted)}
+.assay-tabs a:hover {background:var(--tint);color:var(--accent)}
+.assay-tabs [aria-current=page],.assay-tabs [aria-current=page]:hover {background:var(--accent);color:white}
+.embedded-workspace .assay-tabs {display:none}

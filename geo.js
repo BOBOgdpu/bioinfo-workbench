@@ -321,6 +321,60 @@ async function geoRecounts(id,metadata){
   return files.length?files:[folder+id+'_raw_counts_'+assembly+'_NCBI.tsv.gz'];
 }
 
+// GEO RAW archives sometimes contain one gene-count table per GSM.
+async function geoCountArchive(url,meta){
+  const res=await geoFetch(url);
+  const limit=100*1024*1024;
+  if(+res.headers.get('content-length')>limit)throw Error('TAR > 100 MB');
+  const bytes=new Uint8Array(await res.arrayBuffer());
+  if(bytes.length>limit)throw Error('TAR > 100 MB');
+  const decoder=new TextDecoder();
+  const members=new Map();
+  for(let offset=0;offset+512<=bytes.length;){
+    const field=(start,n)=>decoder.decode(bytes.subarray(offset+start,offset+start+n)).split('\0')[0].trim();
+    const name=field(0,100).split('/').pop();
+    const length=parseInt(field(124,12),8);
+    if(!name||!Number.isSafeInteger(length)||length<0||offset+512+length>bytes.length)break;
+    const start=offset+512;
+    offset=start+Math.ceil(length/512)*512;
+    const id=name.match(/^(GSM\d+)[_.-]/)?.[1];
+    if(!meta.local.has(id)||!/counts?/i.test(name)||!/\.(txt|tsv)(\.gz)?$/i.test(name))continue;
+    if(members.has(id))throw Error('Multiple count files for '+id);
+    members.set(id,{name,buffer:bytes.subarray(start,start+length)});
+  }
+  if(members.size!==meta.ids.length||meta.ids.length>500)return null;
+  const data=new Map(),symbols=Object.create(null),columns=[];
+  for(const [id,{name,buffer}] of members){
+    message('geoStatus',lng('正在合并样本计数','Combining counts')+' · '+(columns.length+1)+' / '+members.size);
+    const stream=new Blob([buffer]).stream();
+    const input=await new Response(/\.gz$/i.test(name)?stream.pipeThrough(new DecompressionStream('gzip')):stream).text();
+    const lines=input.trim().split(/\r?\n/);
+    const fields=lines.shift().trim().split(/\s+/);
+    const gene=fields.findIndex(s=>/^gene(_?id)?$/i.test(s));
+    const symbol=fields.findIndex(s=>/^gene_?(name|symbol)$/i.test(s));
+    const last=fields.length-1;
+    if(gene<0||gene===last||fields.slice(0,last).some(s=>!/^(gene|gene_?(id|type|name|symbol|biotype)|length)$/i.test(s)))return null;
+    const match=meta.resolve(fields[last]);
+    if(match&&match!==id)return null;
+    const seen=new Set();
+    for(const line of lines){
+      const parts=line.trim().split(/\s+/);
+      const key=parts[gene], value=Number(parts[last]);
+      if(parts.length!==fields.length||!key||seen.has(key)||!Number.isSafeInteger(value)||value<0)return null;
+      seen.add(key);
+      if(!columns.length){
+        data.set(key,new Float64Array(members.size));
+        if(symbol>=0)symbols[key]=parts[symbol];
+      }
+      if(!data.has(key)||(symbol>=0&&parts[symbol]!==symbols[key]))return null;
+      data.get(key)[columns.length]=value;
+    }
+    if(!seen.size||seen.size!==data.size)return null;
+    columns.push({id,name});
+  }
+  return {kind:'counts',data,symbols,columns,files:[url],extra:[]};
+}
+
 async function importGeo(id){
   const dir=geoDirectory(id),matrixDir=dir+'matrix/',suppDir=dir+'suppl/';
   const files=$('geoFiles');
@@ -383,6 +437,17 @@ async function importGeo(id){
     for(const url of candidates){
       const best=await findTable(url);
       if(best)return mountSupplement(id,metadata,best);
+    }
+    const perSample=eligible.some(([,r])=>r.aliases.some(list=>list.some(v=>/GSM\d+.*count/i.test(v)))) &&
+      metadata.ids.every(id=>metadata.local.has(id)) &&
+      eligible.every(([,r])=>r.strategies.some(s=>/^RNA-Seq$/i.test(s)));
+    if(perSample){
+      for(const url of supplements.filter(s=>/_RAW\.tar$/i.test(s))){
+        try{
+          const table=await geoCountArchive(url,metadata);
+          if(table)return mountSupplement(id,metadata,table);
+        }catch(error){failures.set(url,error.message);}
+      }
     }
     for(const url of await geoRecounts(id,metadata)){
       const best=await findTable(url);

@@ -6,7 +6,7 @@ const GeoMatrix = (() => {
   const clean = value => String(value ?? '').trim().replace(/^"|"$/g,'').trim();
   const key = value => clean(value).normalize('NFKC').toUpperCase().replace(/[\s._-]+/g,'_');
   const unique = values => [...new Set(values.filter(Boolean))];
-  const control = /^(?:normal|control|ctrl|ctl|con|healthy|mock|vehicle|untreated|unaffected|non[- ]?failing|wild[- ]?type|wt|baseline|sham|对照|正常)(?:[ _.-]|$)/i;
+  const control = /^(?:normal|non[- ]?tumou?r|adjacent.*normal|.*for control\)|control|ctrl|ctl|con|healthy|mock|vehicle|untreated|unaffected|non[- ]?failing|wild[- ]?type|wt|baseline|sham|对照|正常)(?:[ _.-]|$)/i;
 
   function combine(records) {
     const ids = unique(records.flatMap(r => r.ids));
@@ -52,7 +52,10 @@ const GeoMatrix = (() => {
       if (label) map.set(label,map.has(label) && map.get(label)!==id ? null : id);
     }
     for (const id of ids) {
-      for (const alias of [id,titles.get(id),...aliases.get(id)]) {
+      const title = titles.get(id) || '';
+      const embedded = [...title.matchAll(/\[([A-Za-z0-9._-]*\d[A-Za-z0-9._-]*)\]/g)].map(m=>m[1]);
+      const specimen = title.replace(/[._ -]+(?:bulk[._ -]?)?rna[._ -]?seq$/i,'');
+      for (const alias of [id,title,specimen,...embedded,...aliases.get(id)]) {
         const name = clean(alias);
         if (!name || /^(na|n\/a|none|unknown|missing|null|-+)$/i.test(name)) continue;
         index(exact,name,id);
@@ -109,7 +112,7 @@ const GeoMatrix = (() => {
     if (combined) return combined;
     const fields = options.filter(m => binary(m.values));
     const priorities = [
-      /^(?:group|group name|disease(?: state| status)?|diagnosis|phenotype|condition|experimental group|sample group|case.control|tumou?r status|disease type)$/i,
+      /^(?:group|group name|disease(?: state| status)?|diagnosis|phenotype|condition|experimental group|sample group|case.control|tumou?r status|disease type|tumou?r\/non[- ]?tumou?r)$/i,
       /^(?:treatment|treatment group|stimulus|genotype|tissue type|sample type|tissue|source name ch1)$/i
     ];
     for (const pattern of priorities) {
@@ -133,7 +136,7 @@ const GeoMatrix = (() => {
     if (/(?:^|[_. -])(?:log[_ .-]?[2e]?|rlog|vst)(?:[^a-z]|$)/i.test(name)) return 'log';
     if (/fpkm|rpkm|(?:^|[_ .-])(?:tpm|cpm)(?:[_ .-]|$)/i.test(name)) return 'abundance';
     if (/normali[sz]ed|(?:^|[_.-])norm[_.-]/i.test(name)) return 'normalized';
-    if (/counts?|htseq/i.test(name)) return 'counts';
+    if (/counts?|htseq|raw[_. -]?reads?/i.test(name)) return 'counts';
     return 'unknown';
   }
 
@@ -148,8 +151,10 @@ const GeoMatrix = (() => {
     // R's write.table commonly omits the header of the row names.
     if (width === header.length+1) header = ['',...header];
     if (header.length !== width || width < 2) return null;
-    const gene = header.findIndex(s => /^(?:id(?:_ref)?|ensembl(?:[_. ]gene)?[_. ]?id|gene(?:[_. ]?id)?|entrez[_. ](?:gene[_. ])?id|feature(?:_id)?|probe(?:_id)?)$/i.test(s));
+    const gene = header.findIndex(s => /^(?:id(?:_ref)?|ensembl(?:[_. ]gene)?[_. ]?id|gene(?:[_. ]?id)?|ensenble|entrez[_. ](?:gene[_. ])?id|feature(?:_id)?|probe(?:_id)?)$/i.test(s));
     const symbol = header.findIndex(s => /^(?:external_gene_id|gene[_. ]?(?:symbol|name)|symbol)$/i.test(s));
+    const accession = header.findIndex(s=>/^accession$/i.test(s));
+    const transcript = accession>=0 && gene>=0 && /^gene$/i.test(header[gene]) && header.some(s=>/^strand$/i.test(s));
     const idCol = gene >= 0 ? gene : symbol >= 0 ? symbol : 0;
     const columns = [];
     for (let j=0;j<header.length;j++) {
@@ -162,7 +167,7 @@ const GeoMatrix = (() => {
     const assigned = new Set(columns.map(c=>c.j));
     const extra = header.filter((s,j) => s && !assigned.has(j) && j!==idCol && j!==symbol &&
       !/^(?:average|mean|max|min|median|sum|sd|length|chr(?:omosome)?|start|end|strand|width|description|biotype|annotation|baseMean|log2FoldChange|lfcSE|stat|pvalue|padj|fdr|gene[_. ]?(?:type|biotype|description|length|name)|ensembl.*|entrez.*)(?:$|[ ._-])/i.test(s));
-    return {columns,idCol,symbol,extra,width};
+    return {columns,idCol,symbol,extra,width,transcript,accession};
   }
 
   function * textRows(input) {
@@ -185,7 +190,7 @@ const GeoMatrix = (() => {
           continue;
         }
       }
-      const id = clean(row[info.idCol]);
+      let id = clean(row[info.idCol]);
       if (!id || id.startsWith('#') || id.startsWith('!')) continue;
       if (row.length!==info.width) throw Error(lng('数据行与表头列数不一致','Row width differs from header'));
       const values = new Float64Array(info.columns.length);
@@ -206,6 +211,14 @@ const GeoMatrix = (() => {
         measured=true;
       }
       if (!measured) continue;
+      if (info.transcript) {
+        const name = id;
+        const transcript = clean(row[info.accession]);
+        id = name+'|'+transcript+'|'+(data.size+1);
+        symbols[id] = name;
+      }
+      const composite = id.match(/^ENS[A-Z]*G\d+(?:\.\d+)?\|([^|]+)$/i);
+      if (composite) symbols[id]=composite[1];
       if (data.has(id)) throw Error(lng('特征 ID 重复','Duplicate feature ID'));
       data.set(id,values);
       if (info.symbol>=0 && info.symbol!==info.idCol && clean(row[info.symbol])) symbols[id]=clean(row[info.symbol]);

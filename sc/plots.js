@@ -126,20 +126,42 @@ function makePlot(canvas,key,title,options){
     label('log₂ fold change  ·  '+labels[1]+' vs '+labels[0],560,617,18,'center');
     label('Lower',173,78,17,'center',colors[0],600);label('Higher',949,78,17,'center',colors[1],600);
   }else if(key==='marker_expression'){
-    const clusters=[...new Set(rows.map(r=>r.cluster))], genes=[...new Set(rows.map(r=>r.gene))].slice(0,38);
-    const dx=934/genes.length,dy=406/clusters.length;
-    const max=rows.reduce((v,r)=>Math.max(v,+r.mean),.001);
-    for(const [i,s] of clusters.entries())label(s,80,74+(i+.5)*dy,Math.min(15,dy*.85),'right');
-    for(const [j,g] of genes.entries()){
-      c.save();c.translate(94+(j+.5)*dx,488);c.rotate(-Math.PI/2);
-      label(g,0,0,14,'right',ink,500,108);c.restore();
-    }
+    const annotated=!!rows[0]?.cell_type;
+    const rowKey=annotated?'cell_type':'cluster';
+    const types=[...new Set(rows.map(r=>r[rowKey]))];
+    const genes=[...new Set(rows.map(r=>r.gene))].slice(0,38);
+    const left=annotated?222:91, dx=(1048-left)/genes.length,dy=392/types.length;
+    const peak=new Map();
+    for(const row of rows)peak.set(row.gene,Math.max(peak.get(row.gene)||1e-8,+row.mean));
+    const radius=Math.min(19,.43*dx,.43*dy);
+    const shade=value=>'rgb('+[0,1,2].map(i=>Math.round([226,232,248][i]*(1-value)+[56,38,168][i]*value)).join(',')+')';
+    types.forEach((type,i)=>{
+      const y=76+i*dy;
+      if(i%2===0){c.fillStyle='#f7f8fc';c.fillRect(left,y,dx*genes.length,dy)}
+      label(type,left-12,y+dy/2,Math.min(18,dy*.76),'right',ink,500,left-30);
+    });
+    genes.forEach((gene,j)=>{
+      const x=left+(j+.5)*dx;
+      if(annotated&&j%2===0){
+        c.fillStyle=colors[j/2%colors.length];c.fillRect(x-dx/2+3,68,2*dx-6,4);
+        line(x-dx/2,76,x-dx/2,468);
+      }
+      c.save();c.translate(x,481);c.rotate(-Math.PI/2);
+      label(gene,0,0,annotated?17:14,'right',ink,500,91);c.restore();
+    });
     for(const r of rows){
-      const ix=genes.indexOf(r.gene);
-      if(ix<0)continue;
-      point(94+(ix+.5)*dx,74+(clusters.indexOf(r.cluster)+.5)*dy,.44*Math.min(dx,dy)*Math.sqrt(+r.pct),'rgba(5,104,115,'+(.18+.82*r.mean/max)+')');
+      const ix=genes.indexOf(r.gene),iy=types.indexOf(r[rowKey]);
+      if(ix<0||!(+r.pct>0))continue;
+      point(left+(ix+.5)*dx,76+(iy+.5)*dy,radius*Math.sqrt(+r.pct),shade(+r.mean/peak.get(r.gene)));
     }
-    axis('Leiden cluster',38,270);
-    label('Dot area: detection fraction   •   Darker color: higher mean log-normalized expression',540,622,17,'center');
+    if(!annotated)axis('Leiden cluster',30,270);
+    label('Cells detected',58,611,17);
+    [10,25,50,100].forEach((v,i)=>{
+      point(217+i*85,611,radius*Math.sqrt(v/100),'#7168bc');
+      label(v+'%',240+i*85,611,15);
+    });
+    label('Mean / gene maximum',610,611,17);
+    for(let i=0;i<160;i++){c.fillStyle=shade(i/159);c.fillRect(834+i,602,1,18)}
+    label('0',822,611,15,'right');label('1',1005,611,15);
   }
 }

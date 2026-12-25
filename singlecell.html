@@ -4,37 +4,46 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>单细胞转录组 · 转录组分析工作台</title>
-  <link rel="stylesheet" href="sc/atlas.css?v=2">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="sc/atlas.css?v=3">
+  <link rel="stylesheet" href="assays.css?v=2">
   <script defer src="jszip.min.js"></script>
   <script defer src="export.js?v=bulk-2.16.0"></script>
-  <script defer src="sc/plots.js"></script>
-  <script defer src="sc/atlas.js"></script>
-  <script defer src="sc/report.js"></script>
+  <script defer src="sc/plots.js?v=3"></script>
+  <script defer src="sc/atlas.js?v=3"></script>
+  <script defer src="sc/report.js?v=3"></script>
   <script defer src="sc/jobs.js"></script>
   <script defer src="sc/preview.js"></script>
 </head>
 <body>
-<header><nav>
-  <a class="brand" href="./"><i aria-hidden="true"></i>转录组分析工作台</a>
-  <a href="./">Bulk 分析</a><a href="singlecell.html" aria-current="page">单细胞分析</a>
-  <a class="end" href="#method">方法与资源</a>
-</nav></header>
-<main>
-  <div class="top">
-    <div><h1>单细胞转录组</h1><p id="subtitle">两组比较 · 按供者统计，保留配对设计</p></div>
+<header><div class="topbar">
+  <div class="brand"><span class="mark" aria-hidden="true">∿</span>转录组分析工作台</div>
+  <nav aria-label="分析步骤"><a href="#inputs">数据导入</a><a href="#plans">研究方案</a><a href="#workspace">分析结果</a><a href="#tables">结果明细</a><a href="#method">方法与资源</a></nav>
+</div></header>
+<main class="workbench">
+  <nav class="assay-tabs" aria-label="转录组类型"><a href="./" id="bulkMode">Bulk 转录组</a><a href="singlecell.html" id="singleCellMode" aria-current="page">单细胞转录组</a></nav>
+  <div class="workspace-header">
+    <h1>从单细胞图谱到论文初稿</h1><p id="subtitle">两组比较 · 按供者统计，保留配对设计</p>
+  </div>
+  <div class="notice" role="status" id="status">正在载入 GSE96583 的实测结果…</div>
+  <div class="workspace-grid">
+  <div class="workspace-controls">
+    <section id="inputs"><h2><span class="import-step">1</span>数据导入</h2>
+    <p>新建两组分析，或导入已计算的 results.zip。</p>
     <div class="actions">
       <button id="demo" hidden>返回示例</button>
       <label class="button">打开结果包<input type="file" id="import" accept=".zip" class="visually-hidden"></label>
       <button class="primary" id="newJob">＋ 新建分析</button>
     </div>
-  </div>
-  <section class="plans" aria-label="研究方案">
-    <button data-plan="1" aria-pressed="true"><small>方案一</small><strong>标准差异发现</strong><span>细胞比例、伪批量差异与轨迹分布</span></button>
-    <button data-plan="2" aria-pressed="false"><small>方案二</small><strong>调控机制深挖</strong><span>分支基因、网络保守性与细胞通讯</span></button>
-    <button data-plan="3" aria-pressed="false"><small>方案三</small><strong>临床转化探索</strong><span>性状关联与候选标志物的同队列核对</span></button>
   </section>
-  <div class="notice" role="status" id="status">正在载入 GSE96583 的实测结果…</div>
-  <section id="workspace" hidden>
+  <section id="plans"><h2>研究方案推荐</h2><div class="plans" aria-label="研究方案">
+    <button data-plan="1" aria-pressed="true"><small>★　方案一</small><strong>标准差异发现</strong><span>细胞比例、伪批量差异与轨迹分布</span></button>
+    <button data-plan="2" aria-pressed="false"><small>★★　方案二</small><strong>调控机制深挖</strong><span>分支基因、网络保守性与细胞通讯</span></button>
+    <button data-plan="3" aria-pressed="false"><small>★★★　方案三</small><strong>临床转化探索</strong><span>性状关联与候选标志物的同队列核对</span></button>
+  </div></section>
+  <section id="summaryCard" hidden><h2 id="analysisTitle">统计结果</h2><div id="story"></div><div id="coverage"></div><div id="source"></div></section>
+  </div>
+  <div id="workspace" class="workspace-output" hidden>
     <div class="bar">
       <div><b id="dataset"></b><span id="counts"></span></div>
       <div class="actions"><button id="wordZh">中文手稿</button><button id="wordEn">English Word</button><button id="archive">下载图表与结果 ↓</button></div>
@@ -47,14 +56,9 @@
         <img id="image" alt="分析图" hidden>
         <div id="caption"></div>
       </article>
-      <aside class="card">
-        <h2 id="analysisTitle">统计结果</h2>
-        <div id="story"></div>
-        <div id="coverage"></div>
-        <div id="source"></div>
-      </aside>
+
     </div>
-    <article class="card below">
+    <article class="card below" id="tables">
       <div class="bar"><h2>结果明细</h2><div class="actions">
         <select id="whichTable" aria-label="结果表"></select><input id="filter" type="search" placeholder="查找基因或细胞类型" aria-label="在表内查找">
         <button id="saveTable">下载 TSV ↓</button></div>
@@ -62,7 +66,7 @@
       <div id="table"></div>
       <div class="actions" id="pager"><span id="nrows"></span><button id="prev">上一页</button><button id="next">下一页</button></div>
     </article>
-  </section>
+  </div></div>
   <details id="method" class="card below"><summary>方法、输入格式与计算环境</summary>
     <p>示例展示 GSE96583 第二批公开数据的预计算结果。切换方案可查看相应结果。新建分析时，网页在本机打包数据和参数，在本地或 Google Colab 计算，再用“打开结果包”载入 results.zip。GitHub Pages 提供交互图表和手稿导出。</p>
     <div class="steps">

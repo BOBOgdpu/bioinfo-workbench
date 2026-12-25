@@ -417,17 +417,50 @@ def cluster_markers(obj):
                                                    ascending=[True, True, False])
 
 
+def lineage_panel(expression, cells, features):
+    """Check selected PBMC markers against the deposited batch-2 labels."""
+    genes_by_type = {
+        "CD4 T cells": ["TRAT1", "LEF1"],
+        "CD8 T cells": ["CD8A", "CD8B"],
+        "NK cells": ["GNLY", "KLRD1"],
+        "B cells": ["MS4A1", "CD79B"],
+        "CD14+ Monocytes": ["S100A8", "S100A9"],
+        "FCGR3A+ Monocytes": ["FCGR3A", "MS4A7"],
+        "Dendritic cells": ["FCER1A", "CLEC10A"],
+        "Megakaryocytes": ["PPBP", "PF4"],
+    }
+    genes = [g for panel in genes_by_type.values() for g in panel if g in features]
+    selected = expression[:, features.get_indexer(genes)]
+    rows = []
+    for condition in ["All", "CTRL", "STIM"]:
+        use = (cells.group == condition) | (condition == "All")
+        subsets = {t: selected[(use & (cells.cell_type == t)).to_numpy()] for t in genes_by_type}
+        means = {t: np.asarray(x.mean(axis=0)).ravel() for t, x in subsets.items() if x.shape[0]}
+        for t, x in subsets.items():
+            if not x.shape[0]:
+                continue
+            for j, gene in enumerate(genes):
+                lineage = next(k for k, panel in genes_by_type.items() if gene in panel)
+                other = max((v[j] for k, v in means.items() if k != lineage), default=np.nan)
+                ratio = means[lineage][j] / other if lineage in means and other > 0 else np.nan
+                rows.append([condition, lineage, t, gene, x.shape[0], means[t][j],
+                             x[:, j].count_nonzero() / x.shape[0], ratio])
+    return pd.DataFrame(rows, columns=["condition", "lineage", "cell_type", "gene", "n",
+                                      "mean", "pct", "target_vs_next"])
+
+
 def marker_expression(obj, markers, extra_path=None):
     """Cluster dot-plot data from the same log1p(CP10K) matrix used for markers."""
     clusters = obj.obs.cluster.astype(str)
     labels = sorted(clusters.unique(), key=int)
     chosen = []
-    significant = markers.loc[markers.padj.lt(.05)].copy()
+    nuisance = markers.gene.str.match(r"^(?:ENS[A-Z]*G\d+|MT-|RP[SL]\d|RPLP\d)", case=False)
+    significant = markers.loc[markers.padj.lt(.05) & ~nuisance].copy()
     significant["specificity"] = significant.pct - significant.pct_rest
     for label in labels:
-        rows = significant.loc[significant.cluster.astype(str).eq(label)]
-        ranked = rows.sort_values(["padj", "specificity", "log2FC", "gene"],
-                                  ascending=[True, False, False, True])
+        rows = significant.loc[significant.cluster.astype(str).eq(label) & significant.specificity.ge(.15)]
+        ranked = rows.sort_values(["specificity", "log2FC", "padj", "gene"],
+                                  ascending=[False, False, True, True])
         chosen.extend(ranked.gene.head(3))
     if extra_path:
         lines = Path(extra_path).read_text(encoding="utf-8-sig").splitlines()
@@ -435,7 +468,7 @@ def marker_expression(obj, markers, extra_path=None):
         missing = [g for g in extra if g not in obj.var_names]
         if missing:
             warnings.warn(f"Marker IDs absent from the matrix: {', '.join(missing)}")
-        chosen.extend(g for g in extra if g in obj.var_names)
+        chosen = [g for g in extra if g in obj.var_names] + chosen
     genes = list(dict.fromkeys(chosen))
     if not genes:
         return pd.DataFrame(columns=["cluster", "gene", "mean", "pct"])
@@ -490,6 +523,8 @@ def analyze(params, out):
     save(markers, out / "markers.tsv")
     expression = marker_expression(obj, markers, params.marker_genes)
     save(expression, out / "marker_expression.tsv")
+    if (out / "source.json").exists() and json.loads((out / "source.json").read_text()).get("annotations") == "GSE96583_batch2.total.tsne.df.tsv.gz":
+        save(lineage_panel(obj.X, obj.obs, obj.var_names), out / "lineage_panel.tsv")
     feature_map(obj, expression, out, params.marker_genes)
     info["marker_genes"] = expression.gene.nunique()
     numbers, tests = composition(obj.obs, params.reference, params.test)
@@ -520,7 +555,7 @@ def write_audit(out, info, obs, genes, params):
         embedding="Seurat-flavor HVGs among genes detected in ≥3 cells. Exact 15-neighbor graph, "
                   "UMAP and Leiden (igraph, 2 iterations). Harmony affects only the embedding and graph.",
         marker_test="Cluster vs rest, Wilcoxon with tie correction, BH within cluster, log2FC ≥ 0.25, pct ≥ 0.25.",
-        marker_expression="Up to three positive markers per cluster (BH < 0.05, then ranked by adjusted P, "
+        marker_expression="Up to three positive markers per cluster (BH < 0.05, detection gap ≥ 0.15, exclude mitochondrial, common ribosomal and unresolved Ensembl IDs, rank by "
                           "detection-rate difference and log2FC) plus available supplied markers. "
                           "Mean log1p(CP10K) and fraction detected across all cells in each cluster.",
         de_model=f"{count_type} counts summed by donor × group × type. Complete pairs only if paired. "

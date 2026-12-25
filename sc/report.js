@@ -146,9 +146,10 @@ function article(isZh){
     'Candidates supported by donor-level expression warrant assessment in independent specimens of the corresponding cell population.'));
   const first=(isZh?f.zh:f.en);
   const summary=join([t('比较 '+c.comparison+' 与 '+c.reference+' 两组。','We compared '+c.comparison+' with '+c.reference+'.'),first[0],plan===1&&deHits.length?first[2]:first[1]]);
-  const figures=study.figures.map((key,i)=>t('图 '+(i+1)+'　'+(figureNames[key]||key),'Figure '+(i+1)+'. '+(plotNames[key]||key.replaceAll('_',' ')))+
+  const figures=study.figures.map((key,i)=>t('图 '+(i+1)+'　'+(figureNames[key]||key),'Figure '+(i+1)+'. '+(key==='marker_expression'&&getRows('lineage_panel').length?'PBMC lineage markers':plotNames[key]||key.replaceAll('_',' ')))+
     (key==='module_traits'?t('。星号表示 BH 校正 P < 0.05。','. Asterisks indicate BH-adjusted P < 0.05.'):
-    key==='marker_expression'?t('。点面积为检出率，颜色越深表示平均表达越高。','. Area encodes detection rate and color intensity encodes mean expression.'):
+    key==='marker_expression'&&getRows('lineage_panel').length?t('。按 GEO 作者注释汇总两组细胞。标记依据两组内的表达特异性选取。点面积表示检出率，颜色为各基因均值与峰值之比。','. Both groups were pooled by author-assigned cell type. Markers were selected for consistent enrichment in both conditions. Area indicates detection rate and color indicates mean log-normalized expression relative to the peak for each gene.'):
+    key==='marker_expression'?t('。点面积为检出率，颜色表示各基因均值相对其峰值的比例。','. Area indicates detection rate and color shows mean log-normalized expression scaled to the peak for each gene.'):
     key==='composition'?t('。每个堆叠柱代表一个样本。','. Each stacked bar represents one sample.'):
     key==='de'?t('。红色与蓝色分别表示比较组上调与下调，BH 校正 P < 0.05。','. Red and blue denote higher and lower expression in the comparison group at BH-adjusted P < 0.05.'):''));
   return [[(config.name||'scRNA')+' · '+t(plans[plan],['','Cell states and composition','Regulatory programs and communication','Candidate markers and trait associations'][plan])],
@@ -183,7 +184,7 @@ async function downloadStudy(kind){
         ratio=image.height/image.width;
       }
       const cx=Math.min(5420000,Math.floor(7400000/ratio));
-      const name=kind==='zh'?figureNames[key]||key:plotNames[key]||key.replaceAll('_',' ');
+      const name=kind==='zh'?figureNames[key]||key:key==='marker_expression'&&getRows('lineage_panel').length?'PBMC lineage markers':plotNames[key]||key.replaceAll('_',' ');
       images.push({png,cx,cy:Math.round(cx*ratio),label:'Figure '+(images.length+1)+' · '+name});
     }
     if(token!==study||id!==plan)throw Error('分析已切换，请重新下载。');

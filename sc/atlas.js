@@ -7,6 +7,7 @@ const pval=x=>!valid(x)?'—':+x===0?'<1e−300':+x<.001?Number(x).toExponential
 const unique=values=>[...new Set(values)];
 const plans=['','标准差异发现','调控机制深挖','临床转化探索'];
 const tables={
+  lineage_panel:'作者注释 · 谱系标记复核',
   composition_tests:'细胞比例检验',de_audit:'差异检验覆盖',de:'伪批量差异',markers:'簇标记基因',annotation:'注释复核',marker_expression:'标记表达',
   qc:'各样本质控',cells:'细胞与坐标',composition:'每个样本的组成',trajectory:'轨迹坐标',beam:'分支基因',cytotrace:'分化潜能',
   module_traits:'模块与性状',modules:'模块成员',hub_genes:'模块枢纽',module_preservation:'模块保守性',low_preservation_hubs:'低保守模块枢纽',
@@ -66,12 +67,17 @@ async function exampleZip(name){
 async function loadStudy(file){
   const ticket=++generation;
   el('status').textContent=file?'正在核对结果包…':'正在载入 GSE96583 的实测结果…';
-  el('workspace').hidden=true;
+  el('summaryCard').hidden=el('workspace').hidden=true;
   try{
     let next;
     if(file)next=await readArchive(file);
     else{
       const [base,extra,...sets]=await Promise.all(['core','shared','plan1','plan2','plan3'].map(exampleZip));
+      const response=await fetch('sc/pbmc.tsv?v=1');
+      if(!response.ok)throw Error('无法载入作者标签复核数据');
+      const panel=await response.text();
+      extra.data.lineage_panel=tsv(panel);
+      base.zip.file('lineage_panel.tsv',panel);
       for(const [name,entry] of Object.entries(extra.zip.files))base.zip.files[name]=entry;
       next={...base,markerMap:extra.markerMap,baseData:{...base.data,...extra.data},baseFiles:{...base.zip.files},sets,config:{name:'GSE96583',focus:'CD14+ Monocytes',example:true},demo:true};
     }
@@ -82,13 +88,13 @@ async function loadStudy(file){
     if(file&&![1,2,3].includes(+next.config.plan))throw Error('未找到有效的单细胞方案编号。');
     study=next;
     el('status').textContent='';
-    el('workspace').hidden=false;
+    el('summaryCard').hidden=el('workspace').hidden=false;
     setPlan(file?+next.config.plan:1);
   }catch(e){
     if(ticket!==generation)return;
     el('status').textContent='载入失败。'+e.message;
     el('demo').hidden=false;
-    if(study)el('workspace').hidden=false;
+    if(study)el('summaryCard').hidden=el('workspace').hidden=false;
   }
 }
 function getRows(key){return study.data[key]||[]}
@@ -117,7 +123,10 @@ function setPlan(id){
     const a=document.createElement('a');
     a.href='https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE96583';
     a.textContent='GSE96583 · 原始数据 ↗';a.target='_blank';a.rel='noopener';
-    el('source').append(a,document.createElement('br'),'每组只有一个混合文库。刺激与文库效应无法完全区分。');
+    const paper=document.createElement('a');
+    paper.href='https://doi.org/10.1038/nbt.4042';
+    paper.target='_blank';paper.rel='noopener';paper.textContent='Kang 等原文 ↗';
+    el('source').append(a,' · ',paper,document.createElement('br'),'细胞类型来自 GEO batch 2 逐细胞注释。','每组只有一个混合文库。刺激与文库效应无法完全区分。');
   }
   if(!c.mito_available)el('source').append(' 线粒体计数不可用，跳过该项过滤。');
   if(c.harmony_skipped)el('source').append(' 可用于跨组校正的批次或供者不足，未运行 Harmony。');
@@ -127,7 +136,7 @@ function setPlan(id){
   const options=d.de_audit.filter(r=>r.status==='completed').map(r=>[r.cell_type,r.cell_type]);
   selectList(el('population'),options,focus);
   const images=Object.keys(study.zip.files).filter(n=>n.endsWith('.png')&&/^[\w-]+\.png$/.test(n)).map(n=>n.slice(0,-4));
-  study.figures=['umap',...(Object.keys(study.markerMap).length?['feature']:[]),'composition',...(d.de?.length?['de']:[]),...(d.marker_expression?.length?['marker_expression']:[]),
+  study.figures=['umap',...(d.lineage_panel?.length?['marker_expression']:[]),...(Object.keys(study.markerMap).length?['feature']:[]),'composition',...(d.de?.length?['de']:[]),...(!d.lineage_panel?.length&&d.marker_expression?.length?['marker_expression']:[]),
     ...(d.trajectory?.length?['trajectory']:[]),...images.filter(k=>!(k in plotNames))];
   const starting=plan===2?'module_preservation':plan===3?'module_traits':'umap';
   const first=study.figures.includes(starting)?starting:plan===2&&images.includes('cellchat')?'cellchat':'umap';
@@ -165,6 +174,12 @@ function describe(){
 function draw(canvas,key,color,group){
   const c=study.core;
   const title=plotNames[key]+(key==='de'?' · '+group:key==='trajectory'?' · '+study.config.focus:'');
+  if(key==='marker_expression'&&getRows('lineage_panel').length){
+    const subset=['CTRL','STIM'].includes(color)?color:'All';
+    makePlot(canvas,key,'PBMC lineage markers  ·  '+(subset==='All'?'Both conditions':subset),
+      {rows:getRows('lineage_panel').filter(r=>r.condition===subset)});
+    return;
+  }
   if(key==='feature'){
     const gene=Object.hasOwn(study.markerMap,color)?color:Object.keys(study.markerMap)[0];
     const [indices,levels]=study.markerMap[gene];
@@ -181,7 +196,8 @@ async function showPlot(key){
   active=key;
   const d=study.data,c=study.core;
   const select=el('colorBy'), pop=el('population');
-  const colorsBy=key==='feature'?Object.keys(study.markerMap).map(g=>[g,g]):key==='umap'?[['cell_type','按细胞类型'],['group','按组别'],['cluster','按簇'],['donor','按供者']]:
+  const colorsBy=key==='marker_expression'&&d.lineage_panel?.length?
+    [['All','全部细胞'],['CTRL','对照 · CTRL'],['STIM','刺激 · STIM']]:key==='feature'?Object.keys(study.markerMap).map(g=>[g,g]):key==='umap'?[['cell_type','按细胞类型'],['group','按组别'],['cluster','按簇'],['donor','按供者']]:
     key==='trajectory'?[['group','按组别'],['State','按状态']]:[];
   selectList(select,colorsBy);
   select.hidden=!colorsBy.length;pop.hidden=key!=='de';
@@ -201,14 +217,16 @@ async function showPlot(key){
       (c.cell_type==='cluster only'?'当前仅有簇编号，细胞身份待确认。':c.cell_type==='provisional'?'数据库候选标签，需人工复核。':'保留逐细胞原始注释。'),
     composition:'每根柱代表一个样本。下表按供者汇总比较，差值为 '+c.comparison+' 减 '+c.reference+'，在细胞类型间进行 BH 校正。',
     de:'红色为表达升高，蓝色为降低，灰色未达阈值。水平线表示 BH 校正 P = 0.05，纵坐标上限为 300。每种细胞类型单独校正。',
-    marker_expression:'点面积为簇内检出比例，颜色深浅表示平均 log1p 归一化表达。图中最多展示 38 个标记，完整数据见下表。',
+    marker_expression:d.lineage_panel?.length?
+      '按 Kang 等在 GEO 提交的细胞类型汇总。每类选取两个在 CTRL 和 STIM 中均有较高相对表达的候选标记。点面积表示检出率，颜色按每个基因在当前视图中的最高均值缩放。下表 target_vs_next 是目标细胞与其他类型最高均值之比。标记用于同队列复核，低检出率仍需留意。':
+      '按 Leiden 簇展示，点面积表示检出率，颜色表示各基因相对其峰值的平均表达。优先显示原文标记，最多展示 38 个基因。',
     trajectory:'所选谱系 · '+study.config.focus+'。'+(d.trajectory?.[0]?.direction==='Unoriented DDRTree'?'未指定生物学起始状态，轨迹仅供比较分布。':'方向以输入起始状态为准。'),
     beam:'BEAM 检验分支依赖的表达变化。'+(getRows('advanced_status').some(r=>r.step==='BEAM design'&&r.status==='warning')?'分支的组别覆盖不均，表达变化可能反映组别差异。':'结果用于提出候选分支假设。'),
     cellchat:'同一配体与受体在两组的 CellChat 得分差。P 值来自组内置换，组间差值仅作描述。',
     module_traits:'元细胞在样本内构建。汇总至供者后检验模块与性状的关联。'
   };
   el('caption').textContent=descriptions[key]||'聚焦细胞类型 · '+study.config.focus+'。分析参数与检验条件见下方结果表和日志。';
-  const target={feature:'marker_expression',umap:'annotation',composition:'composition_tests',trajectory_group:'trajectory',trajectory_time:'trajectory',trajectory_genes:'trajectory',de:'de',module_traits:plan===3&&d.candidate_evidence?.length?'candidate_evidence':'module_traits'}[key]||key;
+  const target={marker_expression:d.lineage_panel?.length?'lineage_panel':'marker_expression',feature:'marker_expression',umap:'annotation',composition:'composition_tests',trajectory_group:'trajectory',trajectory_time:'trajectory',trajectory_genes:'trajectory',de:'de',module_traits:plan===3&&d.candidate_evidence?.length?'candidate_evidence':'module_traits'}[key]||key;
   el('whichTable').value=d[target]?.length?target:'composition_tests';
   resetTable();
   if(!canvas.hidden){draw(canvas,key,select.value,pop.value);return}
@@ -225,7 +243,8 @@ function resetTable(){
 function filterRows(){
   page=0;
   const term=el('filter').value.trim().toLowerCase();
-  const base=getRows(el('whichTable').value);
+  const rows=getRows(el('whichTable').value);
+  const base=el('whichTable').value==='lineage_panel'&&active==='marker_expression'?rows.filter(r=>r.condition===el('colorBy').value):rows;
   activeRows=term?base.filter(r=>Object.values(r).some(x=>String(x).toLowerCase().includes(term))):base;
   renderTable();
 }
@@ -251,7 +270,7 @@ el('whichTable').onchange=resetTable;
 el('saveTable').onclick=()=>saveFile(new Blob(['\uFEFF',toTSV(activeRows)],{type:'text/tab-separated-values'}),filename()+'_'+el('whichTable').value+'.tsv');
 el('colorBy').onchange=el('population').onchange=()=>{
   draw(el('chart'),active,el('colorBy').value,el('population').value);
-  if(active==='de')resetTable();
+  if(active==='de'||active==='marker_expression')resetTable();
 };
 el('saveFig').onclick=()=>{
   const name=filename()+'_'+active+'.png';
