@@ -100,8 +100,20 @@ function tiff(canvas,compress=false) {
   }
   return encodeStrip().catch(()=>output);
 }
-function pdf(canvas) {
-  const jpeg = Uint8Array.from(atob(canvas.toDataURL('image/jpeg',.98).split(',')[1]), c => c.charCodeAt(0));
+async function pdf(canvas) {
+  // Avoid JPEG chroma subsampling across narrow, adjacent heatmap columns.
+  const rgba=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+  let pixels=new Uint8Array(canvas.width*canvas.height*3);
+  for(let i=0,k=0;i<rgba.length;i+=4){
+    const alpha=rgba[i+3]/255;
+    for(let j=0;j<3;j++)pixels[k++]=Math.round(255+(rgba[i+j]-255)*alpha);
+  }
+  let filter='';
+  if(typeof CompressionStream==='function'){
+    const stream=new Blob([pixels]).stream().pipeThrough(new CompressionStream('deflate'));
+    pixels=new Uint8Array(await new Response(stream).arrayBuffer());
+    filter='/Filter /FlateDecode';
+  }
   const parts = [], offsets = [], encoder = new TextEncoder();
   let length = 0;
   const add = value => {const bytes = typeof value === 'string' ? encoder.encode(value) : value;parts.push(bytes);length += bytes.length;};
@@ -117,7 +129,7 @@ function pdf(canvas) {
   obj(1,'<< /Type /Catalog /Pages 2 0 R >>');
   obj(2,'<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
   obj(3,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /XObject << /Figure 4 0 R >> >> /Contents 5 0 R >>`);
-  obj(4,`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>`,jpeg);
+  obj(4,`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 ${filter} /Length ${pixels.length} >>`,pixels);
   obj(5,`<< /Length ${paint.length} >>`,paint);
   const xref = length;
   add('xref\n0 6\n0000000000 65535 f \n');
@@ -130,7 +142,7 @@ async function figureFile(canvas, type) {
   const filename=/^(mr|coloc)[A-Z]/.test(name)?name+'.'+type:datasetFilename(name+'.'+type);
   if (type === 'svg') return new File([vectorFile(canvas)],filename,{type:'image/svg+xml'});
   if (type === 'tiff') return new File([await tiff(canvas,true)],filename,{type:'image/tiff'});
-  if (type === 'pdf') return new File([pdf(canvas)],filename,{type:'application/pdf'});
+  if (type === 'pdf') return new File([await pdf(canvas)],filename,{type:'application/pdf'});
   const png = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
   if (!png) throw Error('PNG encoding failed');
   return new File([png],filename,{type:'image/png'});
@@ -144,11 +156,20 @@ function figurePanelLetter(index){
 }
 // Use identical page boundaries for captions, embedded images and the export index.
 function figurePages(figures){
-  return figures.flatMap(({panels,number},i)=>
-    Array.from({length:Math.ceil(panels.length/4)},(_,page)=>({
-      panels:panels.slice(page*4,page*4+4),offset:page*4,
-      label:'Figure '+(number??i+1)+(page?' (continued)':'')
-    })));
+  return figures.flatMap(({panels,number},i)=>{
+    const pages=[];
+    let offset=0;
+    while(offset<panels.length){
+      // The dense LM22 panel needs a full-width sheet at print size.
+      const fullWidth=panels.slice(offset,offset+4).findIndex(({canvas})=>
+        canvas.id==='lm22All'||canvas.dataset.figureKey==='protocol-immune-all-boxes');
+      const count=fullWidth<0?4:Math.max(1,fullWidth);
+      const page=panels.slice(offset,offset+count);
+      pages.push({panels:page,offset,label:'Figure '+(number??i+1)+(offset?' (continued)':'')});
+      offset+=page.length;
+    }
+    return pages;
+  });
 }
 // Every page is flattened as one image. Fit each source inside its own
 // rectangle, including a white margin for labels, even on single-panel pages.
@@ -231,7 +252,7 @@ async function docx(sections, figures, pageExport) {
     <w:r><w:fldChar w:fldCharType="end"/></w:r>
   </w:p></w:ftr>`);
   const style=(id,name,properties,runs='')=>`<w:style w:type="paragraph" w:styleId="${id}"${id==='Normal'?' w:default="1"':''}><w:name w:val="${name}"/>${id==='Normal'?'':'<w:basedOn w:val="Normal"/><w:next w:val="Normal"/>'}<w:pPr>${properties}</w:pPr><w:rPr>${runs}</w:rPr></w:style>`;
-  zip.file('word/styles.xml',`<w:styles xmlns:w="${wordNS}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault></w:docDefaults>${style('Normal','Normal','<w:widowControl/><w:spacing w:after="120" w:line="360" w:lineRule="auto"/>')}${style('Title','Title','<w:keepNext/><w:spacing w:after="280"/>','<w:b/><w:sz w:val="36"/>')}${style('Heading1','heading 1','<w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/>','<w:b/><w:sz w:val="26"/>')}${style('Heading2','heading 2','<w:keepNext/><w:spacing w:before="180" w:after="80"/><w:outlineLvl w:val="1"/>','<w:b/><w:sz w:val="22"/>')}${style('Reference','Reference','<w:keepLines/><w:ind w:left="360" w:hanging="360"/><w:spacing w:after="100"/>')}${style('Caption','Caption','<w:keepLines/><w:spacing w:before="120" w:after="160"/>','<w:sz w:val="20"/>')}</w:styles>`);
+  zip.file('word/styles.xml',`<w:styles xmlns:w="${wordNS}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault></w:docDefaults>${style('Normal','Normal','<w:widowControl/><w:spacing w:after="120" w:line="360" w:lineRule="auto"/>')}${style('Title','Title','<w:keepNext/><w:spacing w:after="280"/>','<w:b/><w:sz w:val="36"/>')}${style('Heading1','heading 1','<w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/>','<w:b/><w:sz w:val="26"/>')}${style('Heading2','heading 2','<w:keepNext/><w:spacing w:before="180" w:after="80"/><w:outlineLvl w:val="1"/>','<w:b/><w:sz w:val="22"/>')}${style('Reference','Reference','<w:keepLines/><w:ind w:left="360" w:hanging="360"/><w:spacing w:after="100" w:line="280" w:lineRule="auto"/>')}${style('Caption','Caption','<w:keepLines/><w:spacing w:before="120" w:after="160"/>','<w:sz w:val="20"/>')}</w:styles>`);
   const paragraph=(value,styleId='Normal',breakBefore=false)=>`<w:p><w:pPr><w:pStyle w:val="${styleId}"/>${breakBefore?'<w:pageBreakBefore/>':''}</w:pPr><w:r><w:t xml:space="preserve">${xml(value)}</w:t></w:r></w:p>`;
   let body=sections.map(([title,...lines],i)=>paragraph(title,i===0?'Title':'Heading1')+
     lines.map(line=>line?.heading?paragraph(line.heading,'Heading2'):paragraph(line,title==='References'?'Reference':title==='Figure Legends'?'Caption':'Normal')).join('')).join('');

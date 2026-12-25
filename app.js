@@ -366,7 +366,7 @@ async function runDifferential(options={}){
     return {id,gene:symbols.length===1?symbols[0]:'',symbols,fc,p:+p,q:adj,call:adjustedPass(adj) && fc!==0 && Math.abs(fc)>=effect ? fc>0?'up':fc<0?'down':'' : ''};
   }).sort((a,b)=>a.p-b.p);
   const up=rows.filter(row=>row.call==='up').length, down=rows.filter(row=>row.call==='down').length;
-  if(options.fold)return {ref,test,nA:a.length,nB:b.length,alpha,effect,method,rows,indices,design,sampleIds};
+  if(options.fold)return {ref,test,nA:a.length,nB:b.length,alpha,effect,method,rows,indices,design,sampleIds,fitInfo:r.fitInfo};
   state.result={ref,test,nA:a.length,nB:b.length,alpha,effect,operator,method,version:r.version,runtime:r.runtime,rows,up,down,indices,design,fitInfo:r.fitInfo,deseqLocal:r.deseqLocal,
     pca:cells(r.pca).slice(1).map(row=>row.map(Number)),pct:r.pct.split('\n').map(Number),heat:cells(r.heat).slice(1)};
   state.result.cohort=cohortRecord(state.result);
@@ -488,7 +488,7 @@ function drawPointLabels(ctx,points,xp,yp,bounds){
     const x=xp(p.x),y=yp(p.y),w=ctx.measureText(p.label).width+28,h=37;
     ctx.beginPath();ctx.arc(x,y,10,0,Math.PI*2);ctx.strokeStyle='#142738';ctx.lineWidth=2;ctx.stroke();
     const candidates=[-44,18,-81,55,-118,92,-155,129].flatMap(dy=>[17,-w-17,60,-w-60].map(dx=>[x+dx,y+dy]));
-    const fit=candidates.find(([a,b])=>a>=bounds.left && a+w<=bounds.right && b>=bounds.top && b+h<=bounds.bottom &&
+    const fit=candidates.find(([a,b])=>a>=bounds.left && a+w<=bounds.right && b>=bounds.top && b+h<=bounds.bottom-12 &&
       boxes.every(([c,d,cw,ch])=>a+w+3<c || c+cw+3<a || b+h+3<d || d+ch+3<b));
     if(!fit) continue;
     const [a,b]=fit;
@@ -978,8 +978,12 @@ async function buildManuscript({download=true,pageExport}={}){
   clearDownload($('wordDownload'));
   message('wordStatus',lng('正在编排英文手稿…','Preparing the English manuscript…'));
   const r=state.result,example=state.source==='GSE15605',isGeo=/^GSE\d+$/.test(state.source);
-  const papersList=[];
-  const cite=key=>{if(!papers[key])throw Error('Missing citation for '+key);if(!papersList.includes(papers[key])) papersList.push(papers[key]);return '['+(papersList.indexOf(papers[key])+1)+']';};
+  // Supplementary material and discussion move after the main results.
+  // Resolve typed citation markers only after the final reading order is known.
+  const cite=key=>{
+    if(!papers[key])throw Error('Missing citation for '+key);
+    return '\u001e'+key+'\u001f';
+  };
   const source=state.tcga?`Public STAR TPM expression for ${state.source} was obtained from ${state.tcgaProvider==='gdc'?'the NCI Genomic Data Commons STAR quantification files (https://api.gdc.cancer.gov)':'the UCSC Xena GDC Hub (https://gdc.xenahubs.net)'}. Protein-coding genes were retained. TCGA sample codes 01 and 11 identified primary tumor and solid normal tissue, respectively. Samples were linked by their participant barcode.`:isGeo?`The processed series matrix was obtained from the Gene Expression Omnibus (${state.source}; ${geoUrl(state.source)}) ${cite('geo')}.`:
     'A user-provided tab-separated expression matrix and confirmed sample labels were used.';
   const supplement=state.tcga?' Expression was supplied as log2(TPM + 1). The coefficient estimates the difference on that transformed scale.'+(state.tcgaProvider==='gdc'?' The GDC query prioritized complete pairs within a download limit of 20 samples per group.'+(state.tcgaFailed?` ${state.tcgaFailed} sample files failed to load and were excluded.`:''):''):state.geoFiles.length?' GEO input files: '+state.geoFiles.join(', ')+'.':'';
@@ -1241,9 +1245,19 @@ async function buildManuscript({download=true,pageExport}={}){
   const planMethods=state.planNotes?.find(note=>note.abstractMethods)?.abstractMethods||'';
   const sections=[[title],['Abstract',`Objective. To characterize transcriptomic differences between ${r.test} and ${r.ref}.`,`Methods. ${cohort.summary} We used ${r.method}${r.design.repeated?' with participant effects':''}. The analysis used an adjusted P cutoff of ${r.alpha} and an absolute log2 fold-change cutoff of ${r.effect}.${planMethods}`,`Results. ${abstractResults}`,'Conclusion. This single-cohort exploratory analysis had no external validation. '+(r.modelCaution||'Independent assessment is required.')],
     ['Methods',...methods],['Results',...result],['Discussion',...discussion],...declarationSections(r,isGeo||state.tcga,Boolean(state.planNotes)),
-    ...(supplemental.length?[['Supplementary analyses',...supplemental]]:[]),...(figs.length?[['Figure Legends',...figs]]:[]),
-    ['References',...papersList.map((p,i)=>`[${i+1}] ${p}`) ]];
-  const displaySections=sections.map(lines=>lines.map(line=>typeof line==='string'?reportText(line).replace(/(P|FDR|BH) = </g,'$1 <'):line));
+    ...(supplemental.length?[['Supplementary analyses',...supplemental]]:[]),...(figs.length?[['Figure Legends',...figs]]:[])];
+  const papersList=new Map();
+  const displaySections=sections.map(lines=>lines.map(line=>{
+    if(typeof line!=='string')return line;
+    const text=line.replace(/\u001e([^\u001f]+)\u001f/g,(_,key)=>{
+      const paper=papers[key];
+      if(!paper)throw Error('Missing citation for '+key);
+      if(!papersList.has(paper))papersList.set(paper,papersList.size+1);
+      return '['+papersList.get(paper)+']';
+    });
+    return reportText(text).replace(/(P|FDR|BH) = </g,'$1 <');
+  }));
+  displaySections.push(['References',...Array.from(papersList,([paper,n])=>'['+n+'] '+paper)]);
   const doc=await docx(displaySections,figures,pageExport);
   if(download)showDownload($('wordDownload'),new File([doc],datasetFilename('manuscript.docx'),{type:doc.type}),lng);
   message('wordStatus',lng('Word 初稿已生成。','The Word draft is ready.'));

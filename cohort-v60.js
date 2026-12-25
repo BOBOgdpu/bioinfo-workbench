@@ -90,7 +90,9 @@ async function cohortCollectri(r,outputs,hubs){
 }
 
 async function cohortFullBootstrap(r,protocol,outputs,retainedHubs){
-  const repeats=outputs.cuts.fullBoot,random=cohortRandom(2026),strata=new Map(),frequency=new Map(),rankFrequency=new Map(),audit=[['replicate','status','samples','DEG','module','module_DEG','strict_intersection','retained','detail']];
+  const repeats=outputs.cuts.fullBoot,random=cohortRandom(2026),strata=new Map(),frequency=new Map(),rankFrequency=new Map();
+  const audit=[['replicate','status','samples','DEG','module','module_DEG','strict_intersection','retained','detail',
+    'participant_draws','paired_draws','module_test','module_p','module_BH','DE_model']];
   for(const block of r.design.blocks.values()){
     const key=block.filter(i=>i<r.nA).length+':'+block.filter(i=>i>=r.nA).length;
     if(!strata.has(key))strata.set(key,[]);strata.get(key).push(block);
@@ -109,8 +111,11 @@ async function cohortFullBootstrap(r,protocol,outputs,retainedHubs){
       const screen=await planWgcnaScreen(training,genes,out);let intersection=[],selected=[];
       if(screen.hubs.length>=3){const pool=new Set(screen.hubs),network=await planNetworkEdges(genes.filter(x=>pool.has(x.gene)),protocol.network);const valid=network.edges.filter(x=>x[2]>=protocol.network/1000);if(valid.length){const ranked=cohortTopology(valid,protocol);intersection=ranked.intersection;selected=ranked.selected;}}
       intersection.forEach(g=>rankFrequency.set(g,(rankFrequency.get(g)||0)+1));selected.forEach(g=>frequency.set(g,(frequency.get(g)||0)+1));
-      completed++;audit.push([b+1,'completed',training.indices.length,genes.filter(x=>x.call).length,screen.module||'none',screen.hubs.length,intersection.join(';'),selected.join(';'),screen.summary||'']);
-    }catch(error){audit.push([b+1,'failed',draw.length,'','','','','',error.message]);}
+      completed++;
+      audit.push([b+1,'completed',training.indices.length,genes.filter(x=>x.call).length,screen.module||'none',
+        screen.hubs.length,intersection.join(';'),selected.join(';'),screen.summary||'',training.design.blocks.size,
+        training.design.paired,screen.test||'NA',screen.p??'NA',screen.q??'NA',training.fitInfo]);
+    }catch(error){audit.push([b+1,'failed',draw.length,'','','','','',error.message,serial,'NA','NA','NA','NA','NA']);}
     outputs.tsv('full-bootstrap-audit',audit);await new Promise(resolve=>setTimeout(resolve,0));
   }
   if(!completed)throw Error('All full-pipeline bootstrap replicates failed; see audit.');

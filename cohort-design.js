@@ -211,7 +211,9 @@ function scoreDesign(r) {
   const method=complete?'We tested within-participant differences using two-sided paired t tests. Correlations used participant-centered values.'+unit:
     clustered?'We tested group contrasts using participant-clustered CR2 standard errors and Satterthwaite degrees of freedom under working independence.'+unit+
       ' The primary contrast included paired and unpaired participants. We additionally summarized within-pair changes where estimable.':'';
-  return {blocks,paired:d.paired,a,b,complete,clustered,label,method};
+  const detail=method+(clustered&&d.paired>1?' The paired subset used two-sided paired t tests and a separate BH correction.':'')+
+    (clustered||complete?' Zero-variance contrasts were assigned P = 1 for screening.':'');
+  return {blocks,paired:d.paired,a,b,complete,clustered,label,method,detail};
 }
 
 function participantContrast(values,design) {
@@ -276,9 +278,7 @@ async function testParticipantScores(rows,r,immune=false) {
   }
   const header=['test','participants','paired_participants','reference_participants','comparison_participants','df','SE_delta','pair_delta','pair_r','pair_p','pair_BH'];
   const fields=row=>[method,blocks.length,paired,a,b,...[row.df,row.se,row.within,row.withinR,row.withinP,row.withinQ].map(x=>Number.isFinite(x)?x:'NA')];
-  const detail=design.method+(clustered&&paired>1?' The paired subset used two-sided paired t tests and a separate BH correction.':'')+
-    (clustered||complete?' Zero-variance contrasts were assigned P = 1 for screening.':'');
-  return {method,detail,header,fields,clustered,complete};
+  return {method,detail:design.detail,header,fields,clustered,complete};
 }
 
 async function moduleGroupTests(r,eigengenes,limit=.05) {

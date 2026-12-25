@@ -107,15 +107,20 @@ async function markerAudit(hubs,outputs){
 function addProtocolResults(notes,methods,results,figure,cite){
   const groups=new Map();
   const supplemental=[];
+  const plots=new Set(notes.map(note=>note.plotName));
+  const exploration=plots.has('TF-activity')||plots.has('CollecTRI-activity')?'Global TF activity and hub associations':
+    plots.has('immune-correlations')?'Immune associations and hub annotations':'TF–hub annotations and drug interactions';
   const names={
     de:'Differential expression and pathway context',immune:'Immune microenvironment',
     network:'WGCNA and hub selection',functional:notes.some(entry=>entry.plotName==='bootstrap')?'Internal stability and pathway associations':'Pathway associations',
-    model:'Model performance',exploration:'Immune associations, TF activity and drug exploration',optional:'Exploratory analyses'
+    model:'Model performance',exploration,optional:'Exploratory analyses'
   };
   // Number figures in manuscript order, even when annotation runs before validation.
   const sections=Object.keys(names);
   const order=entry=>sections.indexOf(entry.section||'de');
   const links=new Set();
+  const design=state.result?.design.repeated?scoreDesign(state.result):null;
+  let described=false;
   let currentSection;
   for(const entry of [...notes].sort((a,b)=>order(a)-order(b))){
     if(entry.overview||entry.plotName==='Study-workflow')continue;
@@ -125,7 +130,12 @@ function addProtocolResults(notes,methods,results,figure,cite){
     currentSection=section;
     if(entry.figure)links.add(figure(entry.figure,entry.caption,entry.group));
     const citations=(entry.references||[]).map(cite).join(' ');
-    const method=entry.methods?entry.methods+(citations?' '+citations:''):'';
+    let text=entry.methods||'';
+    if(design&&text.includes(design.detail)){
+      if(described)text=text.replace(design.detail,'').replace(/ {2,}/g,' ').trim();
+      else if(!entry.supplement)described=true;
+    }
+    const method=text?text+(citations?' '+citations:''):'';
     const result=entry.results?entry.results+(links.size?' See '+[...links].join(' and ')+'.':''):'';
     if(entry.results)links.clear();
     if(entry.supplement){

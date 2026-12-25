@@ -239,7 +239,7 @@ function ceNetworkFigure(links){
     ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x-165,y-31,330,62,15);ctx.fill();
     ctx.fillStyle='#ffffff';ctx.font='bold 26px Arial';ctx.fillText(label,x,y+9,300);
   }
-  ctx.fillStyle='#415971';ctx.font='25px Arial';ctx.fillText(paths.length+' representative paths shown   ·   full evidence in ceRNA-triplets.tsv',720,1370);
+  ctx.fillStyle='#415971';ctx.font='25px Arial';ctx.fillText(paths.length+' representative paths shown   ·   full evidence in the supplementary ceRNA triplet table',720,1370,1330);
   return canvas;
 }
 

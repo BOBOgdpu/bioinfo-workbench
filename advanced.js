@@ -284,10 +284,11 @@ function drawProteinNetwork(edges,hubs,type){
     advancedBars('ppiAdvancedPlot','STRING hub degree',type+' associations · degree in the full returned network',hubs,'Number of associations');
     return 'Top hub proteins ranked by degree in the full returned network.';
   }
-  const ctx=frame('ppiAdvancedPlot','STRING interaction network',type+' associations · '+(layout==='force'?'force-directed':'circular')+' layout · darker nodes have higher degree');
+  const shown=Math.min(hubs.length,20);
+  const ctx=frame('ppiAdvancedPlot','STRING interaction network',type+' associations · '+shown+' of '+hubs.length+' connected proteins · darker nodes have higher degree');
   ctx.font='24px Arial';ctx.fillStyle='#28465a';ctx.fillText('Degree',85,182);
   for(let i=0;i<6;i++){const value=Math.round(hubs.at(-1)[1]+i*(hubs[0][1]-hubs.at(-1)[1])/5);ctx.fillStyle=degreeColor(value,hubs);ctx.fillRect(190+i*60,160,52,22);ctx.fillStyle='#28465a';ctx.fillText(String(value),190+i*60,210);}
-  const nodes=hubs.slice(0,20),positions=new Map(nodes.map(([name,degree],i)=>{
+  const nodes=hubs.slice(0,shown),positions=new Map(nodes.map(([name,degree],i)=>{
     const t=2*Math.PI*i/nodes.length-Math.PI/2;
     return [name,{x:720+470*Math.cos(t),y:735+470*Math.sin(t),degree}];
   }));
@@ -334,7 +335,7 @@ function drawProteinNetwork(edges,hubs,type){
     ctx.fillText(name,labelX,labelY,165);
   }
   ctx.textAlign='left';
-  return (layout==='force'?'Force-directed':'Circular')+' layout of up to 20 highest-degree connected proteins and their STRING associations.';
+  return (layout==='force'?'Force-directed':'Circular')+' layout of '+shown+' of '+hubs.length+' connected proteins, ordered by degree. Node shading indicates degree in the full network. Only links between displayed proteins are shown.';
 }
 async function fetchPpiEdges(chosen,type,score,usePost){
   const params=new URLSearchParams({identifiers:chosen.map(r=>r.gene).join('\r'),species:'9606',network_type:type,required_score:String(score),add_nodes:'0',caller_identity:'transcriptome-workbench'});

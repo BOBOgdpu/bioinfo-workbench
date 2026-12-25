@@ -47,7 +47,7 @@ async function cohortImmune(r,profile,outputs){
   const summary='Relative fractions differed for '+hits.length+' of 22 LM22 cell types at BH-adjusted P < '+outputs.cuts.immQ+'.';
   const pairedNote=report.test.clustered&&r.design.paired>=2?
     ' In a sensitivity analysis restricted to '+r.design.paired+' complete pairs, '+stats.filter(x=>x.withinQ<outputs.cuts.immQ).length+' of 22 fractions met the same BH threshold.':'';
-  outputs.immuneSummary=summary;
+  outputs.immuneSummary=summary+pairedNote;
   for(const [id,key,caption] of [
     ['immuneAdvancedPlot','differences','Lollipop plot of mean LM22 fraction differences, '+r.test+' minus '+r.ref+'.'],
     ['immuneHeatmap','heat','Row-standardized relative LM22 fractions across samples.'],
@@ -252,7 +252,7 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
   for(let f=0;f<5;f++)if(new Set(y.filter((_,i)=>folds[i]===f)).size!==2||new Set(y.filter((_,i)=>folds[i]!==f)).size!==2)throw Error('Both classes must be represented in each held-out and training fold.');
   outputs.tsv(primary?'CV-partitions':'CV-repeat-partitions',[['sample','participant','held_out_fold'],...r.indices.map((idx,i)=>[state.samples[idx].id,state.samples[idx].participant,folds[i]+1])]);
   const weights=[];
-  const logs=[['fold','training_n','held_out_n','DEGs','module','module_r','module_p','network_input','network_source','intersection','model_features','software','training_participants','paired_participants','module_test','module_BH']];
+  const logs=[['fold','training_n','held_out_n','DEGs','module','module_r','module_p','network_input','network_source','intersection','model_features','software','training_participants','paired_participants','module_test','module_BH','DE_model']];
   for(let fold=0;fold<5;fold++){
     message('researchRunStatus',lng('在训练样本内重新筛选基因 · 第 ','Repeating selection in training samples · fold ')+(fold+1)+'/5 · seed '+seed);
     const train=new Set(r.indices.filter((_,i)=>folds[i]!==fold));
@@ -288,7 +288,7 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
       // Retain every test case in the pooled evaluation even for a null selection.
       hold.forEach(id=>{prob[id]=avg(labels);});
     }
-    logs.push([fold+1,train.size,hold.length,genes.filter(x=>x.call).length,screen.module||'none',screen.cor??'',screen.p??'',screen.hubs.length,source,count,selected.join(';')||'intercept only',screen.version,training.design.blocks.size,training.design.paired,screen.test||'NA',screen.q??'NA']);
+    logs.push([fold+1,train.size,hold.length,genes.filter(x=>x.call).length,screen.module||'none',screen.cor??'',screen.p??'',screen.hubs.length,source,count,selected.join(';')||'intercept only',screen.version,training.design.blocks.size,training.design.paired,screen.test||'NA',screen.q??'NA',training.fitInfo]);
     outputs.tsv(primary?'CV-training-audit':'CV-repeat-training-audit',logs);
   }
   if(!r.indices.every((_,i)=>Number.isFinite(prob[i])))throw Error('Incomplete out-of-fold predictions.');

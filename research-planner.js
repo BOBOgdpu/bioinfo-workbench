@@ -111,6 +111,7 @@ async function runResearchProtocol(id,profile,files){
   const outputs={archive,notes,cuts,resources,planStars:protocol.stars,progress:text=>message('researchRunStatus',text),
     tsv(name,rows){
       tableStages.set(name,section);
+      if(rows[0]?.at(-1)==='DE_model'&&rows.some(row=>String(row.at(-1)).includes('Shared-design REML')))this.sharedFit=true;
       archive.file(name+'.tsv',resultTable(rows));
     },
     async figure(canvas,name,caption,include=true){
@@ -303,6 +304,10 @@ async function runResearchProtocol(id,profile,files){
   }else if(protocol.stars>1)needsHub('DGIdb associations');
   section='optional';
   await runOptionalStudies({r,genes,hubs,profile,files,outputs,step,mark});
+  if(outputs.sharedFit){
+    notes.push({section:protocol.stars===3?'model':'functional',methods:
+      'The within-participant correlation was re-estimated separately in each resample or training fold. For complete unweighted expression rows with at most two tissues per participant, the REML fits could share the residualized block-design decomposition within that draw. The implementation checked eight gene-wise Fisher transforms against limma (tolerance 0.00001) and reverted to standard duplicateCorrelation on failure. The resampling tables record the estimator used for each fit.'});
+  }
   if(protocol.stars===3)notes.push({supplement:true,label:'Alternative splicing availability',results:'Transcript-level splicing analysis was omitted because this workflow takes a gene-level expression matrix. Junction counts or adequately annotated aligned reads and a dedicated splicing pipeline would be needed.'});
   message('researchRunStatus',lng('正在绘制研究流程图…','Drawing study workflow…'));
   protocol.layout=profile.layout;

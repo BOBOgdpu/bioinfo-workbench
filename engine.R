@@ -55,14 +55,51 @@ if (file.exists("/tmp/deseq.flag")) {
     valid <- which(apply(visual, 1L, var) > 0)
     grid <- valid[round(seq(1, length(valid), length.out = min(1000L, length(valid))))]
     if (!length(grid)) stop("No variable features to estimate the participant correlation")
-    rho <- limma::duplicateCorrelation(input[grid, , drop = FALSE], design, block = patient)$consensus.correlation
+    panel <- input[grid, , drop = FALSE]
+    estimation <- "limma duplicateCorrelation"
+    rho <- NA_real_
+    # Unweighted, complete rows have the same residual-space block design.
+    # Share its decomposition only within this draw, never across CV folds.
+    shared_consensus <- function(y) {
+      z <- model.matrix(~ 0 + patient)
+      fixed <- lm.fit(design, cbind(z, t(y)))
+      residual <- fixed$effects[-seq_len(fixed$rank), , drop = FALSE]
+      columns <- seq_len(ncol(z))
+      basis <- La.svd(residual[, columns, drop = FALSE], nu = nrow(residual), nv = 0L)
+      spectrum <- c(basis$d^2, numeric(nrow(residual) - length(basis$d)))
+      predictors <- cbind(Residual = 1, Block = spectrum)
+      squares <- crossprod(basis$u, residual[, -columns, drop = FALSE])^2
+      estimate <- function(s) {
+        initial <- lm.fit(predictors, s)
+        start <- if (any(initial$fitted.values < 0)) c(mean(s), 0) else initial$coefficients
+        parts <- statmod::glmgam.fit(predictors, s, coef.start = start, maxit = 20, tol = 1e-6)$coefficients
+        parts[2] / sum(parts)
+      }
+      corr <- apply(squares, 2, estimate)
+      if (!all(is.finite(corr))) stop("Non-finite variance component")
+      fisher <- atanh(pmax(-0.99, pmin(0.99, corr)))
+      check <- unique(round(seq(1, nrow(y), length.out = 8L)))
+      reference <- limma::duplicateCorrelation(y[check, , drop = FALSE], design, block = patient)
+      error <- max(abs(fisher[check] - reference$atanh.correlations))
+      if (!is.finite(error) || error > 1e-5) stop("Reference correlation mismatch")
+      list(rho = tanh(mean(fisher, trim = 0.15)), error = error)
+    }
+    if (file.exists("/tmp/fit-only.flag") && !file.exists("/tmp/voom.flag") && is.matrix(panel) && nrow(panel) >= 100L &&
+        ncol(panel) >= 80L && max(table(patient)) == 2L && nlevels(patient) < ncol(panel)-1L) {
+      fast <- tryCatch(shared_consensus(panel), error = function(e) NULL)
+      if (!is.null(fast)) {
+        rho <- fast$rho
+        estimation <- sprintf("Shared-design REML (8-feature limma check, maximum Fisher-z deviation %.3g)", fast$error)
+      }
+    }
+    if (!is.finite(rho)) rho <- limma::duplicateCorrelation(panel, design, block = patient)$consensus.correlation
     if (!is.finite(rho)) stop("Participant correlation could not be estimated. Check replicate identifiers.")
     if (file.exists("/tmp/voom.flag")) {
       input <- limma::voom(matrix_in, design, lib.size = totals, block = patient, correlation = rho, plot = FALSE)
       visual <- input$E
     }
     fit <- limma::lmFit(input, design, block = patient, correlation = rho)
-    fit_info <- sprintf("Participant-blocked limma (~ group, block = patient) retained repeated and singleton tissues. duplicateCorrelation estimated consensus r = %.5f on %d variable features spaced uniformly in matrix order.", rho, length(grid))
+    fit_info <- sprintf("Participant-blocked limma (~ group, block = patient) retained repeated and singleton tissues. %s estimated consensus r = %.9f on %d variable features spaced uniformly in matrix order.", estimation, rho, length(grid))
   } else {
     fit <- limma::lmFit(input, design)
   }
