@@ -8,6 +8,17 @@ function clearDownload(panel) {
   return panel.dataset.generation;
 }
 
+function chineseWordName(name){
+  return name.replace(/\.docx$/i,'-zh.docx');
+}
+
+function showManuscriptDownloads(panel,drafts,name){
+  showDownload($(panel),new File([drafts.en],name,{type:drafts.en.type}),lng,
+    {manual:true,label:lng('下载英文 Word','English Word')});
+  showDownload($(panel+'Zh'),new File([drafts.zh],chineseWordName(name),{type:drafts.zh.type}),lng,
+    {manual:true,label:lng('下载中文 Word','Chinese Word')});
+}
+
 function downloadLink(file) {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(file);
@@ -235,7 +246,31 @@ function wordRaster(page,label){
   return raster;
 }
 
-async function docx(sections, figures, pageExport) {
+// Rasterize each page once. The two manuscripts share the same ordered images,
+// dimensions and relationships, even when the user has edited a figure.
+async function docx(sections,figures,pageExport,chineseSections) {
+  const images=[];
+  const pages=figurePages(figures);
+  for (const [i, {panels,offset,label}] of pages.entries()) {
+    const {canvas,tiles,gutter}=composeFigurePage(panels,offset);
+    const raster=wordRaster(canvas,label);
+    // Twips to EMUs. Reserve space for the heading, gutters and inline baseline.
+    const pageWidth=(12240-2*1440-240)*635,pageHeight=(15840-2*1440-1800)*635;
+    const scale=Math.min(pageWidth/raster.width,pageHeight/raster.height);
+    const cx=Math.floor(scale*raster.width),cy=Math.floor(scale*raster.height);
+    if(!(cx>0&&cy>0&&cx<=pageWidth&&cy<=pageHeight))throw Error('Invalid page size for '+label);
+    if(pageExport)pageExport(canvas,label,i,{members:panels.map(p=>p.canvas),offset,cx,cy,pageWidth,pageHeight,tiles,gutter,edges:'clear',embeddedWidth:raster.width,embeddedHeight:raster.height});
+    images.push({label,cx,cy,png:raster.toDataURL('image/png').split(',')[1]});
+    raster.width=0;
+    if(!pageExport)canvas.width=0;
+  }
+  const en=await wordFile(englishParagraphs(sections),images);
+  if(!chineseSections)return en;
+  const zh=await wordFile(chineseSections,images,true);
+  return {en,zh};
+}
+
+async function wordFile(sections,images,chinese=false) {
   const zip = new JSZip();
   const ns = 'http://schemas.openxmlformats.org';
   const relationship = ns+'/package/2006/relationships';
@@ -252,25 +287,16 @@ async function docx(sections, figures, pageExport) {
     <w:r><w:fldChar w:fldCharType="end"/></w:r>
   </w:p></w:ftr>`);
   const style=(id,name,properties,runs='')=>`<w:style w:type="paragraph" w:styleId="${id}"${id==='Normal'?' w:default="1"':''}><w:name w:val="${name}"/>${id==='Normal'?'':'<w:basedOn w:val="Normal"/><w:next w:val="Normal"/>'}<w:pPr>${properties}</w:pPr><w:rPr>${runs}</w:rPr></w:style>`;
-  zip.file('word/styles.xml',`<w:styles xmlns:w="${wordNS}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault></w:docDefaults>${style('Normal','Normal','<w:widowControl/><w:spacing w:after="120" w:line="360" w:lineRule="auto"/>')}${style('Title','Title','<w:keepNext/><w:spacing w:after="280"/>','<w:b/><w:sz w:val="36"/>')}${style('Heading1','heading 1','<w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/>','<w:b/><w:sz w:val="26"/>')}${style('Heading2','heading 2','<w:keepNext/><w:spacing w:before="180" w:after="80"/><w:outlineLvl w:val="1"/>','<w:b/><w:sz w:val="22"/>')}${style('Reference','Reference','<w:keepLines/><w:ind w:left="360" w:hanging="360"/><w:spacing w:after="100" w:line="280" w:lineRule="auto"/>')}${style('Caption','Caption','<w:keepLines/><w:spacing w:before="120" w:after="160"/>','<w:sz w:val="20"/>')}</w:styles>`);
+  zip.file('word/styles.xml',`<w:styles xmlns:w="${wordNS}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="SimSun" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault></w:docDefaults>${style('Normal','Normal','<w:widowControl/><w:spacing w:after="120" w:line="300" w:lineRule="auto"/>')}${style('Title','Title','<w:keepNext/><w:spacing w:after="280"/>','<w:b/><w:sz w:val="36"/>')}${style('Heading1','heading 1','<w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/>','<w:b/><w:sz w:val="26"/>')}${style('Heading2','heading 2','<w:keepNext/><w:spacing w:before="180" w:after="80"/><w:outlineLvl w:val="1"/>','<w:b/><w:sz w:val="22"/>')}${style('Reference','Reference','<w:keepLines/><w:ind w:left="360" w:hanging="360"/><w:spacing w:after="100" w:line="280" w:lineRule="auto"/>')}${style('Caption','Caption','<w:keepLines/><w:spacing w:before="120" w:after="160"/>','<w:sz w:val="20"/>')}</w:styles>`);
   const paragraph=(value,styleId='Normal',breakBefore=false)=>`<w:p><w:pPr><w:pStyle w:val="${styleId}"/>${breakBefore?'<w:pageBreakBefore/>':''}</w:pPr><w:r><w:t xml:space="preserve">${xml(value)}</w:t></w:r></w:p>`;
   let body=sections.map(([title,...lines],i)=>paragraph(title,i===0?'Title':'Heading1')+
-    lines.map(line=>line?.heading?paragraph(line.heading,'Heading2'):paragraph(line,title==='References'?'Reference':title==='Figure Legends'?'Caption':'Normal')).join('')).join('');
+    lines.map(line=>line?.heading?paragraph(line.heading,'Heading2'):paragraph(line,['References','参考文献'].includes(title)?'Reference':['Figure Legends','图注'].includes(title)?'Caption':'Normal')).join('')).join('');
   let imageRels=part('rStyles','styles','styles.xml')+part('rFooter','footer','footer.xml');
-  const pages=figurePages(figures);
-  for (const [i, {panels,offset,label}] of pages.entries()) {
-    const {canvas,tiles,gutter}=composeFigurePage(panels,offset);
-    const raster=wordRaster(canvas,label);
-    // Twips to EMUs. Reserve space for the heading, gutters and inline baseline.
-    const pageWidth=(12240-2*1440-240)*635,pageHeight=(15840-2*1440-1800)*635;
-    const scale=Math.min(pageWidth/raster.width,pageHeight/raster.height);
-    const cx=Math.floor(scale*raster.width),cy=Math.floor(scale*raster.height);
-    if(!(cx>0&&cy>0&&cx<=pageWidth&&cy<=pageHeight))throw Error('Invalid page size for '+label);
-    if(pageExport)pageExport(canvas,label,i,{members:panels.map(p=>p.canvas),offset,cx,cy,pageWidth,pageHeight,tiles,gutter,edges:'clear',embeddedWidth:raster.width,embeddedHeight:raster.height});
+  for(const [i,image] of images.entries()){
+    const {cx,cy}=image;
+    const label=chinese?chinesePageLabel(image.label):image.label;
     const id=i+1,name='figure'+id+'.png';
-    zip.file('word/media/'+name,raster.toDataURL('image/png').split(',')[1],{base64:true});
-    raster.width=0;
-    if(!pageExport)canvas.width=0;
+    zip.file('word/media/'+name,image.png,{base64:true,compression:'STORE'});
     imageRels += part('rImage'+id,'image','media/'+name);
     body += paragraph(label,'Heading1',true)+`<w:p><w:pPr><w:keepLines/><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${id}" name="${xml(label)}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="${ns}/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImage${id}"/><a:srcRect l="0" t="0" r="0" b="0"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
   }

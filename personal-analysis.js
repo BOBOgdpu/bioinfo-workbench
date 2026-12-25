@@ -200,15 +200,22 @@ if(personalWorkspace){
       button.textContent=specs[view]?lng(...specs[view].slice(0,2)):$(view+'Advanced')?lng(...advancedNames[view]):view==='expression'?lng('基因表达与相关性','Expression and correlation'):view;
       button.onclick=()=>goToView(specs[view]?'extra-'+view:view);guide.append(button);
     }
-    const exportButton=document.createElement('button');exportButton.type='button';exportButton.textContent=lng('下载本分析图表与英文报告','Download this analysis and English report');
+    const exportButton=document.createElement('button');exportButton.type='button';exportButton.textContent=lng('下载本分析图表与中英文报告','Download this analysis and both reports');
     const downloadPanel=document.createElement('div');downloadPanel.className='file-ready';
     exportButton.onclick=async()=>{
       exportButton.disabled=true;
       try{
         const references=[...new Set(notes.flatMap(n=>n.references||[]))].map((k,i)=>metal?'['+(i+1)+'] '+k:papers[k]).filter(Boolean);
         const sections=[[(metal?'Metal coordination search':specs[key][1])+' · '+(key==='docking'?receptor+' / '+(metal?.ion||ligand||'import'):state.source)],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),...(metal?[]:['Exploratory analysis.'])],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
-        const word=await docx(sections,figures.map((f,i)=>({number:i+1,panels:[f]})));
-        archive.file('analysis.docx',await word.arrayBuffer());
+        const [ref,test]=chineseGroups(state.source||'',r?.ref||'',r?.test||'');
+        const context={key,metal,receptor,ligand,references,source:state.source,ref,test,r,tables,cuts,hubs,profile,figures,response};
+        const zhSections=chineseStandalone(context);
+        const pages=figures.map((f,i)=>({number:i+1,panels:[{canvas:f.canvas,legend:f.caption,key:'personal-'+key+'-'+i}]}));
+        if(pages.length)zhSections.push(['图注',...chineseFigureLegends(pages,context)]);
+        if(references.length)zhSections.push(['参考文献',...references.map((ref,i)=>metal?ref:'['+(i+1)+'] '+ref)]);
+        const drafts=await docx(sections,pages,null,zhSections);
+        archive.file('analysis.docx',await drafts.en.arrayBuffer());
+        archive.file('analysis-zh.docx',await drafts.zh.arrayBuffer());
         archive.file('settings.json',JSON.stringify(metal?{receptor,ion:metal.ion,input:ligand,taxon:s.dockSpecies,method:'Rigid metal coordination search',parameters:response.parameters,resources:sources}:{dataset:key==='docking'?null:state.source,reference:r?.ref,comparison:r?.test,nA:r?.nA,nB:r?.nB,ligand,taxon:s.dockSpecies,method:s.tfMode||s.scoreMode,thresholds:cuts,genes:hubs,resources:sources},null,2));
         for(const f of figures)for(const format of ['png','pdf','tiff','svg']){
           const file=await figureFile(f.canvas,format);archive.file('figures/'+f.name+'.'+format,await file.arrayBuffer());
@@ -217,7 +224,7 @@ if(personalWorkspace){
       }catch(error){downloadPanel.textContent=error.message;}finally{exportButton.disabled=false;}
     };
     node.append(guide,exportButton,downloadPanel);
-    results.set(key,{node,name:specs[key][1],notes,figures});
+    results.set(key,{node,name:specs[key][1],notes,figures,tables,cuts,hubs,profile});
     renderWordChoices();invalidateWord();
     if(active===key){renderResult();installPlotEditors();}
     addFlow(specs[key].slice(0,2),response?.summary||notes.map(n=>n.results).filter(Boolean).join(' '));

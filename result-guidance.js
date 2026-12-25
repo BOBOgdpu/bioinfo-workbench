@@ -181,7 +181,7 @@ function rankNextAnalyses(key,goal,scenario,session){
   add(human&&(topGene||goal==='genetic')&&(goal==='genetic'||geneticStage)&&$('colocResult').hidden,goal==='genetic'?21:11,'genetics','共定位','Colocalization',
     lng('若可获取候选基因所在位点的 eQTL 与疾病 GWAS，同一区域、同一基因组版本的数据可用来判断是否共享遗传信号。',
       'Use regional eQTL and disease GWAS summary statistics on the same genome build to assess whether the traits share a signal.'),'','','coloc');
-  add(true,key==='immune'||key==='pathwayScores'||Object.keys(done).length>=4?15:6,'word','整理英文手稿','Assemble the English draft',
+  add(true,key==='immune'||key==='pathwayScores'||Object.keys(done).length>=4?15:6,'word','整理中英文手稿','Assemble both drafts',
     lng('选取能回答当前研究问题的结果，用样本层面和候选基因结果补充主线。','Select results that address the research question and support the main findings.'));
   const root=['differential','charts','results','qc'].includes(key);
   const routes={function:['enrichment','gsea'],targets:['ppi'],mechanism:['tf'],phenotype:['gsva','immune'],narrow:['network'],multiomics:['network'],model:['prediction'],genetic:['genetics']};

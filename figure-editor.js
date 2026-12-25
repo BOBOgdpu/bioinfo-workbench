@@ -363,6 +363,7 @@ function installPlanGallery(previews,generate,id,cuts){
     session.revision++;
     clearDownload($('researchDownload'));
     clearDownload($('researchWord'));
+    clearDownload($('researchWordZh'));
     message('researchRunStatus',status);
     schedule();
   }

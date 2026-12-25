@@ -92,7 +92,7 @@ async function runResearchProtocol(id,profile,files){
   const cuts=Object.freeze({...planCuts(id)});
   const protocol={...researchProtocols[id],network:Math.round(cuts.score*1000),top:cuts.top};
   protocol.algorithms=cohortAlgorithms(protocol,profile);
-  const archive=new JSZip(),notes=[],audit=[],tableStages=new Map();
+  const archive=new JSZip(),notes=[],audit=[],tableStages=new Map(),tables=new Map();
   const startedAt=new Date().toISOString();
   const sources=[];
   const resources=(name,origin,date)=>{
@@ -112,7 +112,9 @@ async function runResearchProtocol(id,profile,files){
     tsv(name,rows){
       tableStages.set(name,section);
       if(rows[0]?.at(-1)==='DE_model'&&rows.some(row=>String(row.at(-1)).includes('Shared-design REML')))this.sharedFit=true;
-      archive.file(name+'.tsv',resultTable(rows));
+      const text=resultTable(rows);
+      tables.set(name,text);
+      archive.file(name+'.tsv',text);
     },
     async figure(canvas,name,caption,include=true){
       // Isolate protocol figures from subsequent interactive module runs.
@@ -363,9 +365,17 @@ async function runResearchProtocol(id,profile,files){
     for(const {canvas,name} of changes)await savePlot(canvas,name);
     const layout=[['page','figure','pixel_width','pixel_height','width_EMU','height_EMU','max_width_EMU','max_height_EMU','fits','labels_auto_fitted','panels','minimum_gutter_px','edge_check','embedded_width_px','embedded_height_px']];
     const panels=[],panelLabels=new Map();
-    message('researchRunStatus',lng('正在编排组合图与英文手稿…','Composing figures and manuscript…'));
+    message('researchRunStatus',lng('正在编排组合图与中英文手稿…','Composing figures and both drafts…'));
     await new Promise(resolve=>setTimeout(resolve,20));
-    const word=await buildManuscript({download:false,pageExport:(canvas,label,i,box)=>{
+    const settings={
+      workflow:'bulk-2.8',release:new URLSearchParams(releaseQuery).get('v'),startedAt,cohort:r.cohort,software,runtime:r.runtime,sources,protocol:id,algorithms:protocol.algorithms,profile,cuts,source:state.source,reference:r.ref,comparison:r.test,
+      method:r.method,version:r.version,alpha:r.alpha,effect:r.effect,adjustedP:r.operator,
+      ellipse:$('ellipseMode').value,cleanFigures:!!state.cleanFigures,
+      volcanoLabels:state.volcanoLabels.filter(label=>state.renderedVolcanoLabels.includes(label.id)),
+      plots:Object.fromEntries(previews.map(({canvas,name})=>[name,plotOptions(canvas.id||canvas.dataset.figureKey)])),
+      stages:audit.map(([step,status,input,threshold,version])=>({step,status,input,threshold,version}))
+    };
+    const drafts=await buildManuscript({download:false,plan:{settings,tables},pageExport:(canvas,label,i,box)=>{
       // Retain full-resolution composites separately from the compact Word images.
       const figureId=label.split(' ')[1];
       box.members.forEach((member,j)=>{
@@ -380,17 +390,25 @@ async function runResearchProtocol(id,profile,files){
     const folder=$('exportFolderLabel').hidden?'':state.exportPrefix;
     const wordName=datasetFilename('Research-'+id+'-draft.docx');
     const zipName=datasetFilename('Research-'+id+'-results.zip');
-    const content=await word.arrayBuffer();
+    const zhName=chineseWordName(wordName);
+    const [content,zhContent]=await Promise.all([drafts.en.arrayBuffer(),drafts.zh.arrayBuffer()]);
     if(state.planExport!==session||revision!==session.revision)return;
-    message('researchRunStatus',lng('正在校验英文手稿和打包图表…','Validating Word draft and packaging figures…'));
+    message('researchRunStatus',lng('正在校验中英文手稿和打包图表…','Validating Word drafts and packaging figures…'));
     const documentZip=await JSZip.loadAsync(content,{checkCRC32:true});
     const xml=await documentZip.file('word/document.xml').async('string');
     if(!documentZip.file(/^word\/media\/.+\.png$/).length||!['Abstract','Methods','Results','Discussion','Figure Legends','References'].every(name=>xml.includes(name))||
        new DOMParser().parseFromString(xml,'application/xml').querySelector('parsererror'))throw Error('Word document validation failed.');
+    const zhDoc=await JSZip.loadAsync(zhContent,{checkCRC32:true});
+    const zhXml=await zhDoc.file('word/document.xml').async('string');
+    const zhPages=[...zhXml.matchAll(/<w:t[^>]*>图 (S?\d+)(?:（续）)?<\/w:t>/g)].map(m=>m[1]);
+    if(new DOMParser().parseFromString(zhXml,'application/xml').querySelector('parsererror')||
+       !['摘要','研究方法','结果','讨论','图注','参考文献'].every(name=>zhXml.includes(name))||
+       zhDoc.file(/^word\/media\/.+\.png$/).length!==panels.length)
+      throw Error(lng('中文手稿校验未通过。','Chinese manuscript validation failed.'));
     outputs.tsv('figure-layout',layout);
     archive.remove('manuscript-panels');
     const pageNames=[...xml.matchAll(/<w:t[^>]*>Figure (S?\d+)(?: \(continued\))?<\/w:t>/g)].map(m=>m[1]);
-    if(pageNames.length!==panels.length||panels.length!==documentZip.file(/^word\/media\/.+\.png$/).length)throw Error('Figure and page counts differ.');
+    if(pageNames.join(',')!==zhPages.join(',')||pageNames.length!==panels.length||panels.length!==documentZip.file(/^word\/media\/.+\.png$/).length)throw Error('Figure and page counts differ.');
     if(pageNames.filter(n=>n==='1').length!==1||panelLabels.size!==previews.length)
       throw Error('Workflow or panel inventory is inconsistent with the manuscript.');
     for(const [i,panel] of panels.entries()){
@@ -401,18 +419,12 @@ async function runResearchProtocol(id,profile,files){
       archive.file(prefix+'.png',panel.png,{base64:true});
       archive.file(prefix+'.svg',panel.svg);
     }
-    archive.file('run-settings.json',JSON.stringify({
-      workflow:'bulk-2.8',release:new URLSearchParams(releaseQuery).get('v'),startedAt,cohort:r.cohort,software,runtime:r.runtime,sources,protocol:id,algorithms:protocol.algorithms,profile,cuts,source:state.source,reference:r.ref,comparison:r.test,
-      method:r.method,version:r.version,alpha:r.alpha,effect:r.effect,adjustedP:r.operator,
-      ellipse:$('ellipseMode').value,cleanFigures:!!state.cleanFigures,
-      volcanoLabels:state.volcanoLabels.filter(label=>state.renderedVolcanoLabels.includes(label.id)),
-      plots:Object.fromEntries(previews.map(({canvas,name})=>[name,plotOptions(canvas.id||canvas.dataset.figureKey)])),
-      stages:audit.map(([step,status,input,threshold,version])=>({step,status,input,threshold,version}))
-    },null,2));
+    archive.file('run-settings.json',JSON.stringify(settings,null,2));
     const bundle=new JSZip();
     const destination=folder?bundle.folder(folder):bundle;
     indexResearchFiles(archive,destination,tableStages,previews,panelLabels);
     destination.file(wordName,content);
+    destination.file(zhName,zhContent);
     const zip=await bundle.generateAsync({type:'blob',compression:'DEFLATE'});
     const checked=await JSZip.loadAsync(await zip.arrayBuffer());
     const filesInZip=folder?checked.folder(folder):checked;
@@ -421,13 +433,13 @@ async function runResearchProtocol(id,profile,files){
     for(const entry of figures)for(const ext of ['pdf','tiff','svg']){
       if(!checked.file(entry.name.replace(/png$/,ext)))throw Error('Missing '+ext+' export.');
     }
-    if(!filesInZip.file(wordName)||!filesInZip.file('03_Audit/research-step-audit.tsv')||!filesInZip.file('00_Index.tsv'))throw Error('Incomplete archive.');
+    if(!filesInZip.file(wordName)||!filesInZip.file(zhName)||!filesInZip.file('03_Audit/research-step-audit.tsv')||!filesInZip.file('00_Index.tsv'))throw Error('Incomplete archive.');
     if(state.planExport!==session||revision!==session.revision)return;
     showDownload($('researchDownload'),new File([zip],zipName,{type:'application/zip'}),lng,{manual:true,label:lng('下载全部图表与手稿','Download complete results')});
-    showDownload($('researchWord'),new File([word],wordName,{type:word.type}),lng,{manual:true,label:lng('单独下载英文 Word','Download Word draft')});
+    showManuscriptDownloads('researchWord',drafts,wordName);
     const warning=missing.length?lng('部分步骤未完成，请查看记录。','Check the log for incomplete steps. '):'';
     const nTables=filesInZip.file(/\/Tables\/Table-.*\.tsv$/).length;
-    message('researchRunStatus',warning+lng('已生成 '+figures.length+' 张图、'+nTables+' 张结果表和英文手稿。压缩包内的 00_Index.tsv 可按分析顺序查找主图表和补充材料。','Generated '+figures.length+' figures, '+nTables+' result tables and the English draft. See 00_Index.tsv for the main and supplementary files in analysis order.')+
+    message('researchRunStatus',warning+lng('已生成 '+figures.length+' 张图、'+nTables+' 张结果表和中英文手稿。压缩包内的 00_Index.tsv 可按分析顺序查找主图表和补充材料。','Generated '+figures.length+' figures, '+nTables+' result tables and both Word drafts. See 00_Index.tsv for the main and supplementary files in analysis order.')+
       lng(' 最终 Hub 基因数 ',' Final hub count ')+final.length+(final.length?' · '+final.join(', '):''));
   },id,cuts);
   await session.save();
@@ -515,6 +527,7 @@ function installResearchPlanner(){
       <button type="button" class="secondary" id="rpCheckPackages"></button>
       <div id="rpPackageStatus" role="status"></div>
     </details>
+    <div id="researchWordZh" class="file-ready"></div>
     <div id="researchWord" class="file-ready"></div>
     <div id="researchDownload" class="file-ready"></div>
     <button id="rpFigureTitle" type="button" class="secondary" hidden></button>
@@ -555,7 +568,7 @@ function installResearchPlanner(){
     rpConfirmLabel:['我已核对样本分组和比较方向','I checked the sample groups and contrast direction'],
     rpBusyLabel:['分析进行中','Analysis in progress'],
     rpProgressHint:['请保持此页面打开，分析结束后将自动显示图表和下载入口。','Keep this page open. Figures and downloads will appear when analysis finishes.'],
-    rpRun:['一键分析并生成英文手稿','Run analysis and generate manuscript']
+    rpRun:['一键分析并生成中英文手稿','Run analysis and generate both drafts']
   };
   const choiceSets={
     rpSpecies:[['unknown','未确定','Unknown'],['human','人类','Human'],['mouse','小鼠','Mouse'],['other','其他或混合','Other or mixed']],
@@ -621,6 +634,7 @@ function installResearchPlanner(){
   function clearPlanOutput(){
     clearDownload($('researchDownload'));
     clearDownload($('researchWord'));
+    clearDownload($('researchWordZh'));
     $('rpFigureTitle').hidden=true;
     if(state.planExport){
       state.planNotes=null;

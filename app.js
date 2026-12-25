@@ -194,6 +194,7 @@ $('exportFolder').oninput=()=>{
   if(name===state.exportPrefix)return;
   state.exportPrefix=name;
   clearDownload($('wordDownload'));
+  clearDownload($('wordDownloadZh'));
   state.planExport?.rename();
 };
 $('exportFolder').onchange=()=>{
@@ -804,6 +805,7 @@ function oraSourceLabel(o,english=false){
 const enrichmentLabel=o=>libraries[o.library][0]+' · '+oraSourceLabel(o);
 function invalidateWord(){
   clearDownload($('wordDownload'));
+  clearDownload($('wordDownloadZh'));
   message('wordStatus','');
 }
 function renderWordChoices(){
@@ -974,9 +976,11 @@ async function lookupReference(input) {
   throw Error(lng('未能核验文献，请检查 DOI 或 PubMed 编号。','Reference verification failed. Check the DOI or PMID.'));
 }
 $('word').onclick=()=>action('word','wordStatus',()=>buildManuscript());
-async function buildManuscript({download=true,pageExport}={}){
+async function buildManuscript({download=true,pageExport,plan}={}){
   clearDownload($('wordDownload'));
-  message('wordStatus',lng('正在编排英文手稿…','Preparing the English manuscript…'));
+  clearDownload($('wordDownloadZh'));
+  const generation=$('wordDownload').dataset.generation;
+  message('wordStatus',lng('正在编排中英文手稿…','Preparing Chinese and English drafts…'));
   const r=state.result,example=state.source==='GSE15605',isGeo=/^GSE\d+$/.test(state.source);
   // Supplementary material and discussion move after the main results.
   // Resolve typed citation markers only after the final reading order is known.
@@ -990,7 +994,12 @@ async function buildManuscript({download=true,pageExport}={}){
   const cohort=r.cohort;
   const clinical=compositionAudit(r);
   const sensitivity=cohort.sensitivity;
-  if(!r.flagSummary)inspectPca(r,{notes:[],tsv(){}});
+  if(!r.flagSummary){
+    const inspection={notes:[],tsv(){}};
+    inspectPca(r,inspection);
+    r.pcaFlags=inspection.flags;
+    if(r.pcaFlags.some(Boolean))drawPca(r);
+  }
   const design=`The log2 fold change was defined as ${r.test} relative to ${r.ref}.`;
   const method=r.method==='voom'?`Raw integer counts were analyzed using limma ${r.version} ${cite('voom')}. ${countProtocol(r)} PCA and heatmaps used voom log2 counts per million.`:
     r.method==='limma'?`Differential expression was tested using limma ${r.version} linear models and empirical Bayes moderation ${cite('limma')}. The input consisted of normalized log2 expression.`:
@@ -1001,7 +1010,8 @@ async function buildManuscript({download=true,pageExport}={}){
   const figures=[],figureGroups=new Map(),result=[],personalDiscussion=[];
   const heading=(section,title)=>section.push({heading:title});
   const usedPanels=new Map();
-  const figure=(canvas,legend,group)=>{
+  const plotNames=new Map((state.planNotes||[]).filter(n=>n.figure).map(n=>[n.figure,n.plotName]));
+  const figure=(canvas,legend,group,key=plotNames.get(canvas)||canvas.id||canvas.dataset.figureKey)=>{
     if(usedPanels.has(canvas))return usedPanels.get(canvas);
     let entry=group?figureGroups.get(group):null;
     if(!entry){
@@ -1011,24 +1021,22 @@ async function buildManuscript({download=true,pageExport}={}){
       figures.push(entry);
       if(group)figureGroups.set(group,entry);
     }
-    entry.panels.push({canvas,legend});
+    entry.panels.push({canvas,legend,key});
     usedPanels.set(canvas,'Figure '+entry.number);
     return `Figure ${entry.number}`;
   };
   const overview=state.planNotes?.find(note=>note.overview);
-  if(overview){
-    const overviewLabel=figure(overview.overview,overview.caption,'overview');
-    result.push('The study design and main findings are summarized in '+overviewLabel+'.');
-  }
+  const overviewLabel=overview&&figure(overview.overview,overview.caption,'overview','Study-workflow');
   const mapping=r.mapping||symbolAudit(r);
   const methods=[];
   heading(methods,'Data source and differential expression');
-  methods.push(source+supplement,cohort.summary+' '+r.fitInfo,design,method,stats,mapping.rules+' '+mapping.sentence);
+  methods.push(source+supplement,cohort.summary+' '+r.fitInfo,design,method,stats,mapping.rules);
   if(r.design.known<cohort.n)methods.push('Samples without participant identifiers were treated as separate observations.');
   if(clinical.results)methods.push('We tabulated available histology and subtype labels by group, retaining a missing category.');
   if(sensitivity)methods.push('For sensitivity analysis we fitted two independent-sample contrasts with one observed tissue per participant. We alternated groups across shuffled paired donors (seed 2026), then switched tissues for every pair. Same-group repeats used the first and last sample IDs in sorted order. Singles were unchanged. We compared each contrast to the full primary DEG list using identical thresholds and sign. Retention below 80% in the joint check flagged the list as exploratory. Only the full primary analysis fed subsequent steps.');
   if(r.runtime)methods.push('Statistical environment: '+r.runtime.split(' (')[0]+(r.software?' ('+r.software+')':'')+'.');
   heading(result,'Differential expression');
+  result.push(cohort.summary+(overviewLabel?' '+overviewLabel+' summarizes the analysis workflow.':''));
   const mainResult=mapping.oneToOne?mapping.sentence:`Among ${size(r.rows.length)} tested features, ${size(r.up)} had higher expression and ${size(r.down)} had lower expression in ${r.test} at the selected thresholds. `+mapping.sentence;
   if(selected.has('volcano')){
     const labelRows=state.volcanoLabels.filter(label=>state.renderedVolcanoLabels.includes(label.id))
@@ -1036,14 +1044,13 @@ async function buildManuscript({download=true,pageExport}={}){
     const labeled=labelRows.length?' User-selected labels: '+labelRows.map(row=>row.label).join(', ')+'.':'';
     const name=figure($('volcano'),`Volcano plot for ${r.test} versus ${r.ref}. Dashed lines indicate |log2 fold change| = ${r.effect} and adjusted P = ${r.alpha}.`+labeled,'differential');
     const top=r.rows[0];
-    result.push(mainResult+` The volcano plot summarizes the comparison (${name}). The smallest nominal P value was observed for ${top.gene||top.id} (log2 fold change ${fmt(top.fc)}, FDR ${reportP(top.q)}).`);
+    result.push(mainResult+` Among all tested features, ${top.gene||top.id} had the smallest nominal P value (log2 fold change ${fmt(top.fc)}, FDR ${reportP(top.q)}, ${name}).`);
     if(labelRows.length) {
       methods.push('Selected features were labeled for visual inspection. When multiple probes matched a gene symbol, the probe with the lowest nominal P value was used.');
       result.push(`The user-selected features annotated in ${name} were ${labelRows.map(row=>`${row.label}${row.label===row.id||/^ENS[A-Z]*G[0-9]/i.test(row.id)?'':' ['+row.id+']'} (log2FC ${fmt(row.fc)}, adjusted P ${reportP(row.q)}; ${row.call==='up'?'higher expression':row.call==='down'?'lower expression':'below the combined significance threshold'})`).join('; ')}.`);
     }
   }
   if(!selected.has('volcano'))result.push(mainResult);
-  result.push(cohort.summary);
   if(sensitivity)result.push(sensitivity.result);
   if(clinical.results)result.push(clinical.results);
   if(selected.has('pca')){
@@ -1099,7 +1106,7 @@ async function buildManuscript({download=true,pageExport}={}){
     methods.push(report.method+' '+cite(report.reference||key)+(report.hubRanking?' '+cite('hub'):''));
     heading(result,title);
     const label=figure($(key+'AdvancedPlot'),advancedNames[key][1]+'. '+report.caption,(['gsva','immune'].includes(key)||report.hubPlot)?key:undefined);
-    if(report.hubPlot)figure(report.hubPlot,'Top-list membership across the six network rankings. A count of six identifies the strict intersection.',key);
+    if(report.hubPlot)figure(report.hubPlot,'Top-list membership across the six network rankings. A count of six identifies the strict intersection.',key,'hubRanking');
     if(key==='deletion'&&report.extra)figure($('deletionEnrichmentPlot'),'Overrepresentation among the top 20 genes by lost network weight.');
     if(key==='gsva'){
       figure($('gsvaHeatmap'),'Row-standardized GSVA scores for up to 15 pathways, with samples arranged by group. The color scale is clipped at ±2.','gsva');
@@ -1122,7 +1129,7 @@ async function buildManuscript({download=true,pageExport}={}){
         if(note.results)result.push(note.results);
         if(note.discussion)personalDiscussion.push(note.discussion);
       }
-      for(const item of report.figures)figure(item.canvas,item.caption,'personal-'+key);
+      for(const [i,item] of report.figures.entries())figure(item.canvas,item.caption,'personal-'+key,'personal-'+key+'-'+i);
     }
   }
   if(selected.has('qc')&&hasSampleQC()){
@@ -1218,7 +1225,7 @@ async function buildManuscript({download=true,pageExport}={}){
   const oraTop=included.filter(o=>['all','up','down'].includes(o.direction)).flatMap(o=>o.terms).filter(t=>t.q<=r.alpha).sort((a,b)=>a.q-b.q)[0];
   const lead=gseaTop?`${gseaTop[0]} was enriched toward the ${gseaTop[3]>0?r.test:r.ref} end of the gene ranking (NES ${fmt(gseaTop[3])})`:oraTop?`${oraTop.name} was a leading theme in the differential gene lists`:'';
   discussion.unshift('The contrast identified '+size(mapping.n)+' unique differential gene symbols. '+
-    (lead?lead+'. The pathway signal summarizes coordinated expression differences within the cohort.':'The analysis characterizes expression differences under the specified differential model.'));
+    (lead?lead+'. The pathway signal summarizes coordinated expression differences within the cohort.':'These estimates describe the average contrast across the sampled tissues.'));
   if(state.source==='TCGA-BLCA'){
     discussion.push(`Prior TCGA profiling identified expression subtypes in muscle-invasive bladder cancer ${cite('blca')}. The tumor–normal contrast pools tumors without stratifying by subtype. This published TCGA analysis provides disease context and may overlap with the present samples.`);
   }
@@ -1258,10 +1265,24 @@ async function buildManuscript({download=true,pageExport}={}){
     return reportText(text).replace(/(P|FDR|BH) = </g,'$1 <');
   }));
   displaySections.push(['References',...Array.from(papersList,([paper,n])=>'['+n+'] '+paper)]);
-  const doc=await docx(displaySections,figures,pageExport);
-  if(download)showDownload($('wordDownload'),new File([doc],datasetFilename('manuscript.docx'),{type:doc.type}),lng);
-  message('wordStatus',lng('Word 初稿已生成。','The Word draft is ready.'));
-  return doc;
+  if(!download&&!plan)return docx(displaySections,figures,pageExport);
+  const settings=plan?.settings||{
+    source:state.source,cohort,alpha:r.alpha,effect:r.effect,ellipse:$('ellipseMode').value,
+    volcanoLabels:state.volcanoLabels.filter(label=>state.renderedVolcanoLabels.includes(label.id)),
+    plots:{heat:plotOptions('heat')}
+  };
+  const chinese=chineseManuscript({
+    settings,r,selected,figures,mapping,clinical,plan:Boolean(plan),
+    rows:plan?manuscriptTables(plan.tables):()=>[],
+    sourceType:state.tcga?(state.tcgaProvider==='gdc'?'gdc':'xena'):isGeo?'geo':'upload',
+    geoFiles:state.geoFiles,customReference:download&&$('customRef').value.trim()
+  });
+  const drafts=await docx(displaySections,figures,pageExport,chinese);
+  if(!download)return drafts;
+  if(state.result!==r||generation!==$('wordDownload').dataset.generation)return;
+  showManuscriptDownloads('wordDownload',drafts,datasetFilename('manuscript.docx'));
+  message('wordStatus',lng('中英文手稿已生成，两份均含所选图件。','Both drafts include the selected figures.'));
+  return drafts.en;
 }
 
 const translations = new Map([
@@ -1277,7 +1298,7 @@ const translations = new Map([
 
  ['差异分析图表','Differential expression'],['基因列表 A','Gene list A'],['基因列表 B','Gene list B'],['基因交并集（韦恩图）','Gene sets (Venn diagram)'],['通路富集','Pathway enrichment'],['基因表达与相关性','Expression and correlation'],['历史','History'],
 
- ['从样本分组、差异分析到图件与英文手稿。','From sample grouping and differential analysis to figures and an English manuscript.'],
+ ['从样本分组、差异分析到图件与中英文手稿。','From sample grouping and differential analysis to figures and bilingual manuscripts.'],
  ['GEO 数据类型查询','GEO data type lookup'],['输入或询问一个 GSE 编号，判断数据类型和分析范围。','Ask about a GEO accession to check its data type and analysis compatibility.'],
  ['你的问题','Your question'],['查询','Check'],
  ['等待分析结果','Waiting for results'],['在左侧导入数据、确认样本分组后运行差异分析。火山图、PCA 和热图会显示在这里。','Import data, confirm groups, and run differential analysis. The volcano plot, PCA, and heatmap will appear here.'],
@@ -1293,15 +1314,15 @@ const translations = new Map([
  ['下一步想做什么？','What would you like to do next?'],
  ['选择要用于富集的基因集与数据库。','Choose a gene set and enrichment library.'],
  ['用于富集的基因','Genes for enrichment'],['富集数据库','Enrichment library'],
- ['前往英文手稿','Go to manuscript'],['查看已完成的富集','View completed enrichment runs'],
+ ['前往中英文手稿','Go to manuscripts'],['查看已完成的富集','View completed enrichment runs'],
  ['选择写入初稿的结果','Choose results to include'],
  ['转录组分析工作台','Transcriptome Workbench'],['从表达矩阵到论文初稿','From expression matrix to manuscript'],
- ['比较两组基因表达，探索通路与网络，生成可编辑的英文 Word 初稿。','Compare expression, explore pathways and export a Word draft.'],
+ ['比较两组基因表达，探索通路与网络，生成可编辑的中英文 Word 初稿。','Compare expression, explore pathways and export Chinese and English Word drafts.'],
  ['研究方案','Research plans'],['核对比较设置','Review comparison'],
  ['导入','Import'],['比较','Groups'],['方案','Plans'],['结果','Results'],['助手','Assistant'],['手稿','Draft'],
  ['个性化分析模块','Custom analysis modules'],['从两组比较开始','Start with a two-group comparison'],
  ['导入数据并确认分组后，运行差异分析，查看火山图、PCA 和热图。','Import data and confirm the groups, then run differential expression to view the volcano plot, PCA and heatmap.'],
- ['数据导入','Import data'],['比较设置','Comparison'],['分析结果','Results'],['英文手稿','Manuscript'],
+ ['数据导入','Import data'],['比较设置','Comparison'],['分析结果','Results'],['中英文手稿','Manuscripts'],
  ['载入 GEO 示例','Load GEO example'],['查看数据来源','View dataset'],['或输入 GEO 编号','Or enter a GEO accession'],['从 GEO 下载','Download from GEO'],['分组元数据字段','Grouping metadata field'],
  ['导入自己的矩阵','Import your matrix'],['TSV，首列为基因或探针 ID，其余列为样本。支持已归一化 log₂ 表达值或原始整数 counts。','TSV with feature IDs in the first column and sample IDs in the remaining columns. Use normalized log₂ expression or raw integer counts.'],
  ['结果文件夹名称','Results folder name'],['同时用于下载文件名前缀。留空时使用矩阵文件名。','Also prefixes downloaded files. Leave blank to use the matrix filename.'],
@@ -1313,8 +1334,8 @@ const translations = new Map([
  ['下载全部差异结果（TSV）','Download all differential results (TSV)'],['基因列表交集','Gene list intersection'],['粘贴基因符号','Paste gene symbols'],['比较交集','Find intersection'],['下载交集（TSV）','Download overlap (TSV)'],
  ['Hallmark 通路富集','Hallmark pathway enrichment'],['基于基因符号与通过差异阈值的基因，进行单侧过度代表性分析。可选全部、上调或下调。','One-sided overrepresentation analysis based on significant genes with symbols. Select all, higher, or lower expression.'],
  ['全部差异基因','All significant genes'],['上调基因','Higher expression'],['下调基因','Lower expression'],['运行富集','Run enrichment'],['下载全部通路结果（TSV）','Download all pathway results (TSV)'],
- ['英文 Word 初稿','English Word draft'],['含 Abstract、Methods、Results、Discussion、Figure Legends 和 References。根据本次运行写入阈值、样本数、分析结果和图件。','Includes Abstract, Methods, Results, Discussion, Figure Legends, and References with settings, sample counts, results, and figures from this run.'],
- ['自有数据的 Discussion 参考文献（可选）','Discussion reference for your dataset (optional)'],['生成 Word 文件','Generate Word file'],
+ ['中英文 Word 初稿','Chinese and English Word drafts'],['根据本次选择生成中文和英文两份 Word，均包含摘要、方法、结果、讨论、图注、参考文献及全部所选图件。','Includes Abstract, Methods, Results, Discussion, Figure Legends, and References with settings, sample counts, results, and figures from this run.'],
+ ['自有数据的 Discussion 参考文献（可选）','Discussion reference for your dataset (optional)'],['生成中英文手稿','Generate both drafts'],
  ['本浏览器的分析记录','Analysis history in this browser'],['仅保留运行摘要与参数。','Stores run summaries and parameters.'],['基于浏览器计算 · 上传文件在当前页面处理','Browser-based computing · uploaded files are processed on this page']
 ]);
 const textTranslations=[];
