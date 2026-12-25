@@ -104,8 +104,11 @@ document.getElementById('geoLive').onsubmit=event=>{
   currentWorker?.terminate();
   if(id==='GSE96583'){loadStudy();return}
   const ticket=++generation;
-  const worker=currentWorker=new Worker('sc/geo-worker.js?v=2');
-  const message=text=>{if(ticket===generation)el('status').textContent=text};
+  el('workspace').hidden=el('summaryCard').hidden=true;
+  el('demo').hidden=false;
+  message('准备下载 '+id);
+  const worker=currentWorker=new Worker('sc/geo-worker.js?v=3');
+  function message(text){if(ticket===generation)el('status').textContent=text};
   worker.onerror=e=>message(e.message||'计算线程启动失败');
   worker.onmessage=async({data})=>{
     if(ticket!==generation){worker.terminate();return}

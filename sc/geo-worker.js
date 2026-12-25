@@ -1,9 +1,45 @@
 'use strict';
 const progress=status=>postMessage({status});
 async function* lines(url){
-  const res=await fetch(url);
-  if(!res.ok)throw Error('NCBI HTTP '+res.status+' · '+url.split('/').pop());
-  let stream=res.body;
+  let stream;
+  if(url.includes('/suppl/')){
+    // Buffer each compressed segment before decompression so a retry never
+    // feeds a partial block into the gzip decoder twice.
+    let start=0,total=Infinity,version;
+    const block=12*1024*1024;
+    stream=new ReadableStream({
+      async pull(controller){
+        const end=Math.min(start+block,total)-1;
+        for(let attempt=1;attempt<=3;attempt++){
+          try{
+            const res=await fetch(url,{headers:{Range:'bytes='+start+'-'+end},signal:AbortSignal.timeout(90000)});
+            if(!res.ok)throw Error('NCBI HTTP '+res.status);
+            const bytes=new Uint8Array(await res.arrayBuffer());
+            if(!bytes.length)throw Error('文件为空');
+            if(res.status===200&&start===0){
+              controller.enqueue(bytes);controller.close();return;
+            }
+            const m=res.headers.get('Content-Range')?.match(/^bytes (\d+)-(\d+)\/(\d+)$/);
+            if(!m||+m[1]!==start||+m[2]+1!==start+bytes.length||
+                (start&&(total!==+m[3]||version!==res.headers.get('Last-Modified'))))throw Error('文件分段不一致');
+            total=+m[3];version=res.headers.get('Last-Modified');
+            start+=bytes.length;
+            progress('下载矩阵 '+Math.round(start/total*100)+'%');
+            controller.enqueue(bytes);
+            if(start===total)controller.close();
+            return;
+          }catch(error){
+            if(attempt===3)throw error;
+            progress('正在重新获取分段 · '+attempt);
+          }
+        }
+      }
+    });
+  }else{
+    const res=await fetch(url);
+    if(!res.ok)throw Error('NCBI HTTP '+res.status+' · '+url.split('/').pop());
+    stream=res.body;
+  }
   if(url.endsWith('.gz'))stream=stream.pipeThrough(new DecompressionStream('gzip'));
   const reader=stream.pipeThrough(new TextDecoderStream()).getReader();
   let remainder='';
