@@ -1036,7 +1036,7 @@ async function buildManuscript({download=true,pageExport,plan}={}){
   if(sensitivity)methods.push('For sensitivity analysis we fitted two independent-sample contrasts with one observed tissue per participant. We alternated groups across shuffled paired donors (seed 2026), then switched tissues for every pair. Same-group repeats used the first and last sample IDs in sorted order. Singles were unchanged. We compared each contrast to the full primary DEG list using identical thresholds and sign. Retention below 80% in the joint check flagged the list as exploratory. Only the full primary analysis fed subsequent steps.');
   if(r.runtime)methods.push('Statistical environment: '+r.runtime.split(' (')[0]+(r.software?' ('+r.software+')':'')+'.');
   heading(result,'Differential expression');
-  result.push(cohort.summary+(overviewLabel?' '+overviewLabel+' summarizes the analysis workflow.':''));
+  if(overviewLabel)result.push(overviewLabel+' summarizes the analysis workflow.');
   const mainResult=mapping.oneToOne?mapping.sentence:`Among ${size(r.rows.length)} tested features, ${size(r.up)} had higher expression and ${size(r.down)} had lower expression in ${r.test} at the selected thresholds. `+mapping.sentence;
   if(selected.has('volcano')){
     const labelRows=state.volcanoLabels.filter(label=>state.renderedVolcanoLabels.includes(label.id))
@@ -1250,7 +1250,7 @@ async function buildManuscript({download=true,pageExport,plan}={}){
   const title=state.tcga?'Differential transcriptomic profiles of '+r.test+' and '+r.ref+' ('+state.source+')':'Differential transcriptomic profiles of '+r.test+' and '+r.ref;
   const abstractResults=[mainResult,sensitivity?.summary||sensitivity?.result,r.flagSummary].filter(Boolean).join(' ')+' '+(state.planNotes?.find(note=>note.abstract)?.abstract||'')+(lead?' '+lead+'.':'');
   const planMethods=state.planNotes?.find(note=>note.abstractMethods)?.abstractMethods||'';
-  const sections=[[title],['Abstract',`Objective. To characterize transcriptomic differences between ${r.test} and ${r.ref}.`,`Methods. ${cohort.summary} We used ${r.method}${r.design.repeated?' with participant effects':''}. The analysis used an adjusted P cutoff of ${r.alpha} and an absolute log2 fold-change cutoff of ${r.effect}.${planMethods}`,`Results. ${abstractResults}`,'Conclusion. This single-cohort exploratory analysis had no external validation. '+(r.modelCaution||'Independent assessment is required.')],
+  const sections=[[title],['Abstract',`Objective. To characterize transcriptomic differences between ${r.test} and ${r.ref}.`,`Methods. We used ${r.method}${r.design.repeated?' with participant effects':''}. The analysis used an adjusted P cutoff of ${r.alpha} and an absolute log2 fold-change cutoff of ${r.effect}.${planMethods}`,`Results. ${abstractResults}`,'Conclusion. This single-cohort exploratory analysis had no external validation. '+(r.modelCaution||'Independent assessment is required.')],
     ['Methods',...methods],['Results',...result],['Discussion',...discussion],...declarationSections(r,isGeo||state.tcga,Boolean(state.planNotes)),
     ...(supplemental.length?[['Supplementary analyses',...supplemental]]:[]),...(figs.length?[['Figure Legends',...figs]]:[])];
   const papersList=new Map();
@@ -1268,16 +1268,20 @@ async function buildManuscript({download=true,pageExport,plan}={}){
   if(!download&&!plan)return docx(displaySections,figures,pageExport);
   const settings=plan?.settings||{
     source:state.source,cohort,alpha:r.alpha,effect:r.effect,ellipse:$('ellipseMode').value,
+    reference:r.ref,comparison:r.test,method:r.method,version:r.version,software:r.software,
+    runtime:r.runtime,release:new URLSearchParams(releaseQuery).get('v'),adjustedP:r.operator,
     volcanoLabels:state.volcanoLabels.filter(label=>state.renderedVolcanoLabels.includes(label.id)),
     plots:{heat:plotOptions('heat')}
   };
-  const chinese=chineseManuscript({
+  const study={
     settings,r,selected,figures,mapping,clinical,plan:Boolean(plan),
     rows:plan?manuscriptTables(plan.tables):()=>[],
     sourceType:state.tcga?(state.tcgaProvider==='gdc'?'gdc':'xena'):isGeo?'geo':'upload',
-    geoFiles:state.geoFiles,customReference:download&&$('customRef').value.trim()
-  });
-  const drafts=await docx(displaySections,figures,pageExport,chinese);
+    geoFiles:state.geoFiles,customReference:download&&$('customRef').value.trim(),
+    englishNames:[r.ref,r.test].map(name=>reportText(name))
+  };
+  const chinese=chineseManuscript(study);
+  const drafts=await docx(displaySections,figures,pageExport,chinese,study);
   if(!download)return drafts;
   if(state.result!==r||generation!==$('wordDownload').dataset.generation)return;
   showManuscriptDownloads('wordDownload',drafts,datasetFilename('manuscript.docx'));

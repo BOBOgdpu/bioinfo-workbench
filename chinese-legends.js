@@ -16,10 +16,8 @@ function chineseLegend(key,caption,{rows=()=>[],settings={},ref,test,r={}}){
   };
   switch(key){
     case 'Study-workflow': {
-      const design=`共纳入 ${cohort.n} 份样本，${ref} ${cohort.referenceN} 份，${test} ${cohort.comparisonN} 份。`;
-      const pairs=cohort.paired?`其中 ${cohort.paired} 名受试者同时提供了两组样本。`:'';
       const validation=rows('CV-metrics').length?'内部验证在每个训练折内重新筛选基因。':'';
-      return '研究设计、分析流程及主要结果。'+design+pairs+'基因数按映射后去重的基因符号统计。'+validation;
+      return '研究设计与候选基因筛选流程。基因数按映射后去重的基因符号统计。'+validation;
     }
     case 'volcano': {
       const labels=(settings.volcanoLabels||[]).map(item=>item.label).filter(Boolean);

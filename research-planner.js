@@ -315,7 +315,7 @@ async function runResearchProtocol(id,profile,files){
   message('researchRunStatus',lng('正在绘制研究流程图…','Drawing study workflow…'));
   protocol.layout=profile.layout;
   const overview=studyWorkflow(r,protocol,highlights,hubs,flagged,outputs);
-  await outputs.figure(overview,'Study-workflow',r.cohort.summary+' Cohort, analysis branches and principal results. Counts refer to unique gene symbols after mapping. The analysis log records any unmet prerequisites or data access limits.'+(outputs.validation?' Internal validation repeated feature selection within each training fold.':''),false);
+  await outputs.figure(overview,'Study-workflow','Study design and evidence used to prioritize candidate genes. Gene counts refer to unique mapped symbols.'+(outputs.validation?' Internal validation repeated feature selection within each training fold.':''),false);
   const first=previews.pop();
   previews.unshift(first);
   notes.unshift({overview:first.canvas,caption:first.caption});
@@ -363,7 +363,7 @@ async function runResearchProtocol(id,profile,files){
     message('researchRunStatus',lng('正在编排组合图与中英文手稿…','Composing figures and both drafts…'));
     await new Promise(resolve=>setTimeout(resolve,20));
     const settings={
-      workflow:'bulk-2.8',release:new URLSearchParams(releaseQuery).get('v'),startedAt,cohort:r.cohort,software,runtime:r.runtime,sources,protocol:id,algorithms:protocol.algorithms,profile,cuts,source:state.source,reference:r.ref,comparison:r.test,
+      workflow:'bulk-2.8',release:new URLSearchParams(releaseQuery).get('v'),startedAt,cohort:r.cohort,software,runtime:r.runtime,sources,protocol:id,algorithms:protocol.algorithms,hubLimit:protocol.max,profile,cuts,source:state.source,reference:r.ref,comparison:r.test,
       method:r.method,version:r.version,alpha:r.alpha,effect:r.effect,adjustedP:r.operator,
       ellipse:$('ellipseMode').value,cleanFigures:!!state.cleanFigures,
       volcanoLabels:state.volcanoLabels.filter(label=>state.renderedVolcanoLabels.includes(label.id)),

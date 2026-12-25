@@ -248,7 +248,7 @@ function wordRaster(page,label){
 
 // Rasterize each page once. The two manuscripts share the same ordered images,
 // dimensions and relationships, even when the user has edited a figure.
-async function docx(sections,figures,pageExport,chineseSections) {
+async function docx(sections,figures,pageExport,chineseSections,study) {
   const images=[];
   const pages=figurePages(figures);
   for (const [i, {panels,offset,label}] of pages.entries()) {
@@ -264,10 +264,30 @@ async function docx(sections,figures,pageExport,chineseSections) {
     raster.width=0;
     if(!pageExport)canvas.width=0;
   }
-  const en=await wordFile(englishParagraphs(sections),images);
+  const english=englishParagraphs(sections);
+  const en=await wordFile(study?prepareArticle(english,study,false):english,images);
   if(!chineseSections)return en;
-  const zh=await wordFile(chineseSections,images,true);
+  const zh=await wordFile(study?prepareArticle(chineseSections,study,true):chineseSections,images,true);
   return {en,zh};
+}
+
+// Native Word tables retain editable cell text, keep each test family on
+// one row, and repeat the column headings when a page break is required.
+function testFamilyTable(table){
+  const widths=[3090,1830,1500,2940];
+  const grid=widths.map(width=>'<w:gridCol w:w="'+width+'"/>').join('');
+  const body=table.map((row,i)=>{
+    const cells=row.map((text,j)=>{
+      const fill=i===0?'DDE9EF':i%2?'FFFFFF':'F3F6F8';
+      const cell='<w:tcPr><w:tcW w:w="'+widths[j]+'" w:type="dxa"/><w:shd w:fill="'+fill+'"/></w:tcPr>';
+      const layout='<w:pPr>'+(i<table.length-1||i===0?'<w:keepNext/>':'')+'<w:snapToGrid w:val="0"/><w:spacing w:before="40" w:after="40" w:line="228" w:lineRule="auto"/></w:pPr>';
+      const font='<w:rPr>'+(i?'':'<w:b/>')+'<w:sz w:val="18"/></w:rPr>';
+      return '<w:tc>'+cell+'<w:p>'+layout+'<w:r>'+font+'<w:t>'+xml(text)+'</w:t></w:r></w:p></w:tc>';
+    });
+    return '<w:tr><w:trPr><w:cantSplit/>'+(i?'':'<w:tblHeader/>')+'</w:trPr>'+cells.join('')+'</w:tr>';
+  });
+  const properties='<w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>';
+  return '<w:tbl>'+properties+'<w:tblGrid>'+grid+'</w:tblGrid>'+body.join('')+'</w:tbl>';
 }
 
 async function wordFile(sections,images,chinese=false) {
@@ -287,10 +307,10 @@ async function wordFile(sections,images,chinese=false) {
     <w:r><w:fldChar w:fldCharType="end"/></w:r>
   </w:p></w:ftr>`);
   const style=(id,name,properties,runs='')=>`<w:style w:type="paragraph" w:styleId="${id}"${id==='Normal'?' w:default="1"':''}><w:name w:val="${name}"/>${id==='Normal'?'':'<w:basedOn w:val="Normal"/><w:next w:val="Normal"/>'}<w:pPr>${properties}</w:pPr><w:rPr>${runs}</w:rPr></w:style>`;
-  zip.file('word/styles.xml',`<w:styles xmlns:w="${wordNS}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="SimSun" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault></w:docDefaults>${style('Normal','Normal','<w:widowControl/><w:spacing w:after="120" w:line="300" w:lineRule="auto"/>')}${style('Title','Title','<w:keepNext/><w:spacing w:after="280"/>','<w:b/><w:sz w:val="36"/>')}${style('Heading1','heading 1','<w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/>','<w:b/><w:sz w:val="26"/>')}${style('Heading2','heading 2','<w:keepNext/><w:spacing w:before="180" w:after="80"/><w:outlineLvl w:val="1"/>','<w:b/><w:sz w:val="22"/>')}${style('Reference','Reference','<w:keepLines/><w:ind w:left="360" w:hanging="360"/><w:spacing w:after="100" w:line="280" w:lineRule="auto"/>')}${style('Caption','Caption','<w:keepLines/><w:spacing w:before="120" w:after="160"/>','<w:sz w:val="20"/>')}</w:styles>`);
+  zip.file('word/styles.xml',`<w:styles xmlns:w="${wordNS}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="SimSun" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault></w:docDefaults>${style('Normal','Normal','<w:widowControl/><w:spacing w:after="120" w:line="300" w:lineRule="auto"/>')}${style('Title','Title','<w:keepNext/><w:spacing w:after="280"/>','<w:b/><w:sz w:val="36"/>')}${style('Heading1','heading 1','<w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/>','<w:b/><w:sz w:val="26"/>')}${style('Heading2','heading 2','<w:keepNext/><w:spacing w:before="180" w:after="80"/><w:outlineLvl w:val="1"/>','<w:b/><w:sz w:val="22"/>')}${style('Reference','Reference','<w:keepLines/><w:ind w:left="360" w:hanging="360"/><w:spacing w:after="72" w:line="260" w:lineRule="auto"/>')}${style('Caption','Caption','<w:keepLines/><w:spacing w:before="120" w:after="160"/>','<w:sz w:val="20"/>')}</w:styles>`);
   const paragraph=(value,styleId='Normal',breakBefore=false)=>`<w:p><w:pPr><w:pStyle w:val="${styleId}"/>${breakBefore?'<w:pageBreakBefore/>':''}</w:pPr><w:r><w:t xml:space="preserve">${xml(value)}</w:t></w:r></w:p>`;
   let body=sections.map(([title,...lines],i)=>paragraph(title,i===0?'Title':'Heading1')+
-    lines.map(line=>line?.heading?paragraph(line.heading,'Heading2'):paragraph(line,['References','参考文献'].includes(title)?'Reference':['Figure Legends','图注'].includes(title)?'Caption':'Normal')).join('')).join('');
+    lines.map(line=>line?.table?testFamilyTable(line.table):line?.heading?paragraph(line.heading,'Heading2'):paragraph(line,['References','参考文献'].includes(title)?'Reference':['Figure Legends','图注'].includes(title)?'Caption':'Normal')).join('')).join('');
   let imageRels=part('rStyles','styles','styles.xml')+part('rFooter','footer','footer.xml');
   for(const [i,image] of images.entries()){
     const {cx,cy}=image;
