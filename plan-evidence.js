@@ -185,22 +185,29 @@ async function planHubPathways(r,hubs,outputs) {
     outputs.tsv(key,[['gene','library','pathway','size','contains_gene','high_minus_low','p','padj','scope','n'],
       ...contrasts.map(row=>[row.gene,row.path.library,row.path.name,row.path.ids.length,row.path.genes.has(row.gene),row.value,row.p,row.q,scope,n])]);
     const hits=contrasts.filter(row=>row.pass);
-    const display=list.flatMap(group=>contrasts.filter(row=>row.gene===group.gene)
-      .sort((a,b)=>a.p-b.p||Math.abs(b.value)-Math.abs(a.value)).slice(0,Math.floor(14/list.length)));
+    // Many contrasts reach the same minimum Monte Carlo P. Rank the text
+    // and each plotted gene by the same secondary, absolute-effect rule.
+    const ranked=contrasts.slice().sort((a,b)=>a.p-b.p||Math.abs(b.value)-Math.abs(a.value));
+    const display=list.flatMap(group=>ranked.filter(row=>row.gene===group.gene)
+      .slice(0,Math.max(1,Math.floor(14/list.length))));
     const lines=display.map(row=>({...row,label:row.gene+'  ·  '+row.path.name.replace(/^HALLMARK_/,'').replaceAll('_',' ')}));
     const canvas=effectPlot('Hub-stratified GSVA',scope+'   ·   n = '+n+'   ·   sets containing the splitting gene excluded'+(lines.some(x=>x.pass)?'   ·   * BH P < '+gsvaQ:''),lines,'GSVA score difference   ·   high minus low');
     const summary=scope+' (n = '+n+'): '+hits.length+' of '+contrasts.length+' contrasts met BH-adjusted P < '+gsvaQ+'.';
     await outputs.figure(canvas,key,scope+' (n = '+n+'). Median split by hub expression. Pathways containing the splitting gene were excluded. Within each hub, pathways are ordered by P then absolute difference.'+(lines.some(x=>x.pass)?' Asterisks mark BH-adjusted P < '+gsvaQ+'.':''));
-    return {summary,lead:contrasts[0],count:hits.length,total:contrasts.length};
+    const lead=ranked[0];
+    return {summary,lead,ties:ranked.filter(row=>row.p===lead.p).length,count:hits.length,total:contrasts.length};
   }
   const main=await contrast(groups,false);
   if(!main)throw Error('No eligible GSVA contrasts.');
   const {lead}=main;
+  const leadingText=main.ties>1?
+    main.ties+' contrasts shared the minimum permutation P of '+reportP(lead.p)+'. The largest absolute difference among them involved ':
+    'The smallest permutation P ('+reportP(lead.p)+') involved ';
   const caution=warning.length?' For '+warning.map(g=>g.gene).join(', ')+', the proportion of '+r.test+' samples differed by at least 30 percentage points between strata. A median split may partly reproduce group labels or cell composition differences.':'';
   outputs.gsvaSummary=main.summary;
   const summary=main.summary+caution;
   outputs.notes.push({references:['gsva','hallmark','kegg'],methods:'We computed GSVA scores with empirical CDFs, tau 1 and the difference of the absolute positive and negative excursions. Hallmark 2020 and KEGG Human 2021 sets with 10–500 variable measured genes were included. The primary median split used the full cohort. For each hub we compared expression above the median against the remaining samples using '+permutations+' two-sided label permutations (seed 2026, add-one correction) of the mean score difference. '+(r.design.repeated?'For scopes containing repeated specimens, label vectors were exchanged between participant blocks with identical tissue patterns. ':'')+'Pathways containing the splitting gene were excluded. We applied BH correction across eligible contrasts separately for each scope. An absolute difference of at least 0.30 in the proportion of '+r.test+' samples triggered a composition flag.',
-    results:main.summary+' '+groups.map(details).join(', ')+'. The smallest P value involved '+lead.gene+' and '+lead.path.name+' (high minus low '+lead.value.toFixed(3)+', adjusted P '+reportP(lead.q)+').',
+    results:main.summary+' '+groups.map(details).join(', ')+'. '+leadingText+lead.gene+' and '+lead.path.name+' (high minus low '+lead.value.toFixed(3)+', adjusted P '+reportP(lead.q)+').',
     discussion:'The gene-stratified pathway contrasts describe within-cohort associations.'+caution});
   const sensitivity=caseGroups.length?await contrast(caseGroups,true):null;
   outputs.tsv('GSVA-split-audit',table);

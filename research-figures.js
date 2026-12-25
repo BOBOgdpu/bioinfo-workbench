@@ -140,11 +140,23 @@ async function selectionFigures(r,genes,ranking,protocol,outputs){
       ctx.beginPath();ctx.arc(x,y(i),hit?15:9,0,Math.PI*2);ctx.fill();
     });
   });
-  ctx.font='bold 31px Arial';ctx.fillStyle='#a44128';
-  ctx.fillText(intersection.length?'Strict overlap   ·   '+intersection.join(' / '):'No gene shared across all lists',720,1230,1300);
-  ctx.fillText(selected.length?'Retained   ·   '+selected.join(' / '):'',720,1282,1280);
+  ctx.font='bold 28px Arial';ctx.fillStyle='#a44128';
+  const lines=[];
+  let line='Strict overlap   ·   ';
+  for(const gene of intersection){
+    const next=line+(line.endsWith(' ')?'':' / ')+gene;
+    if(ctx.measureText(next).width>1290){
+      lines.push(line);
+      line=gene;
+    }else line=next;
+  }
+  lines.push(intersection.length?line:'No gene shared across all lists');
+  if(lines.length>3)lines.splice(2,lines.length-2,'Full list of '+intersection.length+' genes in the topology intersection table');
+  lines.forEach((text,i)=>ctx.fillText(text,720,1239+(i-(lines.length-1)/2)*33,1300));
+  ctx.font='bold 31px Arial';
+  ctx.fillText(selected.length?'Retained   ·   '+selected.join(' / '):'',720,1314,1280);
   ctx.font='26px Arial';ctx.fillStyle='#486077';
-  ctx.fillText('Each column counts one exact membership pattern   ·   '+cols.length+' of '+sets.length+' patterns shown',720,1340);
+  ctx.fillText('Each column counts one exact membership pattern   ·   '+cols.length+' of '+sets.length+' patterns shown',720,1355);
   ctx.font='25px Arial';
   ctx.fillText(topologyName(protocol.algorithms),720,1390,1320);
   await outputs.figure(canvas,'Hub-UpSet','UpSet of '+topologyName(protocol.algorithms)+'. Each column is an exclusive pattern. Red shows the strict intersection ('+intersection.length+' genes). Ranks, membership and retention decisions are tabulated for all shared genes.');

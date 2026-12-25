@@ -343,8 +343,9 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
   const auc=values[0].toFixed(3),brier=values[6].toFixed(3);
   const roc=planChart('Internal discrimination','Stratified five-fold CV   ·   out-of-fold AUC = '+auc,[{label:'Ridge logistic',points},{label:'Chance',points:[[0,0],[1,1]]}],'False-positive rate','True-positive rate');
   await outputs.figure(roc,'CV-ROC','Receiver operating characteristic curve from pooled out-of-fold predictions.');
-  const calibration=planChart('Internal calibration','Five equal-width bins   ·   Brier score = '+brier,[{label:'Observed',points:bins},{label:'Ideal',points:[[0,0],[1,1]]}],'Mean predicted probability','Observed fraction');
-  await outputs.figure(calibration,'CV-calibration','Observed proportions of '+r.test+' samples versus mean predicted probabilities in nonempty bins.');
+  const binText=bins.length+' of 5 equal-width bins populated';
+  const calibration=planChart('Internal calibration',binText+'   ·   Brier score = '+brier,[{label:'Observed',points:bins},{label:'Ideal',points:[[0,0],[1,1]]}],'Mean predicted probability','Observed fraction');
+  await outputs.figure(calibration,'CV-calibration','Observed fractions of '+r.test+' samples versus mean predicted probabilities ('+binText+', n = '+bins.map(row=>row[2]).join(', ')+' in increasing probability order).');
   const bottom=Math.min(-.05,...dca.map(row=>row[1]));
   const decision=planChart('Decision curve analysis','Out-of-fold predictions   ·   observed sample prevalence '+(100*avg(y)).toFixed(1)+'%',
     ['Model','Treat all','Treat none'].map((label,i)=>({label,points:dca.map(row=>[row[0],row[i+1]])})),'Threshold probability','Net benefit',bottom,1);
@@ -369,7 +370,10 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
   const minorityErrors=r.nA<r.nB?values[8]:values[10];
   const warning=r.nA===r.nB?' Classes had equal sample counts.':' The minority class comprised '+minority+' of '+y.length+' samples ('+(100*minority/y.length).toFixed(1)+'%); '+minorityErrors+' were misclassified.'+(minority<.2*y.length?' Class imbalance limits precision for '+(r.nA<r.nB?'specificity':'sensitivity')+'.':'');
   outputs.tsv('CV-minority-class',[['group','n','fraction','errors','sensitivity','specificity'],[r.nA===r.nB?'equal sizes':r.nA<r.nB?r.ref:r.test,minority,minority/y.length,r.nA===r.nB?'NA':minorityErrors,values[2],values[3]]]);
-  if(values[0]>=.9&&values[r.nA<r.nB?3:2]<.8&&r.nA!==r.nB){
+  if(!mccDen){
+    const predicted=TP+FP?r.test:r.ref;
+    r.modelCaution='At the prespecified threshold of 0.5, the model assigned every sample to the '+predicted+' group. It failed to distinguish the two groups at this threshold.';
+  }else if(values[0]>=.9&&values[r.nA<r.nB?3:2]<.8&&r.nA!==r.nB){
     r.modelCaution='High pooled discrimination coexisted with limited '+(r.nA<r.nB?'specificity':'sensitivity')+' in the smaller class at 0.5. Clinical utility is unestablished.';
   }
   outputs.validation={auc,brier,sensitivity:values[2].toFixed(3),specificity:values[3].toFixed(3)};
@@ -377,7 +381,7 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
   const sparse=nulls?' For '+nulls+' training folds with no eligible genes, predictions used the corresponding training prevalence.':'';
   const limited=y.length<100||Math.min(r.nA,r.nB)<20?' The small sample size limits precision'+(values[0]>=.9?' despite high apparent discrimination':'')+'.':'';
   outputs.notes.push({references:['prediction','resample','dca'],methods:(r.design.repeated?'All observations from a participant were assigned together, balancing classes across folds. ':'')+'Fold-specific feature selection was repeated within each training fold. The primary round of stratified five-fold cross-validation (seed 2026) included differential testing, probe selection, module construction, STRING filtering and topology ranking within each training fold. Up to '+protocol.max+' fold-specific features were standardized with training means and population standard deviations. Ridge logistic regression used mean log loss and penalty 0.1 × ‖β‖²/2 with an unpenalized intercept (180 gradient updates). Empty selections predicted training prevalence. The primary probability cutoff was 0.5 with '+r.test+' coded as positive. We used pooled out-of-fold probabilities for ROC analysis, precision–recall (average precision), MCC, balanced accuracy, calibration, the Brier score and decision curves from 0.05 to 0.95 in increments of 0.05. This design used internal validation only, with no external validation and no bootstrap optimism correction.',
-    results:summary+sparse+selection,
+    results:summary+(mccDen?'':' All predictions fell in one class. The Matthews correlation coefficient had a zero denominator and was reported as zero by convention.')+sparse+selection,
     discussion:'This is an internal estimate with no external validation. Clinical performance remains unknown. Internal validation evaluates the selection and modeling procedure. Full-cohort hubs can differ from fold-specific features. Calibration and decision curves reflect the sampled class proportions and require independent assessment before application to other populations.'+limited+imbalance});
   if(sensitivityNote)outputs.notes.push(sensitivityNote);
   return {summary,auc:values[0]};
