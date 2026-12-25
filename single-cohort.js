@@ -137,9 +137,9 @@ async function cohortBootstrap(r,hubs,outputs){
   }
   rows.sort((a,b)=>b.frequency-a.frequency);
   outputs.tsv('bootstrap-stability',[['gene','delta','percentile_025','percentile_975','direction_and_effect_frequency','replicates'],...rows.map(x=>[x.name,x.original,x.low,x.high,x.frequency,repeats])]);
-  const canvas=effectPlot('Bootstrap stability of hub expression',repeats+' stratified resamples  ·  95% percentile intervals  ·  labels show retention',
+  const canvas=effectPlot('Bootstrap stability of hub expression',repeats+' stratified resamples  ·  95% percentile intervals  ·  fixed-hub effect retention',
     rows.map(x=>({...x,label:x.name+'   '+(100*x.frequency).toFixed(1)+'%',value:x.original,highlight:x.low*x.high>0})),'Mean difference on the log₂ scale');
-  await outputs.figure(canvas,'bootstrap','Hub expression differences with 95% bootstrap percentile intervals. Color indicates intervals excluding zero.');
+  await outputs.figure(canvas,'bootstrap','Fixed-hub mean expression differences with 95% bootstrap percentile intervals. Color indicates intervals excluding zero. Percentages describe the fraction of resamples retaining the original effect direction and magnitude threshold.');
   const summary=rows.map(x=>x.name+' '+(x.frequency*100).toFixed(1)+'%').join(', ');
   const expressionScale=r.method==='limma'?'We used the input log₂ expression values.':'We used log₂ counts per million, calculated as log₂[10⁶ × (count + 0.5)/(library size + 1)].';
   outputs.notes.push({methods:(r.design.repeated?'We resampled participant blocks with replacement within strata defined by tissue availability (both groups or either alone) ':'Within each group we resampled samples with replacement ')+repeats+' times (seed 2026). '+expressionScale+' For each fixed hub we calculated the fraction of resamples retaining both the original direction and an absolute mean difference ≥ '+r.effect+'. The 2.5th and 97.5th percentiles of the resampled differences defined the 95% interval.',

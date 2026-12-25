@@ -52,7 +52,7 @@ function effectPlot(title,subtitle,rows,axis,counts=false) {
   const {canvas,ctx}=planCanvas(title,subtitle);
   const visible=rows.slice(0,14);
   const frequency=counts==='frequency';
-  const maxValue=Math.max(.001,...visible.flatMap(row=>[Math.abs(row.low??row.value),Math.abs(row.high??row.value)]));
+  const maxValue=Math.max(.001,...visible.flatMap(row=>[Math.abs(row.value),Math.abs(row.low??row.value),Math.abs(row.high??row.value)]));
   const limit=frequency?1:counts?2*Math.ceil(maxValue/2):maxValue*1.08;
   const x=v=>counts?592+v*600/limit:892+v*300/limit;
   ctx.lineWidth=2;
@@ -83,12 +83,20 @@ function effectPlot(title,subtitle,rows,axis,counts=false) {
       ctx.fillText(label.slice(split+1).trim(),560,y+22,498);
     }else ctx.fillText(label,560,y+10,498);
     ctx.font='26px Arial';
-    ctx.fillText(value.toFixed(counts&&!frequency?0:3)+(pass?' *':''),1368,y+10);
+    const interval=Number.isFinite(low)&&Number.isFinite(high);
+    ctx.fillText(value.toFixed(counts&&!frequency?0:3)+(pass?' *':''),1368,interval?y-5:y+10);
+    if(interval){
+      ctx.font='23px Arial';
+      ctx.fillText('['+low.toFixed(3)+', '+high.toFixed(3)+']',1368,y+25,172);
+    }
     ctx.fillStyle=counts?'#087d84':(pass||highlight)?(value>0?'#b84664':'#157982'):'#8ca5b9';
     const a=low??0,b=high??value;
     ctx.fillRect(Math.min(x(a),x(b)),y-3,Math.abs(x(b)-x(a)),6);
+    if(interval){
+      for(const end of [low,high])ctx.fillRect(x(end)-2,y-13,4,26);
+    }
     ctx.beginPath();
-    ctx.arc(x(value),y,12,0,Math.PI*2);
+    ctx.arc(x(value),y,interval?7:12,0,Math.PI*2);
     ctx.fill();
   });
   return canvas;
