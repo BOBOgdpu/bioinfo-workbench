@@ -11,7 +11,7 @@ packages <- c("Matrix", "SeuratObject", "Seurat", "SoupX", "SingleR", "celldex",
 github <- c(DoubletFinder = "chris-mcginnis-ucsf/DoubletFinder")
 if (advanced) {
   packages <- c(packages, "Biobase", "BiocGenerics", "DDRTree", "VGAM", "igraph", "WGCNA",
-                "ggplot2", "fastglm", "UCell", "GeneOverlap", "GenomicRanges", "harmony",
+                "ggplot2", "matrixStats", "withr", "ccaPP", "nnls", "fastglm", "UCell", "GeneOverlap", "GenomicRanges", "harmony",
                 "ComplexHeatmap", "BiocNeighbors", "foreach", "doParallel", "sva", "infercnv", "monocle")
   github <- c(github, hdWGCNA = "smorabit/hdWGCNA@dev", CellChat = "jinworks/CellChat@v2.1.2",
               CytoTRACE = "gunsagargulati/CytoTRACE", GeneSwitches = "SGDDNB/GeneSwitches")
@@ -31,8 +31,9 @@ install_monocle <- function() {
   for (file in files) {
     lines <- readLines(file, warn = FALSE)
     update <- gsub("(?<![.\\w])nei\\(", ".nei(", lines, perl = TRUE)
+    update <- gsub("\\bneimode[[:space:]]*=", "mode =", update, perl = TRUE)
     if (!identical(lines, update)) {
-      message("Monocle 2 / igraph compatibility: nei -> .nei in ", basename(file))
+      message("Monocle 2 / igraph compatibility adjustments in ", basename(file))
       writeLines(update, file)
     }
   }
@@ -59,7 +60,8 @@ if (!"--check" %in% args) {
   for (name in missing(names(github))) {
     message("Installing ", github[[name]])
     tryCatch(remotes::install_github(github[[name]], dependencies = NA,
-                                    upgrade = "never", build_vignettes = FALSE), error = warn)
+                                    upgrade = "never", build_vignettes = FALSE,
+                                    INSTALL_opts = "--preclean"), error = warn)
   }
 }
 

@@ -1,17 +1,28 @@
-# Rscript advanced.R DIR PLAN REFERENCE TEST FOCUS ROOT [human|mouse]
+# Rscript advanced.R DIR PLAN REFERENCE TEST FOCUS ROOT [human|mouse] [integer|rsem_expected]
 # The input matrix and metadata must be in the same post-QC cell order.
+# To release the network and trajectory objects before full-cell CytoTRACE,
+# run this command once with SC_CYTOTRACE=defer and then with SC_CYTOTRACE=only.
 options(stringsAsFactors = FALSE, warn = 1)
+shared <- FALSE
+gsm_blocks <- FALSE
+count_kind <- "integer"
+cyto_mode <- match.arg(Sys.getenv("SC_CYTOTRACE", "inline"), c("inline", "defer", "only"))
 
-store <- function(name, table) {
-  path <- file.path(out, paste0(name, ".tsv"))
-  tmp <- tempfile(tmpdir = out)
+store <- function(name, table, directory=out) {
+  path <- file.path(directory, paste0(name, ".tsv"))
+  tmp <- tempfile(tmpdir = directory)
   on.exit(unlink(tmp))
   write.table(table, tmp, row.names = FALSE, quote = FALSE, sep = "\t",
               fileEncoding = "UTF-8", na = "NA")
   if (!file.rename(tmp, path)) stop("Unable to write ", path)
 }
 
+unit_description <- function(detail) {
+  if (gsm_blocks) gsub("\\b[Dd]onor(s?)\\b", "GSM sampling unit\\1", detail) else detail
+}
+
 log_step <- function(step, status, detail) {
+  detail <- unit_description(detail)
   detail <- gsub("[\t\n\r]+", " ", detail)
   audit <<- rbind(audit, data.frame(step, status, detail))
   store("advanced_status", audit)
@@ -94,6 +105,8 @@ donor_test <- function(values, meta, trait) {
     fit <- cor.test(x, y, method = "spearman", exact = FALSE)
     return(data.frame(r = unname(fit$estimate), p = fit$p.value, donors = length(x), pairs, method))
   }
+  # Use identical donor permutations across modules and independent plans.
+  withr::local_seed(2026L)
   donor <- d$donor
   x <- as.numeric(d$group == comparison)
   y <- d$value
@@ -136,23 +149,43 @@ trajectory <- function(x, meta) {
   # Use an internal identifier for the blocking factor, preserving donor IDs for exports.
   meta$block_id <- factor(meta$donor)
   feature <- data.frame(gene_short_name = rownames(x), row.names = rownames(x))
-  cds <- monocle::newCellDataSet(x, expressionFamily = VGAM::negbinomial.size(),
+  expected <- count_kind == "rsem_expected"
+  # RSEM posterior expectations are continuous. Never pass them through
+  # Monocle's negative binomial code, which rounds the observations.
+  if (expected) {
+    x <- log1p(x %*% Matrix::Diagonal(x = 10000 / Matrix::colSums(x)))
+    colnames(x) <- rownames(meta)
+  }
+  family <- if (expected) VGAM::uninormal() else VGAM::negbinomial.size()
+  cds <- monocle::newCellDataSet(x, expressionFamily = family,
     phenoData = methods::new("AnnotatedDataFrame", data = meta),
     featureData = methods::new("AnnotatedDataFrame", data = feature))
-  cds <- BiocGenerics::estimateSizeFactors(cds)
-  cds <- BiocGenerics::estimateDispersions(cds, cores = 1)
-  dispersion <- monocle::dispersionTable(cds)
-  keep <- with(dispersion, mean_expression >= 0.1 & dispersion_empirical >= dispersion_fit &
-                 dispersion_fit > 0 & is.finite(dispersion_empirical / dispersion_fit))
-  candidates <- dispersion[which(keep), ]
-  candidates <- candidates[order(-candidates$dispersion_empirical / candidates$dispersion_fit,
-                                 candidates$gene_id), ]
-  ordering <- head(candidates$gene_id, 1500L)
+  if (expected) {
+    BiocGenerics::sizeFactors(cds) <- rep(1, ncol(cds))
+    gene_mean <- Matrix::rowMeans(x)
+    variance <- Matrix::rowMeans(x^2) - gene_mean^2
+    dispersion <- data.frame(gene_id = rownames(x), mean_expression = gene_mean, variance)
+    eligible <- which(is.finite(variance) & variance > 0 & gene_mean >= 0.1)
+    ordering <- rownames(x)[head(eligible[order(-variance[eligible], rownames(x)[eligible])], 1500L)]
+    selection <- "RSEM expected counts, Gaussian model of log1p CP10K, mean >=0.1, top 1500 by variance"
+  } else {
+    cds <- BiocGenerics::estimateSizeFactors(cds)
+    cds <- BiocGenerics::estimateDispersions(cds, cores = 1)
+    dispersion <- monocle::dispersionTable(cds)
+    keep <- with(dispersion, mean_expression >= 0.1 & dispersion_empirical >= dispersion_fit &
+                  dispersion_fit > 0 & is.finite(dispersion_empirical / dispersion_fit))
+    candidates <- dispersion[which(keep), ]
+    candidates <- candidates[order(-candidates$dispersion_empirical / candidates$dispersion_fit,
+                                   candidates$gene_id), ]
+    ordering <- head(candidates$gene_id, 1500L)
+    selection <- "mean >=0.1, dispersion >= fit, top 1500 by ratio"
+  }
   dispersion$ordering <- dispersion$gene_id %in% ordering
   store("trajectory_dispersion", dispersion)
   if (length(ordering) < 20L) skip("Fewer than 20 eligible ordering genes")
   cds <- monocle::setOrderingFilter(cds, ordering)
-  cds <- monocle::reduceDimension(cds, reduction_method = "DDRTree", max_components = 2)
+  cds <- monocle::reduceDimension(cds, reduction_method = "DDRTree", max_components = 2,
+                                  norm_method = if (expected) "none" else "log")
   cds <- monocle::orderCells(cds)
   directed <- FALSE
   if (nzchar(root) && root %in% colnames(cds)) {
@@ -176,13 +209,13 @@ trajectory <- function(x, meta) {
   pd$DDR2 <- coords[rownames(pd), 2]
   store("trajectory", pd)
   log_step("Monocle 2", "completed",
-    sprintf("%s. %d cells, %d ordering genes (mean >=0.1, dispersion >= fit, top 1500 by ratio), %d branch points.",
-            orientation, nrow(pd), length(ordering), length(cds@auxOrderingData[["DDRTree"]]$branch_points)))
+    sprintf("%s. %d cells, %d ordering genes (%s), %d branch points.",
+            orientation, nrow(pd), length(ordering), selection, length(cds@auxOrderingData[["DDRTree"]]$branch_points)))
   figure("trajectory_group", monocle::plot_cell_trajectory(cds, color_by = "group") +
            ggplot2::labs(title = "DDRTree by group", subtitle = orientation))
   figure("trajectory_time", monocle::plot_cell_trajectory(cds, color_by = "Pseudotime") +
            ggplot2::labs(title = "Relative pseudotime", subtitle = orientation))
-  if (plan == 3 && any(is.finite(pd$clinical))) {
+  if (any(is.finite(pd$clinical)) && (plan == 3 || shared)) {
     figure("trajectory_clinical", monocle::plot_cell_trajectory(cds, color_by = "clinical") +
              ggplot2::labs(title = "Clinical trait along DDRTree", subtitle = orientation))
   }
@@ -225,14 +258,36 @@ beam_test <- function(tr) {
   log_step("BEAM", "completed",
     sprintf("Branch %d, %d/%d ordering genes fitted, %d BH < 0.05. Donor fixed effect, spline df=3, exploratory cell-level tests conditional on the fitted tree.",
             branch, nrow(ok), nrow(result), sum(ok$padj < 0.05)))
+  plot_beam(ok)
+  ok$gene
+}
+
+plot_beam <- function(ok) {
+  ok <- ok[order(ok$padj), ]
+  branch <- ok$branch[1]
   top <- head(ok, 20L)
+  if (all(top$padj <= 1e-300)) {
+    ok$position <- seq_len(nrow(ok))
+    ok$score <- -log10(pmax(ok$padj, 1e-300))
+    ok$capped <- ok$padj <= 1e-300
+    figure("beam", ggplot2::ggplot(ok, ggplot2::aes(x = position, y = score)) +
+      ggplot2::geom_hline(yintercept = -log10(0.05), color = "#606E80", linetype = "dashed") +
+      ggplot2::geom_line(color = "#147E80", linewidth = 0.6) +
+      ggplot2::geom_point(ggplot2::aes(color = capped), size = 1.15) +
+      ggplot2::scale_color_manual(values = c("FALSE" = "#147E80", "TRUE" = "#BF592D"), guide = "none") +
+      ggplot2::theme_classic() +
+      ggplot2::labs(title = "Branch-dependent expression",
+        subtitle = sprintf("BEAM | branch %d | %d fitted genes | %d highlighted scores capped at 300",
+                           branch, nrow(ok), sum(ok$capped)),
+        x = "Genes ordered by BH-adjusted P", y = "-log10(BH-adjusted P)"))
+    return(invisible(NULL))
+  }
   top$gene <- factor(top$gene, levels = rev(top$gene))
   figure("beam", ggplot2::ggplot(top, ggplot2::aes(x = -log10(pmax(padj, 1e-300)), y = gene)) +
     ggplot2::geom_col(fill = "#147E80", width = 0.68) +
     ggplot2::geom_vline(xintercept = -log10(0.05), linetype = "dashed") +
     ggplot2::theme_classic() + ggplot2::labs(title = "Branch-dependent expression",
       subtitle = paste("BEAM | branch", branch), x = "-log10(BH-adjusted P)", y = NULL))
-  ok$gene
 }
 
 branch_design <- function(split) {
@@ -245,15 +300,30 @@ branch_design <- function(split) {
   if (any(coverage == 0)) {
     log_step("BEAM design", "warning",
       "A condition is absent from one arm after shared cells are removed. Branch effects may reflect condition differences.")
+  } else if (any(prop.table(coverage, 1) < 0.05)) {
+    log_step("BEAM design", "warning",
+      "One condition represents <5% of cells on at least one arm after excluding shared anchors. Branch effects may reflect condition differences.")
   }
 }
 
 # Separate PCAs and metacell graphs are fitted in each requested network.
 # Read off membership from metacells but test traits at the donor level.
 network <- function(x, meta, label, tag) {
-  eligible <- names(which(table(meta$sample) >= 50L))
+  sizes <- table(meta$sample)
+  usual <- names(which(sizes >= 50L))
+  small <- length(unique(meta$donor[meta$sample %in% usual])) < 3L
+  k <- if (small) 5L else 25L
+  max_shared <- if (small) 2L else 10L
+  min_cells <- 2L * k
+  eligible <- names(which(sizes >= min_cells))
+  settings <- data.frame(network = label, k, max_shared, min_cells, adaptive = small,
+                         samples = length(sizes), eligible_samples = length(eligible),
+                         focus_cells = nrow(meta), eligible_cells = sum(sizes[eligible]))
+  store(paste0("metacell_settings_", tag), settings)
+  if (small) log_step(paste("hdWGCNA", label), "warning",
+    "Fewer than three donors had >=50 cells/sample. Adaptive within-sample k=5, max_shared=2, min_cells=10. At least 20 metacells from >=3 donors still required.")
   meta <- meta[meta$sample %in% eligible, , drop = FALSE]
-  if (length(unique(meta$donor)) < 3L) skip("Requires >=3 donors with >=50 focus cells per sample")
+  if (length(unique(meta$donor)) < 3L) skip("Requires >=3 donors with >=10 focus cells per sample")
   x <- x[, meta$cell, drop = FALSE]
   # Filter in sparse form before allocating the scaled PCA matrix.
   x <- x[Matrix::rowSums(x > 0) >= 0.05 * ncol(x), , drop = FALSE]
@@ -283,9 +353,26 @@ network <- function(x, meta, label, tag) {
       paste(length(variance), "genes passed 5% detection. Network limited to 3000 highest log-expression variances."))
   }
   invisible(gc())
-  obj <- hdWGCNA::MetacellsByGroups(obj, group.by = c("population", "batch_code"),
-    ident.group = "population", reduction = "pca", assay = "RNA", k = 25L,
-    max_shared = 10L, min_cells = 50L, verbose = FALSE)
+  # MetacellsByGroups in hdWGCNA 0.4.13 cannot merge a single NULL
+  # result. Construct each sample independently, retaining the package's
+  # kNN/overlap rules and logging any sample without a valid metacell set.
+  by_sample <- split(meta$cell, meta$batch_code)
+  parts <- lapply(names(by_sample), function(batch) {
+    donor_cells <- by_sample[[batch]]
+    mc <- hdWGCNA::ConstructMetacells(obj, cells.use = donor_cells,
+      name = paste0("focus#", batch), meta = c(population = "focus", batch_code = batch),
+      k = k, max_shared = max_shared, reduction = "pca", assay = "RNA",
+      mode = "average", return_metacell = TRUE)
+    if (is.null(mc)) log_step(paste("hdWGCNA", label), "warning",
+      paste("No valid metacell set for sample", meta[donor_cells[1], "sample"]))
+    mc
+  })
+  parts <- Filter(Negate(is.null), parts)
+  if (length(parts) < 3L) skip("Fewer than three samples contributed metacells")
+  combined <- SeuratObject::JoinLayers(merge(parts[[1]], parts[-1]))
+  SeuratObject::Idents(combined) <- combined$population
+  obj <- hdWGCNA::SetMetacellObject(obj, combined)
+  rm(parts, combined)
   obj <- hdWGCNA::NormalizeMetacells(obj, verbose = FALSE)
   obj <- hdWGCNA::SetDatExpr(obj, group_name = "focus", group.by = "population", assay = "RNA")
   dat <- hdWGCNA::GetDatExpr(obj)
@@ -343,9 +430,9 @@ network <- function(x, meta, label, tag) {
   names(colors) <- colnames(dat) <- genes
   store(paste0("module_scores_", tag), data.frame(design, eig))
   log_step(paste("hdWGCNA", label), "completed",
-    sprintf("%d genes, %d modules, %d metacells from %d/%d eligible samples, %d donors. Within-sample k=25, max_shared=10, beta=%d. Signed TOM, minModule=30, deepSplit=4, merge=0.2. Top 25 positive metacell kME per module.",
+    sprintf("%d genes, %d modules, %d metacells from %d/%d eligible samples, %d donors. Within-sample k=%d, max_shared=%d, beta=%d. Signed TOM, minModule=30, deepSplit=4, merge=0.2. Top 25 positive metacell kME per module.",
       ncol(dat), ncol(eig), nrow(dat), length(unique(design$sample)), length(unique(meta$sample)),
-      length(unique(design$donor)), beta))
+      length(unique(design$donor)), k, max_shared, beta))
   list(data = dat, colors = colors, modules = modules, design = design, eig = eig,
        label = label, power = beta)
 }
@@ -365,6 +452,7 @@ network_traits <- function(net) {
     }))
   }))
   result$padj <- p.adjust(result$p, method = "BH")
+  result$method <- unit_description(result$method)
   result$selected_plan3 <- is.finite(result$p) & abs(result$r) > 0.5 & result$p < 0.05
   result$selected <- if (plan == 3) result$selected_plan3 else is.finite(result$padj) & result$padj < 0.05
   store("module_traits", result)
@@ -380,7 +468,7 @@ network_traits <- function(net) {
     ggplot2::geom_tile(color = "white") + ggplot2::geom_text(ggplot2::aes(label = label)) +
     ggplot2::scale_fill_gradient2(low = "#84B5DF", mid = "#FAFBFC", high = "#EE9D87",
                                  limits = c(-1, 1), na.value = "#E8E8E8") +
-    ggplot2::theme_minimal() + ggplot2::labs(title = "Module and donor traits",
+    ggplot2::theme_minimal() + ggplot2::labs(title = "Module–trait associations",
       subtitle = paste(comparison, "vs", reference, "| * BH-adjusted P < 0.05"), x = NULL, y = NULL),
     height = min(22, max(4.5, 1.8 + ncol(net$eig) * 0.38)))
   result
@@ -441,26 +529,37 @@ preservation <- function(a, b) {
   log_step("Module preservation", "completed",
     sprintf("%d common genes, signed adjacency at each fitted power, 100 permutations per direction. WGCNA random sampling at most 100 genes per module including gold, seed 2026. %d modules with Zsummary <2. Within-cohort structural comparison only; paired donors can contribute to both networks.",
             length(common), nrow(weak)))
-  figure("module_preservation", ggplot2::ggplot(results, ggplot2::aes(x = module_shared, y = Zsummary)) +
-    ggplot2::geom_hline(yintercept = c(2, 10), linetype = "dashed", color = "#7F8792") +
-    ggplot2::geom_point(color = "#207470", size = 3) +
-    ggrepel::geom_text_repel(ggplot2::aes(label = module), seed = 2026L, size = 3,
-      box.padding = 0.45, point.padding = 0.3, min.segment.length = 0, segment.color = "#788592") +
-    ggplot2::scale_x_continuous(expand = ggplot2::expansion(mult = 0.12)) +
-    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = 0.12)) +
-    ggplot2::facet_wrap(~network) + ggplot2::theme_classic() +
+  plot_preservation(results)
+  results
+}
+
+plot_preservation <- function(results) {
+  scores <- results[is.finite(results$Zsummary), ]
+  if (!nrow(scores)) return(invisible(NULL))
+  scores$network <- factor(scores$network, levels = unique(scores$network))
+  scores <- scores[order(scores$network, scores$Zsummary), ]
+  scores$key <- factor(seq_len(nrow(scores)), levels = seq_len(nrow(scores)))
+  labels <- setNames(scores$module, scores$key)
+  figure("module_preservation", ggplot2::ggplot(scores, ggplot2::aes(x = Zsummary, y = key)) +
+    ggplot2::geom_vline(xintercept = c(2, 10), linetype = "dashed", color = "#7F8792") +
+    ggplot2::geom_segment(ggplot2::aes(x = 0, xend = Zsummary, yend = key), color = "#BCD2D0") +
+    ggplot2::geom_point(ggplot2::aes(size = module_shared), color = "#207470") +
+    ggplot2::scale_size_continuous(range = c(2, 4.5)) +
+    ggplot2::scale_y_discrete(labels = labels) +
+    ggplot2::facet_grid(network ~ ., scales = "free_y", space = "free_y") +
+    ggplot2::theme_classic() +
+    ggplot2::theme(strip.text.y = ggplot2::element_text(angle = 0, size = 9)) +
     ggplot2::labs(title = "Module preservation by reference network",
                   subtitle = "100 permutations per direction | up to 100 genes per module",
-                  x = "Shared genes in module before sampling",
-                  y = "Preservation Z summary"))
-  results
+                  x = "Preservation Z summary", y = NULL, size = "Shared genes"),
+    width = 8.5, height = min(32, max(5, 2 + nrow(scores) * 0.24)))
 }
 
 # GMT gene symbols are matched to the measured network background. No online
 # query is needed, and a human annotation library is never applied to mouse.
 enrich_modules <- function(nets, library, filename) {
   if (species != "human") skip("Human enrichment libraries require human input")
-  paths <- file.path(c(out, Sys.getenv("SC_RESOURCES", out)), filename)
+  paths <- file.path(c(input, Sys.getenv("SC_RESOURCES", input)), filename)
   if (!any(file.exists(paths))) skip(paste("Missing", filename, "in input or SC_RESOURCES"))
   if (!length(nets)) skip("No network background available")
   terms <- strsplit(readLines(paths[which(file.exists(paths))[1]], warn = FALSE,
@@ -491,30 +590,144 @@ enrich_modules <- function(nets, library, filename) {
   sig <- results[results$padj < 0.05, ]
   log_step(name, "completed", sprintf("%s. %d/%d module-term pairs with BH < 0.05, one-sided hypergeometric tests within each module and library against all network genes.",
                                      filename, nrow(sig), nrow(results)))
-  if (nrow(sig)) {
-    top <- head(sig, 15L)
-    labels <- make.unique(paste(top$network, top$module, substr(top$term, 1, 48), sep = " | "))
-    top$label <- factor(labels, levels = rev(labels))
-    figure(name, ggplot2::ggplot(top, ggplot2::aes(x = -log10(pmax(padj, 1e-300)),
-        y = label, size = overlap)) +
-      ggplot2::geom_point(color = "#207470") + ggplot2::theme_classic() +
-      ggplot2::labs(title = paste("Module enrichment |", library), x = "-log10(BH-adjusted P)",
-                    y = NULL, size = "Genes"), width = 10.5)
+  if (nrow(sig)) plot_enrichment(sig, library)
+}
+
+plot_enrichment <- function(sig, library) {
+  top <- head(sig, 15L)
+  terms <- sub(" *[(]GO:[0-9]+[)]$", "", top$term)
+  labels <- paste(top$network, top$module, terms, sep = " | ")
+  if (anyDuplicated(labels)) labels <- paste(top$network, top$module, top$term, sep = " | ")
+  wrapped <- lapply(labels, strwrap, width = 64)
+  labels <- make.unique(vapply(wrapped, paste, collapse = "\n", FUN.VALUE = character(1)))
+  top$label <- factor(labels, levels = rev(labels))
+  spacing <- 0.24 + 0.15 * max(lengths(wrapped))
+  figure(paste0("module_", library), ggplot2::ggplot(top, ggplot2::aes(
+    x = -log10(pmax(padj, 1e-300)), y = label, size = overlap)) +
+    ggplot2::geom_point(color = "#207470") + ggplot2::theme_classic() +
+    ggplot2::labs(title = paste("Module enrichment |", library), x = "-log10(BH-adjusted P)",
+                  y = NULL, size = "Genes"), width = 10.5, height = max(4.5, 1.5 + nrow(top) * spacing))
+}
+
+# Reproduce CytoTRACE 0.3.1 scores for an unbatched count matrix, fast mode off.
+# Keep Census expression sparse and evaluate each gene over every retained cell.
+cytotrace_scores <- function(x) {
+  x <- Matrix::drop0(methods::as(x, "dgCMatrix"))
+  if (is.null(colnames(x)) || is.null(rownames(x)) || any(!is.finite(x@x)) || any(x@x < 0))
+    stop("CytoTRACE needs named, nonnegative expression values")
+  scores <- setNames(rep(NA_real_, ncol(x)), colnames(x))
+
+  # A nonconstant row either has both zeros and nonzeros, or is fully detected
+  # and has different measured values. Remove constant genes before ERCC.
+  detected <- Matrix::rowSums(x > 0)
+  constant <- detected == 0
+  for (i in which(detected == ncol(x))) constant[i] <- stats::var(x[i, ]) == 0
+  x <- x[!constant, , drop = FALSE]
+  if (!length(x@x)) stop("CytoTRACE: no variable genes")
+  if (max(x@x) < 50) x@x <- 2 ^ x@x - 1
+  x <- x[!grepl("ERCC-", rownames(x)), , drop = FALSE]
+  x <- x[, diff(x@p) > 10, drop = FALSE]
+  if (ncol(x) < 2) stop("CytoTRACE: fewer than two eligible cells")
+
+  # Transform each CSC column independently. Keep the two log transformations
+  # and their order so that the GCS and dispersion ranks use the same precision.
+  norm <- numeric(length(x@x))
+  counts <- integer(ncol(x))
+  for (j in seq_len(ncol(x))) {
+    pos <- seq.int(x@p[j] + 1L, x@p[j+1L])
+    values <- x@x[pos]
+    cpm <- log((values / sum(values)) * 1e6 + 1, 2)
+    counts[j] <- sum(cpm > 0)
+    linear <- 2 ^ cpm - 1
+    norm[pos] <- log(linear * counts[j] / sum(linear) + 1, 2)
   }
+  x@x <- norm
+  rm(norm)
+
+  by_gene <- function(index, fun) {
+    ans <- numeric(length(index))
+    for (start in seq.int(1L, length(index), by = 128L)) {
+      rows <- start:min(length(index), start+127L)
+      block <- as.matrix(x[index[rows], , drop = FALSE])
+      ans[rows] <- apply(block, 1, fun)
+    }
+    ans
+  }
+  variable <- function() {
+    genes <- which(Matrix::rowSums(x > 0) >= .05 * ncol(x))
+    if (length(genes) < 2) stop("CytoTRACE: insufficient expressed genes")
+    d <- by_gene(genes, function(v) stats::var(v) / mean(v))
+    genes[d >= tail(sort(d), 1000L)[1]]
+  }
+  genes <- variable()
+  keep <- Matrix::colSums(x[genes, , drop = FALSE]) > 0
+  if (!all(keep)) {
+    x <- x[, keep, drop = FALSE]
+    counts <- counts[keep]
+    genes <- variable()
+  }
+  message("CytoTRACE: computing the gene-count signature on ", ncol(x), " cells")
+  affinity <- by_gene(seq_len(nrow(x)), function(v) ccaPP::corPearson(v, counts))
+  names(affinity) <- rownames(x)
+  selected <- rownames(x) %in% names(rev(sort(affinity))[1:200])
+  signature <- apply(as.matrix(x[selected, , drop = FALSE]), 2, mean)
+  markers <- as.matrix(x[genes, , drop = FALSE])
+  rm(x, by_gene, variable)
+  invisible(gc())
+
+  # HiClimR::fastCor with nSplit=1, optBLAS=FALSE uses cor() after checking
+  # columns for zero variance. Do not retain a second full similarity matrix.
+  if (any(apply(markers, 2, stats::var) == 0)) stop("Zero-variance cell in CytoTRACE similarity matrix")
+  similarity <- stats::cor(markers)
+  rm(markers)
+  cutoff <- mean(similarity)
+  diag(similarity) <- 0
+  for (j in seq_len(ncol(similarity))) {
+    column <- similarity[, j]
+    column[column < 0 | column <= cutoff] <- 0
+    similarity[, j] <- column
+  }
+  denominator <- rowSums(similarity)
+  denominator[denominator == 0] <- 1
+  similarity <- similarity / denominator
+  invisible(gc())
+  message("CytoTRACE: full NNLS and diffusion")
+  fit <- nnls::nnls(similarity, signature)
+  if (fit$mode != 1L) stop("CytoTRACE NNLS did not converge")
+  base <- fit$fitted
+  current <- base
+  for (i in seq_len(10000L)) {
+    previous <- current
+    current <- .9 * (similarity %*% previous) + (1 - .9) * base
+    if (mean(abs(current - previous)) <= 1e-6) break
+  }
+  ranks <- rank(current)
+  scores[names(signature)] <- (ranks - min(ranks)) / (max(ranks) - min(ranks))
+  scores
 }
 
 cytotrace <- function(x, meta, tr) {
   x <- x[Matrix::rowSums(x) > 0, , drop = FALSE]
   if (nrow(x) < 200L || ncol(x) < 50L) skip("CytoTRACE needs >=200 genes and >=50 cells")
-  ct <- CytoTRACE::CytoTRACE(as.matrix(x), ncores = 1, enableFast = TRUE)
-  score <- ct$CytoTRACE[meta$cell]
+  # The stock package materializes multiple dense genes-by-cells copies.
+  # Use score-only sparse transforms above a 2 GiB allocation estimate.
+  dense_bytes <- 8 * 8 * nrow(x) * ncol(x)
+  if (dense_bytes > 2 * 1024^3) {
+    score <- cytotrace_scores(x)[meta$cell]
+    implementation <- "CytoTRACE 0.3.1 score algorithm, sparse implementation, full NNLS without subsampling."
+  } else {
+    ct <- CytoTRACE::CytoTRACE(as.matrix(x), ncores = 1, enableFast = FALSE)
+    score <- ct$CytoTRACE[meta$cell]
+    implementation <- "CytoTRACE package, enableFast=FALSE."
+  }
   if (!any(is.finite(score))) stop("CytoTRACE did not return valid scores for these cells")
   df <- meta[, c("cell", "sample", "donor", "group")]
   df$CytoTRACE <- unname(score)
   df$Pseudotime <- if (!is.null(tr)) tr$pd[df$cell, "Pseudotime"] else NA_real_
   store("cytotrace", df)
   log_step("CytoTRACE", "completed", paste(sum(is.finite(score)),
-    "relative potency scores. Higher values denote predicted lower differentiation. Scores did not determine the trajectory root."))
+    "relative potency scores from", ncol(x), "input cells.", implementation,
+    "Higher values denote predicted lower differentiation. Scores did not determine the trajectory root."))
   if (!is.null(tr)) {
     figure("cytotrace", ggplot2::ggplot(df, ggplot2::aes(x = Pseudotime, y = CytoTRACE, color = group)) +
       ggplot2::geom_point(alpha = 0.65, size = 1.15) +
@@ -582,50 +795,49 @@ gene_switches <- function(x, tr) {
 
 trajectory_stages <- function(x, meta) {
   set.seed(2026L)
-  # DDRTree uses dense cell-pair distances. Balance the cap by sample,
-  # including any supplied anchor in its original sample's allocation.
-  if (nrow(meta) > 1200L) {
-    bins <- split(seq_len(nrow(meta)), meta$sample)
-    if (length(bins) > 1200L) skip("More than 1200 samples, increase the trajectory memory budget")
-    draws <- lapply(bins, function(ix) {
-      indices <- ix[sample.int(length(ix))]
-      indices[order(meta$cell[indices] != root)]
-    })
-    allocation <- data.frame(index = unlist(draws, use.names = FALSE),
-                             round = sequence(lengths(draws)))
-    use <- head(allocation$index[order(allocation$round)], 1200L)
-    x <- x[, use, drop = FALSE]
-    meta <- meta[use, , drop = FALSE]
-    log_step("Trajectory sampling", "completed",
-             "Up to 1200 cells sampled in rounds across samples, seed 2026. Network uses the full eligible population.")
+  # Full populations only. If the estimated dense allocations exceed a
+  # configured budget, report the unmet requirement rather than downsampling.
+  max_mb <- as.numeric(Sys.getenv("SC_TRAJECTORY_MB", "8192"))
+  expressed <- sum(Matrix::rowSums(x) > 0)
+  estimate <- (128 * ncol(x)^2 + 32 * expressed * ncol(x)) / 1024^2
+  if (is.finite(max_mb) && estimate > max_mb) {
+    skip(sprintf("Full %d-cell trajectory needs an estimated %.0f MiB (budget %.0f MiB). Increase SC_TRAJECTORY_MB on a larger worker.", ncol(x), estimate, max_mb))
   }
   tr <- stage("Monocle 2", c("monocle", "BiocGenerics", "Biobase", "VGAM", "DDRTree"),
               function() trajectory(x, meta))
   beam <- stage("BEAM", character(), function() beam_test(tr))
   if (!is.null(tr)) {
     genes <- head(if (length(beam)) beam else tr$ordering, 4L)
-    note <- if (length(beam)) "Ranked by BEAM" else "Ranked by dispersion ratio"
+    note <- if (length(beam)) "Ranked by BEAM" else "Ordering genes"
     figure("trajectory_genes",
       monocle::plot_genes_in_pseudotime(tr$cds[genes, ], color_by = "group", ncol = 2L) +
         ggplot2::labs(title = "Expression across pseudotime",
                       subtitle = paste(note, "|", tr$pd$direction[1])), height = 7)
   }
-  if (plan == 3) {
-    if (is.null(tr) || !tr$directed) {
-      log_step("GeneSwitches", "skipped", "Requires a user-oriented trajectory")
-    } else stage("GeneSwitches", c("GeneSwitches", "SingleCellExperiment", "fastglm"),
-                 function() gene_switches(x, tr))
+  if (!is.null(tr) && !tr$directed) tr$cds <- NULL
+  invisible(gc())
+  if (cyto_mode == "defer") {
+    log_step("CytoTRACE", "deferred", "Full-cell inference queued in a separate R process")
+  } else {
+    set.seed(2026L)
+    stage("CytoTRACE", "CytoTRACE", function() cytotrace(x, meta, tr))
   }
-  stage("CytoTRACE", "CytoTRACE", function() cytotrace(x, meta, tr))
+  if (!is.null(tr) && tr$directed) tr else NULL
 }
 
-network_stages <- function(x, meta) {
+switch_stage <- function(x, tr) {
+  if (is.null(tr) || !tr$directed) {
+    log_step("GeneSwitches", "skipped", "Requires a user-oriented trajectory")
+  } else stage("GeneSwitches", c("GeneSwitches", "SingleCellExperiment", "fastglm"),
+               function() gene_switches(x, tr))
+}
+
+network_stages <- function(x, meta, pooled) {
   run_network <- function(label, tag, use) {
     set.seed(2026L)
     stage(paste("hdWGCNA", label), c("Seurat", "SeuratObject", "WGCNA", "hdWGCNA"),
           function() network(x[, use, drop = FALSE], meta[use, , drop = FALSE], label, tag))
   }
-  pooled <- run_network("all", "all", seq_len(nrow(meta)))
   stage("Module associations", character(), function() network_traits(pooled))
   nets <- list(pooled)
   if (plan == 2) {
@@ -644,20 +856,96 @@ network_stages <- function(x, meta) {
   if (plan == 2) stage("Module preservation", "WGCNA", function() preservation(a, b))
 }
 
+# Stream the internal Matrix Market file so unrelated populations never
+# need to coexist in a dense or triplet copy of the complete cohort.
+read_lineage <- function(path, n_genes, n_cells, use) {
+  handle <- file(path, "rt")
+  on.exit(close(handle))
+  header <- readLines(handle, n=1L)
+  stopifnot(grepl("^%%MatrixMarket matrix coordinate (real|integer) general", header))
+  while (startsWith(header, "%")) header <- readLines(handle, n=1L)
+  shape <- scan(text=header, what=integer(), quiet=TRUE)
+  stopifnot(length(shape)==3L, shape[1]==n_genes, shape[2]==n_cells)
+  columns <- integer(n_cells)
+  columns[use] <- seq_along(use)
+  parts <- list()
+  remaining <- shape[3]
+  while (remaining > 0L) {
+    part <- scan(handle, what=list(integer(), integer(), numeric()),
+                 nmax=min(remaining, 1000000L), quiet=TRUE)
+    i <- part[[1]]
+    j <- part[[2]]
+    values <- part[[3]]
+    stopifnot(length(values)>0L, all(is.finite(values)), all(values>=0),
+              min(i)>=1L, min(j)>=1L, max(i)<=n_genes, max(j)<=n_cells)
+    if (count_kind == "integer" && any(values != round(values))) {
+      stop("Non-integer observations found in integer counts")
+    }
+    selected <- columns[j] > 0L
+    if (any(selected)) parts[[length(parts)+1L]] <- list(
+      i=i[selected], j=columns[j[selected]], x=values[selected])
+    remaining <- remaining - length(values)
+  }
+  if (!length(parts)) skip("Selected cells have no observed expression")
+  combine <- function(key) unlist(lapply(parts, "[[", key), use.names=FALSE)
+  Matrix::sparseMatrix(i=combine("i"), j=combine("j"), x=combine("x"),
+    dims=c(n_genes, length(use)))
+}
+
+separate_cytotrace <- function(x, meta) {
+  folders <- if (shared) file.path(dirname(input), paste0("plan", 1:3)) else input
+  previous <- lapply(folders, function(folder) {
+    log <- read.delim(file.path(folder, "advanced_status.tsv"), colClasses="character", quote="")
+    if (!any(log$step == "Advanced input" & log$status == "completed")) {
+      stop("CytoTRACE recovery requires an existing analysis in ", folder)
+    }
+    log
+  })
+  trajectory_file <- file.path(folders[1], "trajectory.tsv")
+  tr <- NULL
+  if (file.exists(trajectory_file)) {
+    pd <- read.delim(trajectory_file, colClasses="character", quote="", check.names=FALSE)
+    for (field in c("cell", "sample", "donor", "group", "cell_type")) {
+      if (!identical(pd[[field]], meta[[field]])) stop("Trajectory metadata mismatch: ", field)
+    }
+    pd$Pseudotime <- as.numeric(pd$Pseudotime)
+    rownames(pd) <- pd$cell
+    tr <- list(pd=pd)
+  }
+  set.seed(2026L)
+  stage("CytoTRACE", "CytoTRACE", function() cytotrace(x, meta, tr))
+  produced <- list.files(out, pattern="^cytotrace[.]", full.names=TRUE)
+  steps <- c("CytoTRACE", "Figure cytotrace")
+  current <- audit[audit$step %in% steps, , drop=FALSE]
+  for (i in seq_along(folders)) {
+    folder <- folders[i]
+    if (length(produced) && !all(file.copy(produced, folder, overwrite=TRUE))) {
+      stop("Unable to export CytoTRACE to ", folder)
+    }
+    log <- previous[[i]]
+    updated <- rbind(log[!log$step %in% steps, , drop=FALSE], current)
+    store("advanced_status", updated, directory=folder)
+  }
+  if (!any(current$status == "completed")) {
+    message(paste(current$detail, collapse=" | "))
+  }
+}
+
 run_advanced <- function() {
   set.seed(2026L)
   if (!plan %in% 1:3 || reference == comparison || !nzchar(focus)) {
     stop("Supply plan 1, 2 or 3, two distinct group labels, and one cell type")
   }
-  if (plan == 2 && "all" %in% c(reference, comparison)) {
+  if ((plan == 2 || shared) && "all" %in% c(reference, comparison)) {
     stop("Use group labels other than 'all' for separate networks")
   }
-  meta <- read.delim(file.path(out, "cells.tsv"), quote = "", fileEncoding = "UTF-8",
+  meta <- read.delim(file.path(input, "cells.tsv"), quote = "", fileEncoding = "UTF-8",
                      colClasses = "character", check.names = FALSE, na.strings = "")
   required <- c("cell", "sample", "donor", "group", "cell_type")
   if (!all(required %in% names(meta)) || anyNA(meta[required]) || anyDuplicated(meta$cell)) {
     stop("Missing/duplicate cell IDs or incomplete sample, donor, group, cell_type fields")
   }
+  if ("count_kind" %in% names(meta) && all(meta$count_kind == "rsem_expected")) count_kind <<- "rsem_expected"
   if (!"clinical" %in% names(meta)) meta$clinical <- NA_real_
   meta$clinical <- suppressWarnings(as.numeric(meta$clinical))
   samples <- unique(meta[c("sample", "donor", "group")])
@@ -666,32 +954,61 @@ run_advanced <- function() {
   if (anyDuplicated(clinical$sample)) stop("Each sample must have at most one clinical value")
   meta$clinical <- clinical$clinical[match(meta$sample, clinical$sample)]
   rownames(meta) <- meta$cell
-  genes <- readLines(file.path(out, "genes.tsv"), encoding = "UTF-8")
-  x <- methods::as(Matrix::readMM(file.path(out, "counts.mtx")), "CsparseMatrix")
-  if (ncol(x) != nrow(meta) || nrow(x) != length(genes) || anyDuplicated(genes) ||
-      any(!nzchar(genes)) || any(!is.finite(x@x)) || any(x@x < 0 | x@x != round(x@x))) {
-    stop("Expected raw integer counts, unique gene names and aligned metadata")
-  }
+  genes <- readLines(file.path(input, "genes.tsv"), encoding = "UTF-8")
+  if (anyDuplicated(genes) || any(!nzchar(genes))) stop("Require unique nonempty gene identifiers")
   use <- which(meta$cell_type == focus & meta$group %in% c(reference, comparison))
   if (!length(use)) skip("No post-QC cells for this population and contrast")
+  x <- read_lineage(file.path(input, "counts.mtx"), length(genes), nrow(meta), use)
   meta <- meta[use, , drop = FALSE]
-  x <- x[, use, drop = FALSE]
   dimnames(x) <- list(genes, meta$cell)
+  gsm_blocks <<- "gsm" %in% names(meta) && identical(meta$donor, meta$gsm)
+  if (cyto_mode == "only") return(separate_cytotrace(x, meta))
+  if (gsm_blocks) log_step("Sampling units", "warning",
+    "GSM identifiers provide the sampling blocks. Independence between individuals is unverified.")
   log_step("Advanced input", "completed",
-    sprintf("%s: %d cells in %d samples, %d donors, contrast %s minus %s, plan %d, seed 2026",
+    sprintf("%s: %d cells in %d samples, %d donors, contrast %s minus %s, plan %s, seed 2026",
             focus, nrow(meta), length(unique(meta$sample)), length(unique(meta$donor)),
-            comparison, reference, plan))
+            comparison, reference, if (shared) "1/2/3 shared" else plan))
   invisible(gc())
-  stage("Trajectory", character(), function() trajectory_stages(x, meta))
+  tr <- stage("Trajectory", character(), function() trajectory_stages(x, meta))
   invisible(gc())
-  stage("Co-expression", character(), function() network_stages(x, meta))
+  set.seed(2026L)
+  pooled <- stage("hdWGCNA all", c("Seurat", "SeuratObject", "WGCNA", "hdWGCNA"),
+                  function() network(x, meta, "all", "all"))
+  # Only cohort-level computations are shared. Each plan fits its own
+  # donor-trait tests and enrichment families, and receives its own audit.
+  common <- audit
+  if (shared) {
+    files <- list.files(out, full.names = TRUE)
+    for (id in 1:3) {
+      dest <- file.path(dirname(input), paste0("plan", id))
+      dir.create(dest, showWarnings = FALSE)
+      use <- if (id == 3) files else files[!startsWith(basename(files), "trajectory_clinical.")]
+      if (!all(file.copy(use, dest, overwrite = TRUE))) stop("Cannot write shared artifacts")
+    }
+  }
+  for (id in if (shared) c(1L, 3L, 2L) else plan) {
+    if (shared) {
+      out <<- file.path(dirname(input), paste0("plan", id))
+      plan <<- id
+      audit <<- common
+    }
+    if (id == 3) switch_stage(x, tr)
+    stage("Co-expression", character(), function() network_stages(x, meta, pooled))
+    invisible(gc())
+  }
 }
 
 if (sys.nframe() == 0L) {
   args <- commandArgs(trailingOnly = TRUE)
   if (length(args) < 6L) stop("Usage: advanced.R DIR PLAN REFERENCE TEST FOCUS ROOT [species]")
-  out <- normalizePath(args[1], mustWork = TRUE)
-  plan <- as.integer(args[2])
+  input <- normalizePath(args[1], mustWork = TRUE)
+  shared <- args[2] == "all"
+  isolated <- shared || cyto_mode == "only"
+  out <- if (isolated) tempfile("common_", tmpdir = tempdir()) else input
+  if (isolated) dir.create(out)
+  plan <- if (shared) 1L else as.integer(args[2])
+  count_kind <- if (length(args) >= 8) match.arg(args[8], c("integer", "rsem_expected")) else "integer"
   reference <- args[3]
   comparison <- args[4]
   focus <- args[5]
@@ -700,10 +1017,21 @@ if (sys.nframe() == 0L) {
   audit <- data.frame()
   setwd(tempdir())
   packages <- c("Matrix", "Seurat", "SeuratObject", "monocle", "DDRTree", "igraph", "VGAM",
-                "CytoTRACE", "GeneSwitches", "fastglm", "SingleCellExperiment", "hdWGCNA", "WGCNA")
+                "CytoTRACE", "ccaPP", "nnls", "GeneSwitches", "fastglm", "SingleCellExperiment", "hdWGCNA", "WGCNA")
   versions <- vapply(packages, function(p) tryCatch(as.character(packageVersion(p)),
                                                   error = function(e) "unavailable"), character(1))
   store("advanced_versions", data.frame(package = c("R", packages), version = c(as.character(getRversion()), versions)))
   stage("Advanced input", "Matrix", run_advanced)
-  if (!any(audit$status == "completed")) quit(status = 1L)
+  if (!any(audit$status == "completed")) {
+    if (cyto_mode == "only") {
+      message(paste(audit$detail, collapse=" | "))
+      quit(status=1L)
+    }
+    if (shared) for (id in 1:3) {
+      dest <- file.path(dirname(input), paste0("plan", id))
+      dir.create(dest, showWarnings = FALSE)
+      file.copy(file.path(out, "advanced_status.tsv"), dest, overwrite = TRUE)
+    }
+    quit(status = 1L)
+  }
 }

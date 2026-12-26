@@ -1,8 +1,9 @@
 'use strict';
-const originalColors=['#4b61b8','#d36347','#118880','#8863ab','#ce8b24','#2389c2','#c94d85','#6c9445','#505365','#8372d5','#e88481','#478a99','#987457','#398f65','#9b4d60'];
+const originalColors=['#4b61b8','#d36347','#118880','#8863ab','#ce8b24','#2389c2','#c94d85','#6c9445','#505365','#8372d5','#e88481','#478a99','#987457','#398f65','#9b4d60','#426c78','#b589af','#463b8e','#35817c','#683353','#8a6808','#425125'];
 const ink='#24364a', dim='#566777';
 function makePlot(canvas,key,title,options){
-  const colors=Paper.series(originalColors);
+  const colors=Paper.series(originalColors).slice();
+  if(colors.length<22)colors.push(...originalColors.slice(colors.length));
   const c=canvas.getContext('2d'), {color,group,rows,labels}=options;
   const w=1080,h=650;
   c.setTransform(2,0,0,2,0,0);
@@ -29,7 +30,45 @@ function makePlot(canvas,key,title,options){
     });
   }
   label(title,w/2,36,25,'center',ink,600);
-  if(liveKeys.includes(key)){
+  if(key==='qc'){
+    const samples=rows.slice().sort((a,b)=>labels.indexOf(a.group)-labels.indexOf(b.group)||
+      a.donor.localeCompare(b.donor,'en',{numeric:true}));
+    const step=895/samples.length;
+    const groups=['Retained','QC exclusions','Predicted doublets'];
+    const fills=[colors[0],colors[1],colors[2]];
+    if(!samples.some(r=>+r.doublets_removed))groups.pop();
+    groups.forEach((value,i)=>{
+      const x=540+(i-(groups.length-1)/2)*246-80;
+      c.fillStyle=fills[i];c.fillRect(x,73,16,16);
+      label(value,x+24,81,16);
+    });
+    for(let i=0;i<=4;i++){
+      const y=504-i*88;
+      line(100,y,995,y);label(i*25+'%',85,y,16,'right',dim);
+    }
+    samples.forEach((row,i)=>{
+      const x=100+step*(i+.5),width=Math.min(75,.72*step);
+      const n=+row.input,kept=+row.retained,doublets=Number(row.doublets_removed)||0;
+      let y=504;
+      [kept,n-kept-doublets,doublets].forEach((value,j)=>{
+        const size=n?352*value/n:0;
+        c.fillStyle=fills[j];c.fillRect(x-width/2,y-size,width,size);
+        y-=size;
+      });
+      if(step>30)label(kept.toLocaleString('en-US'),x,131,15,'center',ink,600,step-4);
+      if(step>16){
+        c.save();c.translate(x,516);c.rotate(-Math.PI/3);
+        label(row.donor||row.sample,0,0,14,'right',dim,400,80);c.restore();
+      }
+    });
+    let start=0;
+    for(const group of labels){
+      const size=samples.filter(r=>r.group===group).length*step;
+      line(102+start,597,98+start+size,597,ink);
+      label(group,100+start+size/2,618,17,'center',ink,600,Math.max(20,size-6));
+      start+=size;
+    }
+  }else if(liveKeys.includes(key)){
     const list=rows.slice(0,12),max=Math.max(.001,...list.map(r=>Math.abs(r.value)));
     const step=480/list.length;
     line(640,78,640,568,dim);
@@ -75,7 +114,7 @@ function makePlot(canvas,key,title,options){
     legend(shown,787,Math.max(90,330-(shown.length-1)*18),480);
     if(shown.length<values.length)label('+'+(values.length-shown.length)+' labels in table',790,598,16);
   }else if(key==='composition'){
-    const values=[...new Set(rows.map(r=>r.cell_type))].sort();
+    const values=[...new Set(rows.map(r=>r.cell_type))].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
     const samples=[...new Set(rows.map(r=>r.sample))].sort((a,b)=>{
       const A=rows.find(r=>r.sample===a),B=rows.find(r=>r.sample===b);
       return labels.indexOf(A.group)-labels.indexOf(B.group)||A.donor.localeCompare(B.donor);
@@ -110,6 +149,7 @@ function makePlot(canvas,key,title,options){
       label(g,92+(start+i)*dx/2,625,17,'center',ink,600,Math.max(20,(i-start)*dx-4));
     }
     legend(values.slice(0,22),790,110,462);
+    if(values.length>22)label('+'+(values.length-22)+' labels in table',790,598,16);
   }else if(key==='de'){
     const points=rows.filter(r=>r.cell_type===group&&valid(r.padj)&&valid(r.log2FC));
     if(!points.length){label('Insufficient eligible pseudobulks',540,325,24,'center');return}
@@ -142,7 +182,18 @@ function makePlot(canvas,key,title,options){
     const annotated=!!rows[0]?.cell_type;
     const rowKey=annotated?'cell_type':'cluster';
     const types=[...new Set(rows.map(r=>r[rowKey]))];
-    const genes=[...new Set(rows.map(r=>r.gene))].slice(0,38);
+    const allGenes=[...new Set(rows.map(r=>r.gene))];
+    // For large panels prioritize one specific marker per cluster before filling
+    // extra columns, so a late cluster is represented even on a crowded plot.
+    const firstByCluster=new Set();
+    if(allGenes.length>60){
+      for(const type of types){
+        const best=rows.filter(r=>r[rowKey]===type).sort((a,b)=>+b.mean-a.mean)
+          .find(r=>!firstByCluster.has(r.gene));
+        if(best)firstByCluster.add(best.gene);
+      }
+    }
+    const genes=[...new Set([...firstByCluster,...allGenes])].slice(0,60);
     const left=annotated?222:91, dx=(1048-left)/genes.length,dy=392/types.length;
     const peak=new Map();
     for(const row of rows)peak.set(row.gene,Math.max(peak.get(row.gene)||1e-8,+row.mean));

@@ -1,9 +1,11 @@
 'use strict';
 const form = el('jobForm'), fields = form.elements;
-const codeFiles = ['core.py','run.py','example.py','regulation.py','requirements.txt','requirements-scenic.txt',
+const codeFiles = ['core.py','run.py','cohort.py','server.py','publish_results.py','formats.py','geo_input.py','markers.py','cistarget.py',
+  'cm0.txt','cm1.txt','cm2.txt','cm3.txt','example.py','regulation.py','requirements.txt','requirements-scenic.txt',
   'communication.R','clinical.R','advanced.R','annotate.R','cleanup.R','setup.R','README.md','workbench.ipynb'];
-const mtxName = /^(matrix\.mtx|barcodes\.tsv|features\.tsv|genes\.tsv)(\.gz)?$/;
-const resourceName = /^(marker_genes\.txt|cellmarker\.tsv|reference\.tsv|labels\.txt|allTFs\.txt|motifs\.tbl|gene_order\.tsv|normal_types\.txt|go_bp\.gmt|kegg\.gmt|.+\.genes_vs_motifs\.rankings\.feather)$/;
+const matrixSuffix = /\.(h5ad|h5|hdf5|rds|tsv|csv)(\.gz)?$/i;
+const mtxName = /^(matrix\.mtx|barcodes\.tsv|features\.tsv|genes\.tsv)(\.gz)?$/i;
+const resourceName = /^(author_markers\.tsv|marker_genes\.txt|cellmarker\.tsv|reference\.tsv|labels\.txt|allTFs\.txt|motifs\.tbl|gene_order\.tsv|normal_types\.txt|go_bp\.gmt|kegg\.gmt|.+\.genes_vs_motifs\.rankings\.feather)$/;
 const jobMessage = message => el('jobStatus').textContent = message;
 function sampleSheet(){
   let s='cell\tsample\tdonor\tgroup\tcell_type\tlibrary\tclinical\n';
@@ -19,6 +21,16 @@ el('newJob').onclick=()=>{
   el('job').showModal();
 };
 el('close').onclick=()=>el('job').close();
+fields.count_kind.onchange=()=>{
+  const expected=fields.count_kind.value==='rsem_expected';
+  if(expected){
+    fields.doublets.value='none';
+    if(fields.max_counts.value==='50000')fields.max_counts.value='2147483647';
+  }else if(fields.max_counts.value==='2147483647'){
+    fields.max_counts.value='50000';
+  }
+  jobMessage(expected?'RSEM 期望计数保留小数，已跳过双细胞检测。请按测序深度核对 counts 上限。':'');
+};
 el('inputMode').onchange=()=>{
   const example=el('inputMode').value==='example';
   el('own').disabled=el('own').hidden=example;
@@ -64,7 +76,7 @@ async function downloadCode(event){
   const zip=new JSZip();
   try{
     await Promise.all(codeFiles.map(async file=>{
-      const response=await fetch('sc/'+file);
+      const response=await fetch('sc/'+file,{cache:'no-cache'});
       if(!response.ok)throw Error('读取代码失败 '+file);
       zip.file('sc/'+file,await response.blob());
     }));
@@ -84,7 +96,7 @@ form.onsubmit=async event=>{
     }
     cfg.plan=Number(cfg.plan);
     if(cfg.min_counts>cfg.max_counts)throw Error('最少 counts 不能超过最多 counts。');
-    if(example)Object.assign(cfg,{name:'GSE96583',species:'human',tissue:'PBMC',reference:'CTRL',test:'STIM',doublets:'none'});
+    if(example)Object.assign(cfg,{name:'GSE96583',species:'human',tissue:'PBMC',reference:'CTRL',test:'STIM',doublets:'none',count_kind:'integer'});
     const zip=new JSZip();
     let bytes=0;
     function put(path,file){
@@ -97,18 +109,21 @@ form.onsubmit=async event=>{
       await inspectMetadata();
       if(cfg.reference===cfg.test||!cfg.reference||!cfg.test) throw Error('请设置两个不同的组名。');
       const files=[...el('matrix').files], meta=el('meta').files[0];
-      if(files.length===1&&/\.(h5ad|tsv|tsv\.gz)$/i.test(files[0].name)){
-        const suffix=files[0].name.match(/\.(h5ad|tsv|tsv\.gz)$/i)[0].toLowerCase();
-        put('counts'+suffix,files[0]);
+      if(cfg.count_kind==='rsem_expected'&&(cfg.doublets!=='none'||el('soup').files.length))
+        throw Error('RSEM 期望计数请跳过双细胞过滤并移除 SoupX 输入。');
+      if(cfg.doublets==='scrublet'&&el('soup').files.length)
+        throw Error('使用 SoupX 时，请选择 scDblFinder、DoubletFinder 或跳过双细胞过滤。');
+      if(files.length===1&&matrixSuffix.test(files[0].name)){
+        put('counts'+files[0].name.match(matrixSuffix)[0].toLowerCase(),files[0]);
       }else{
-        const names=files.map(f=>f.name.replace(/\.gz$/,''));
+        const names=files.map(f=>f.name.toLowerCase().replace(/\.gz$/,''));
         if(files.length!==3||!names.includes('matrix.mtx')||!names.includes('barcodes.tsv')||
-           !names.some(n=>['features.tsv','genes.tsv'].includes(n)))throw Error('请提供一个 h5ad、计数 TSV 或三个完整的 10x 文件。');
-        for(const f of files)put(f.name,f);
+           !names.some(n=>['features.tsv','genes.tsv'].includes(n)))throw Error('请提供 H5、H5AD、RDS、TSV、CSV 或配套的三个 10x MTX 文件。');
+        for(const f of files)put(f.name.toLowerCase(),f);
       }
       if(meta)put('meta.tsv',meta);
-      else if(!zip.file('counts.h5ad'))throw Error('请提供细胞表。');
-      cfg.name=files.length===1?files[0].name.replace(/\.(h5ad|tsv|tsv\.gz)$/i,''):'10x';
+      else if(files.length!==1||!/\.(h5ad|rds)(\.gz)?$/i.test(files[0].name))throw Error('请提供细胞表。');
+      cfg.name=files.length===1?files[0].name.replace(matrixSuffix,''):'10x';
       for(const f of el('soup').files){
         if(mtxName.test(f.name))put('soup/'+f.webkitRelativePath.split('/').slice(1).join('/'),f);
       }

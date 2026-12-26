@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -32,19 +33,19 @@ def attach_annotations(out, config):
         return 'Supplied cell-type labels retained, see annotation.tsv for cluster review.'
     labels = pd.read_table(out/'annotation.tsv', dtype=str, keep_default_na=False).set_index('cluster')
     mapping = labels.candidate[labels.candidate.ne('')]
-    if not len(mapping):
+    if not len(mapping) and pd.read_table(out/'de_audit.tsv').shape[0]:
         return 'No confident proxy labels. Results use cluster IDs.'
     obj = ad.read_h5ad(out/'cells.h5ad')
     new = obj.obs.cluster.astype(str).map(mapping)
     obj.obs['cell_type'] = new.fillna(obj.obs.cell_type.astype(str))
-    params = SimpleNamespace(reference=config['reference'], test=config['test'], cpus=1, min_cells=20, seed=2026)
+    params = SimpleNamespace(reference=config['reference'], test=config['test'], cpus=1, min_cells=int(config.get('min_cells',20)), seed=2026)
     proportions, tests = composition(obj.obs, params.reference, params.test)
     de, audit = differential(obj.layers['counts'], obj.obs, obj.var_names, params)
     records = pd.read_table(out/'cells.tsv', dtype=str, keep_default_na=False)
     if not np.array_equal(records.cell, obj.obs_names):
         raise ValueError('Cell order changed.')
     records['cell_type'] = obj.obs.cell_type.to_numpy()
-    info['cell_type'] = 'provisional'
+    info['cell_type'] = 'provisional' if len(mapping) else 'cluster only'
     info['annotation'] = 'Cluster proposals from CellMarker scores or pruned SingleR. Manual review required.'
     stage = out/'reviewed'
     stage.mkdir()
@@ -67,7 +68,47 @@ def package(out):
                 archive.write(path,path.name)
 
 
-def run(job, out, no_r=False, core_r=False):
+def stage_input(src, cfg, work):
+    """Resolve the count layer once. Keep intermediate conversions out of the input directory."""
+    meta = src/'meta.tsv' if (src/'meta.tsv').is_file() else None
+    if (src/'counts.h5ad').is_file() and (src/'source.json').is_file():
+        # A GEO importer has already selected, validated and aligned this matrix.
+        return src/'counts.h5ad', meta
+    kinds = ('h5ad', 'h5', 'hdf5', 'rds', 'tsv', 'csv', 'mtx')
+    names = ['counts.' + kind for kind in kinds] + ['matrix.mtx']
+    files = [src/(name+suffix) for name in names for suffix in ('', '.gz')
+             if (src/(name+suffix)).is_file()]
+    if len(files) != 1:
+        raise ValueError('Provide exactly one counts file (CSV, TSV, H5, H5AD, RDS or 10x MTX).')
+    file = files[0]
+    expected = cfg.get('count_kind') == 'rsem_expected'
+    if file.name.removesuffix('.gz').endswith(('.tsv', '.csv')):
+        from geo_input import matrix_text
+        data = matrix_text(file, expected)
+    else:
+        from formats import read_matrix
+        data = read_matrix(file)
+    if meta:
+        sheet = pd.read_table(meta, dtype=str, keep_default_na=False).set_index('cell')
+        if not sheet.index.is_unique or set(sheet.index) != set(data.obs_names):
+            raise ValueError('Metadata must contain one entry per matrix barcode.')
+        sheet = sheet.loc[data.obs_names]
+        for column in ('cell_type', 'library', 'batch', 'clinical', 'raw_barcode'):
+            if column not in sheet and column in data.obs:
+                sheet[column] = data.obs[column]
+        data.obs = sheet
+    if not {'sample','donor','group'}.issubset(data.obs):
+        raise ValueError('Supply meta.tsv or include sample, donor and group in the matrix metadata.')
+    if expected and (cfg.get('doublets','none') != 'none' or (src/'soup').is_dir()):
+        raise ValueError('RSEM expected counts are incompatible with droplet doublet filtering and SoupX.')
+    data.obs['count_kind'] = 'rsem_expected' if expected else 'integer'
+    data.obs.index.name = 'cell'
+    converted = work/'counts.h5ad'
+    data.write_h5ad(converted)
+    return converted, None
+
+
+def run(job, out, no_r=False, core_r=False, shared=False):
     cfg = json.loads((job/'config.json').read_text(encoding='utf-8-sig'))
     ref, test = cfg['reference'], cfg['test']
     plan = int(cfg['plan'])
@@ -101,31 +142,45 @@ def run(job, out, no_r=False, core_r=False):
             raise ValueError('The example is human CTRL vs STIM.')
         src = out/'source'
         execute('GEO', [sys.executable,HERE/'example.py','--out',src,'--cache',job/'geo_cache'], True)
-        shutil.copyfile(src/'source.json',out/'source.json')
         cfg.update(doublets='none',tissue='PBMC',name='GSE96583')
         tissue = 'PBMC'
     else:
         src = job
-    mat = next((src/f for f in ('counts.h5ad','counts.tsv.gz','counts.tsv','matrix.mtx','matrix.mtx.gz','counts.mtx','counts.mtx.gz')
-                if (src/f).is_file()),None)
-    if mat is None:
-        raise ValueError('Missing counts.h5ad, counts.tsv[.gz] or 10x matrix.mtx[.gz].')
-    if no_r and (cfg.get('doublets','none')!='none' or (job/'soup').is_dir()):
+    if (src/'source.json').is_file():
+        shutil.copyfile(src/'source.json', out/'source.json')
+        source = json.loads((src/'source.json').read_text())
+        if source.get('count_kind'):
+            cfg['count_kind'] = source['count_kind']
+    if no_r and (cfg.get('doublets','none') not in ('none','scrublet') or (job/'soup').is_dir()):
         raise ValueError('Doublet removal and SoupX require R. Use the core or advanced R setup.')
-    command = [sys.executable,HERE/'core.py','--out',out,'--counts',mat,'--reference',ref,'--test',test]
-    if (src/'meta.tsv').exists():
-        command.extend(['--meta',src/'meta.tsv'])
-    for key in ('min_genes','max_mito','min_counts','max_counts','hvg','pcs','resolution','harmonize','doublets','doublet_rate','pk'):
+    command = [sys.executable,HERE/'core.py','--out',out,'--reference',ref,'--test',test]
+    if shared:
+        command.append('--defer-clusters')
+    for key in ('min_cells','min_genes','max_mito','min_counts','max_counts','hvg','pcs','resolution','harmonize','doublets','doublet_rate','pk'):
         if key in cfg:
             command.extend(['--'+key.replace('_','-'),cfg[key]])
     if (res/'marker_genes.txt').exists():
         command.extend(['--marker-genes',res/'marker_genes.txt'])
     if (job/'soup').is_dir():
         command.extend(['--soup',job/'soup'])
-    execute('Scanpy / PyDESeq2',command,True)
+    with tempfile.TemporaryDirectory(dir=out, prefix='.input-') as tmp:
+        mat, meta = stage_input(src, cfg, Path(tmp))
+        command.extend(['--counts', mat])
+        if meta:
+            command.extend(['--meta', meta])
+        execute('Scanpy / PyDESeq2',command,True)
+    if shared:
+        return
     with_r = not no_r and bool(shutil.which('Rscript'))
     if with_r:
-        execute('Annotation', ['Rscript',HERE/'annotate.R',out,res,species,tissue,cfg.get('disease','')])
+        from markers import prepare_scores
+        with tempfile.TemporaryDirectory(dir=out, prefix='.annotation-') as tmp:
+            panel = Path(tmp)
+            for name in ('author_markers.tsv', 'cellmarker.tsv', 'reference.tsv', 'labels.txt'):
+                if (res/name).is_file():
+                    (panel/name).symlink_to((res/name).resolve())
+            prepare_scores(out, panel, cfg)
+            execute('Annotation', ['Rscript',HERE/'annotate.R',out,panel,species,tissue,cfg.get('disease','')])
         if (out/'annotation.tsv').exists():
             try:
                 record('Label review','completed',attach_annotations(out,cfg))
@@ -158,7 +213,7 @@ def run(job, out, no_r=False, core_r=False):
                         record(name,'unavailable',str(err))
                 if path.exists():
                     shutil.copyfile(path, out/name)
-            execute('Lineage and network',['Rscript',HERE/'advanced.R',out,plan,ref,test,focus,cfg.get('root',''),species])
+            execute('Lineage and network',['Rscript',HERE/'advanced.R',out,plan,ref,test,focus,cfg.get('root',''),species,cfg.get('count_kind','integer')])
         if plan>=2:
             execute('CellChat',['Rscript',HERE/'communication.R',out,ref,test,species])
     scenic = os.environ.get('SCENIC_PYTHON',sys.executable)

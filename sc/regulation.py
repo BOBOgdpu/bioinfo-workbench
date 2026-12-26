@@ -1,8 +1,11 @@
 """pySCENIC consensus inference and evidence integration for one two-group run."""
 import argparse
+import hashlib
+import json
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 import os
+import shutil
 
 import numpy as np
 import pandas as pd
@@ -62,8 +65,10 @@ def expression(folder, cells):
         genes = data.var_names
     if counts.shape != (len(cells), len(genes)) or not genes.is_unique:
         raise ValueError('Expected genes × cells counts aligned to unique genes.tsv and cells.tsv IDs')
-    if not np.isfinite(counts.data).all() or (counts.data < 0).any() or (counts.data % 1).any():
-        raise ValueError('Expected finite nonnegative integer counts')
+    audit = folder / 'core.json'
+    expected = audit.exists() and json.loads(audit.read_text()).get('count_kind') == 'rsem_expected'
+    if not np.isfinite(counts.data).all() or (counts.data < 0).any() or (not expected and (counts.data % 1).any()):
+        raise ValueError('Expected finite nonnegative counts in the declared input scale')
     depth = np.asarray(counts.sum(axis=1)).ravel()
     if (depth == 0).any():
         raise ValueError('Remove zero-depth cells before SCENIC')
@@ -74,10 +79,82 @@ def expression(folder, cells):
     return pd.DataFrame(x[:, variable], columns=genes[keep][variable], index=cells.index)
 
 
-def infer(folder, resource, x):
+def checkpoint_directory(x, factors, params):
+    location = os.environ.get('SCENIC_CACHE')
+    if not location:
+        return None
+    # Invalidate partial fits when the matrix, feature order, TFs or fitter change.
+    versions = {name: version(name) for name in ('arboreto', 'scikit-learn', 'numpy')}
+    settings = [list(x.index), list(x.columns), list(factors), params, versions, SEED, RUNS]
+    digest = hashlib.sha256(json.dumps(settings, sort_keys=True).encode())
+    for i in range(0, len(x), 256):
+        digest.update(np.ascontiguousarray(x.iloc[i:i + 256]).view(np.uint8))
+    cache = Path(location) / digest.hexdigest()
+    cache.mkdir(parents=True, exist_ok=True)
+    return cache
+
+
+def fit_consensus(folder, x, factors, workers):
     from arboreto.core import SGBM_KWARGS, infer_partial_network
-    from ctxcore.rnkdb import FeatherRankingDatabase
     from joblib import Parallel, delayed
+
+    cache = checkpoint_directory(x, factors, SGBM_KWARGS)
+    hits = np.zeros((len(factors), x.shape[1]), dtype=np.uint8)
+    weights = np.zeros(hits.shape, dtype=np.float64)
+    totals = np.zeros((RUNS, 2), dtype=np.int64)
+    tf_data = x[factors].to_numpy()
+    names = list(factors)
+    audit = {begin: [] for begin in range(0, x.shape[1], 256)}
+    if cache:
+        for begin in audit:
+            path = cache / f'{begin}.npz'
+            if path.is_file():
+                with np.load(path, allow_pickle=False) as state:
+                    block = slice(begin, begin + 256)
+                    hits[:, block] = state['hits']
+                    weights[:, block] = state['weights']
+                    completed = state['audit']
+                    totals[:len(completed)] += completed
+                    audit[begin] = completed.tolist()
+    with Parallel(n_jobs=workers) as pool:
+        for i in range(RUNS):
+            for begin in audit:
+                block = slice(begin, begin + 256)
+                if i < len(audit[begin]):
+                    continue
+                parts = pool(delayed(infer_partial_network)(
+                    'GBM', SGBM_KWARGS, tf_data, names, gene, x[gene].to_numpy(), seed=SEED+i
+                ) for gene in x.columns[block])
+                edges = pd.concat(parts, ignore_index=True)
+                edges = edges[edges.importance > 0].drop_duplicates(['TF', 'target'])
+                coords = factors.get_indexer(edges.TF), x.columns.get_indexer(edges.target)
+                hits[coords] += 1
+                weights[coords] += edges.importance.to_numpy()
+                counts = (len(edges), edges.target.nunique())
+                totals[i] += counts
+                audit[begin].append(counts)
+                if cache:
+                    path = cache / f'{begin}.npz'
+                    temp = path.with_suffix(f'.{os.getpid()}.tmp')
+                    with temp.open('wb') as stream:
+                        np.savez(stream, audit=audit[begin], hits=hits[:, block], weights=weights[:, block])
+                    temp.replace(path)
+                print(f'GRNBoost2 {i+1}/{RUNS} · {min(begin+256, x.shape[1])}/{x.shape[1]} targets', flush=True)
+            if not totals[i, 0]:
+                raise RuntimeError(f'No valid GRNBoost2 edges in round {i+1}, consensus not computed')
+    report = pd.DataFrame(totals, columns=['edges', 'targets'])
+    report.insert(0, 'seed', np.arange(SEED, SEED+RUNS))
+    report.insert(0, 'round', np.arange(1, RUNS+1))
+    write(folder, 'grn_runs', report)
+    a, b = np.where(hits >= MIN_RUNS)
+    consensus = pd.DataFrame(dict(TF=factors[a], target=x.columns[b],
+                                  importance=weights[a, b] / hits[a, b], runs=hits[a, b]))
+    write(folder, 'grn_consensus', consensus)
+    return consensus
+
+
+def infer(folder, resource, x):
+    from ctxcore.rnkdb import FeatherRankingDatabase
     from pyscenic.aucell import aucell
     from pyscenic.prune import prune2df
     from pyscenic.transform import df2regulons
@@ -93,32 +170,7 @@ def infer(folder, resource, x):
         raise ValueError('Fewer than 20 expression genes match a cisTarget ranking. Check gene IDs and species.')
 
     workers = max(1, int(os.environ.get('SCENIC_WORKERS', '2')))
-    hits = np.zeros((len(factors), x.shape[1]), dtype=np.uint8)
-    weights = np.zeros(hits.shape, dtype=np.float64)
-    audit = []
-    # Use Arboreto's GRNBoost2 per-target implementation, as in pySCENIC's
-    # multiprocessing CLI. Repeated Dask scatters can lose identical TF keys.
-    tf_data = x[factors].to_numpy()
-    names = list(factors)
-    with Parallel(n_jobs=workers) as pool:
-        for i in range(RUNS):
-            parts = pool(delayed(infer_partial_network)(
-                'GBM', SGBM_KWARGS, tf_data, names, gene, x[gene].to_numpy(), seed=SEED+i
-            ) for gene in x.columns)
-            edges = pd.concat(parts, ignore_index=True)
-            edges = edges[edges.importance > 0].drop_duplicates(['TF', 'target'])
-            if edges.empty:
-                raise RuntimeError(f'No valid GRNBoost2 edges in round {i+1}, consensus not computed')
-            coords = factors.get_indexer(edges.TF), x.columns.get_indexer(edges.target)
-            hits[coords] += 1
-            weights[coords] += edges.importance.to_numpy()
-            audit.append(dict(round=i+1, seed=SEED+i, edges=len(edges), targets=edges.target.nunique()))
-            print(f'GRNBoost2 {i+1}/{RUNS}', flush=True)
-    write(folder, 'grn_runs', pd.DataFrame(audit))
-    a, b = np.where(hits >= MIN_RUNS)
-    consensus = pd.DataFrame(dict(TF=factors[a], target=x.columns[b],
-                                  importance=weights[a, b] / hits[a, b], runs=hits[a, b]))
-    write(folder, 'grn_consensus', consensus)
+    consensus = fit_consensus(folder, x, factors, workers)
     if consensus.empty:
         raise ValueError('No positive-importance edges occurred in ≥80/100 rounds')
     modules = modules_from_adjacencies(consensus[['TF', 'target', 'importance']], x,
@@ -412,6 +464,7 @@ def main():
     parser.add_argument('focus')
     parser.add_argument('resource', type=Path)
     parser.add_argument('--integrate-only', action='store_true')
+    parser.add_argument('--all-plans', action='store_true', help='Share one regulon fit across the same three-plan cohort.')
     args = parser.parse_args()
     folder = args.folder
     log = []
@@ -438,7 +491,8 @@ def main():
         except PackageNotFoundError:
             missing.append(name)
     if missing or args.integrate_only:
-        report('SCENIC', 'skipped', 'Missing: ' + ', '.join(missing) if missing else 'Integration-only mode')
+        report('SCENIC', 'skipped', 'Integration-only run. No consensus GRN or regulon inference.' if args.integrate_only
+               else 'Missing: ' + ', '.join(missing))
     else:
         try:
             x = expression(folder, cells)
@@ -458,23 +512,43 @@ def main():
         except Exception as exc:
             report('SCENIC processing', 'failed', f'{type(exc).__name__}: {exc}')
 
-    integrate(args, cells, links, tests, x, report)
-    if args.plan == 2 and not links.empty:
-        gmt = args.resource / 'go_bp.gmt'
-        if not gmt.is_file():
-            report('Regulon GO', 'skipped', 'Missing go_bp.gmt')
+    # Reuse the same inference only inside this job. Rebuild overlaps for each
+    # network and its own set of candidate genes, traits and communication results.
+    baseline = log.copy()
+    first = folder
+    for plan in ((1, 2, 3) if args.all_plans else (args.plan,)):
+        folder = first.parent / f'plan{plan}' if args.all_plans else first
+        args.folder, args.plan = folder, plan
+        log = baseline.copy()
+        if folder != first:
+            if not (folder / 'cells.tsv').samefile(first / 'cells.tsv'):
+                raise ValueError('Three-plan integration requires a shared cohort')
+            if not links.empty:
+                for file in first.iterdir():
+                    if file.name.startswith(('grn_', 'aucell.', 'regulon_')) and file.suffix in {'.png', '.pdf', '.tsv', '.graphml'}:
+                        shutil.copyfile(file, folder / file.name)
+        write(folder, 'regulation_status', pd.DataFrame(log))
+        integrate(args, cells, links, tests, x, report)
+        if plan == 2 and not links.empty:
+            regulon_go(args, folder, x, links, report)
+
+
+def regulon_go(args, folder, x, links, report):
+    gmt = args.resource / 'go_bp.gmt'
+    if not gmt.is_file():
+        report('Regulon GO', 'skipped', 'Missing go_bp.gmt')
+    else:
+        sets = {}
+        for line in gmt.read_text(encoding='utf-8-sig').splitlines():
+            fields = line.split('\t')
+            if len(fields) >= 3:
+                sets.setdefault(fields[0], set()).update(fields[2:])
+        go = enrichment(links, sets, set(x.columns))
+        if go.empty:
+            report('Regulon GO', 'skipped', 'No mapped terms in go_bp.gmt')
         else:
-            sets = {}
-            for line in gmt.read_text(encoding='utf-8-sig').splitlines():
-                fields = line.split('\t')
-                if len(fields) >= 3:
-                    sets.setdefault(fields[0], set()).update(fields[2:])
-            go = enrichment(links, sets, set(x.columns))
-            if go.empty:
-                report('Regulon GO', 'skipped', 'No mapped terms in go_bp.gmt')
-            else:
-                write(folder, 'regulon_go', go)
-                report('Regulon GO', 'completed', f'{(go.padj < .05).sum()}/{len(go)} hypergeometric tests at global BH < 0.05.')
+            write(folder, 'regulon_go', go)
+            report('Regulon GO', 'completed', f'{(go.padj < .05).sum()}/{len(go)} hypergeometric tests at global BH < 0.05.')
 
 
 if __name__ == '__main__':

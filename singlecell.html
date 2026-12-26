@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>单细胞转录组 · 转录组分析工作台</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="sc/atlas.css?v=5">
+  <link rel="stylesheet" href="sc/atlas.css?v=full1">
   <link rel="stylesheet" href="assays.css?v=2">
   <script defer src="jszip.min.js"></script>
   <script defer src="export.js?v=bulk-2.16.0"></script>
   <script defer src="paper-colors.js?v=1"></script>
-  <script defer src="sc/reference.js?v=1"></script>
-  <script defer src="sc/online.js?v=3"></script>
-  <script defer src="sc/plots.js?v=5"></script>
-  <script defer src="sc/atlas.js?v=6"></script>
-  <script defer src="sc/report.js?v=5"></script>
-  <script defer src="sc/jobs.js"></script>
-  <script defer src="sc/preview.js"></script>
+  <script defer src="sc/reference.js?v=full1"></script>
+  <script defer src="sc/online.js?v=full1"></script>
+  <script defer src="sc/plots.js?v=full1"></script>
+  <script defer src="sc/atlas.js?v=full1"></script>
+  <script defer src="sc/report.js?v=full1"></script>
+  <script defer src="sc/jobs.js?v=full1"></script>
+  <script defer src="sc/preview.js?v=full1"></script>
 </head>
 <body>
 <header><div class="topbar">
@@ -32,10 +32,24 @@
   <div class="workspace-grid">
   <div class="workspace-controls">
     <section id="inputs"><h2><span class="import-step">1</span>数据导入</h2>
-    <form id="geoLive"><label>单细胞 GEO 编号<input id="geoId" placeholder="GSE86469" list="geoExamples" required></label>
-    <datalist id="geoExamples"><option value="GSE86469">胰岛</option><option value="GSE162183">皮肤</option><option value="GSE96583">外周血 · 预计算</option></datalist>
-    <button class="primary" style="margin-top:8px">下载并自动分析</button></form>
-    <p>快速版支持单份基因 × 细胞 counts 文本矩阵，按样本等距抽取至多 1,800 个细胞。完整方案请用「新建分析」。</p>
+    <form id="geoLive">
+      <label for="geoId">单细胞 GEO 编号</label>
+      <div class="geo-entry"><input id="geoId" placeholder="GSE 编号" required autocomplete="off">
+        <button class="primary">载入分析</button></div>
+    </form>
+    <div class="studies">
+      <button data-study="GSE96583">外周血<span>GSE96583</span></button>
+      <button data-study="GSE86469">胰岛<span>GSE86469</span></button>
+      <button data-study="GSE162183">皮肤<span>GSE162183</span></button>
+    </div>
+    <p>以上三组可直接查看全量分析结果。其他 GSE 需连接计算服务。</p>
+    <details id="nodeSettings">
+      <summary>连接计算服务</summary>
+      <label>服务地址<input type="url" id="computeServer" placeholder="http://127.0.0.1:8787" spellcheck="false"></label>
+      <label class="use-node"><input type="checkbox" id="recompute">示例也从此服务加载</label>
+      <p>提交公开编号后，服务按 GEO 原始计数与分组信息计算三套方案。地址保存在当前浏览器。</p>
+      <a class="link" href="sc/SingleCell-code.zip" download>下载后端与部署说明 ↓</a>
+    </details>
     <div id="paperStyle"></div>
     <div class="actions">
       <button id="demo" hidden>返回示例</button>
@@ -75,11 +89,11 @@
     </article>
   </div></div>
   <details id="method" class="card below"><summary>方法、输入格式与计算环境</summary>
-    <p>示例展示 GSE96583 第二批公开数据的预计算结果。切换方案可查看相应结果。新建分析时，网页在本机打包数据和参数，在本地或 Google Colab 计算，再用“打开结果包”载入 results.zip。GitHub Pages 提供交互图表和手稿导出。</p>
+    <p>三个公开示例使用质控后的全部细胞。GSE96583 采用第二批作者标记的单细胞。方案共享质控、聚类和细胞注释，网络与轨迹聚焦具备组间可比性的谱系。每套方案的已完成和跳过项目见计算记录。使用自有数据可在「新建分析」中打包参数和矩阵，运行后打开 results.zip。</p>
     <div class="steps">
-      <section><h3>矩阵与样本</h3><p>原始整数 UMI，基因为行、细胞为列。支持 TSV、10x MTX 和 h5ad。细胞表需含 cell、sample、donor、group，可加 cell_type、batch、library、clinical。两个条件下同一供者的 donor 相同，sample 应分别命名。clinical 为样本级数值。</p><button id="template">下载细胞表模板</button></section>
-      <section><h3>质控与注释</h3><p>支持按文库清除双细胞。SoupX 还需未过滤液滴。Scanpy 归一化后按高变基因构图，Harmony 仅校正可辨识的批次或个体差异。优先保留原始细胞标签，快速版优先读取作者逐细胞注释或含 cell_type 和 gene 的 marker 表，再匹配 Enrichr CellMarker 2024。完整任务支持 SingleR 与外部评分。请结合原文和簇标记复核。</p><a href="https://bio-bigdata.hrbmu.edu.cn/CellMarker/" target="_blank" rel="noopener">CellMarker ↗</a></section>
-      <section><h3>生物学重复</h3><p>按供者、条件和细胞类型聚合原始计数，用 PyDESeq2 比较。每个组合至少 20 个细胞，每组至少 3 名独立供者或 3 对。存在跨组供者时仅用完整配对。组成检验按供者计算，配对用 Wilcoxon 符号秩检验，独立样本用 Mann–Whitney 检验。</p></section>
+      <section><h3>矩阵与样本</h3><p>支持 10x MTX、10x H5、H5AD、RDS 和 CSV / TSV 计数矩阵。RSEM 期望计数在伪批量聚合后取整。细胞表需含 cell、sample、donor、group，可加 cell_type、batch、library、clinical。两个条件下同一供者的 donor 相同，sample 应分别命名。clinical 为样本级数值。</p><button id="template">下载细胞表模板</button></section>
+      <section><h3>质控与注释</h3><p>支持按文库清除双细胞。SoupX 还需未过滤液滴。Scanpy 归一化后按高变基因构图，Harmony 仅校正可辨识的批次或个体差异。优先保留原始细胞标签，结合作者标记表 author_markers.tsv（cell_type、gene）与 Enrichr CellMarker 2024 评分。提供匹配的表达参考库时使用 SingleR 交叉核对。请结合原文和簇标记复核。</p><a href="https://bio-bigdata.hrbmu.edu.cn/CellMarker/" target="_blank" rel="noopener">CellMarker ↗</a></section>
+      <section><h3>生物学重复</h3><p>按供者、条件和细胞类型聚合原始计数，用 PyDESeq2 比较。每个组合默认至少 20 个细胞，RSEM 示例为 10 个，每组至少 3 名独立供者或 3 对。存在跨组供者时仅用完整配对。组成检验按供者计算，配对用 Wilcoxon 符号秩检验，独立样本用 Mann–Whitney 检验。</p></section>
     </div>
     <h3>可选分析所需的资源</h3>
     <p>选定具体谱系后运行 Monocle 2、BEAM、CytoTRACE 和 hdWGCNA。方案二增加按组建网和模块保守性分析。方案二、三使用 CellChat 分泌信号库。方案三需提供轨迹起始细胞才能推断方向，临床相关性需要 clinical 列，肿瘤 inferCNV 还需基因坐标和已确认的正常参考细胞。</p>
@@ -95,8 +109,8 @@
       <label>数据来源<select id="inputMode"><option value="own">自己的数据</option><option value="example">从 GEO 重算 GSE96583</option></select></label>
     </div>
     <fieldset id="own">
-      <label>原始矩阵（10x 请同时选 matrix、features 和 barcodes 文件）<input type="file" id="matrix" multiple required accept=".h5ad,.tsv,.gz,.mtx"></label>
-      <label>细胞表 TSV（h5ad 已含完整 obs 可省略）<input id="meta" type="file" accept=".tsv,.txt"></label>
+      <label>原始矩阵（10x 请同时选 matrix、features 和 barcodes 文件）<input type="file" id="matrix" multiple required accept=".h5,.hdf5,.h5ad,.rds,.csv,.tsv,.gz,.mtx"></label>
+      <label>细胞表 TSV（含完整细胞信息的 H5AD / RDS 可省略）<input id="meta" type="file" accept=".tsv,.txt"></label>
       <p>表头为 cell、sample、donor、group，建议提供 cell_type。<button type="button" class="link" id="template2">下载模板</button></p>
       <p id="inspect" role="status"></p>
       <button type="button" id="checkInput">在本机预检矩阵</button>
@@ -105,7 +119,7 @@
         <label>参照组<input name="reference" list="labels" required></label><label>比较组<input name="test" list="labels" required></label>
         <label>物种<select name="species"><option value="human">人</option><option value="mouse">小鼠</option></select></label>
         <label>组织<input name="tissue" required placeholder="例如 PBMC"></label>
-        <label>疾病（可选）<input name="disease"></label><label>双细胞过滤<select name="doublets"><option value="scDblFinder">scDblFinder</option><option value="DoubletFinder">DoubletFinder</option><option value="none">已处理或跳过</option></select></label>
+        <label>计数类型<select name="count_kind"><option value="integer">原始整数计数</option><option value="rsem_expected">RSEM expected counts</option></select></label><label>疾病（可选）<input name="disease"></label><label>双细胞过滤<select name="doublets"><option value="scrublet">Scrublet</option><option value="scDblFinder">scDblFinder</option><option value="DoubletFinder">DoubletFinder</option><option value="none">已处理或跳过</option></select></label>
       </div>
       <datalist id="labels"></datalist>
     </fieldset>
@@ -126,7 +140,7 @@
     </div></details>
     <details><summary>注释、SoupX、肿瘤与调控资源</summary>
       <label>选择一个或多个资源文件<input id="resources" type="file" multiple></label>
-      <p>支持原文标记 marker_genes.txt（每行一个基因）、cellmarker.tsv（cluster、cell_type、score、species、tissue，可加 disease）、reference.tsv 和 labels.txt、gene_order.tsv 和 normal_types.txt、go_bp.gmt、kegg.gmt、allTFs.txt、motifs.tbl、*.genes_vs_motifs.rankings.feather。大型排名库建议直接放入计算目录 resources/。</p>
+      <p>支持 author_markers.tsv（cell_type、gene）、原文标记 marker_genes.txt（每行一个基因）、cellmarker.tsv（cluster、cell_type、score、species、tissue，可加 disease）、reference.tsv 和 labels.txt、gene_order.tsv 和 normal_types.txt、go_bp.gmt、kegg.gmt、allTFs.txt、motifs.tbl、*.genes_vs_motifs.rankings.feather。大型排名库建议直接放入计算目录 resources/。</p>
       <label>SoupX 未过滤的 10x 目录（可选）<input id="soup" type="file" multiple webkitdirectory></label>
       <p>多个文库按 library 分子目录存放。细胞 ID 改过时，在细胞表加 raw_barcode。</p>
     </details>

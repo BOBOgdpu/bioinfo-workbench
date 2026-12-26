@@ -114,11 +114,12 @@ def read_data(path, meta):
     matrix = sparse.csr_matrix(obj.X)
     matrix.eliminate_zeros()
     values = matrix.data
-    if not np.isfinite(values).all() or np.any(values < 0) or np.any(values != np.floor(values)):
+    expected = "count_kind" in obj.obs and obj.obs.count_kind.eq("rsem_expected").all()
+    if not np.isfinite(values).all() or np.any(values < 0) or (not expected and np.any(values != np.floor(values))):
         raise ValueError("Nonnegative integer counts required. Supply a counts layer or a raw matrix.")
     if np.any(values > np.iinfo(np.int32).max):
         raise ValueError("Counts exceed the supported range.")
-    obj.X = matrix.astype(np.int32)
+    obj.X = matrix.astype(np.float64 if expected else np.int32)
     return obj
 
 
@@ -183,6 +184,23 @@ def cleanup(obj, qc, params, out):
     calls = []
     for lib, positions in obj.obs.groupby(library_col, observed=True).indices.items():
         print(f"Capture cleanup: {lib} ({len(positions)} cells)", flush=True)
+        if params.doublets == "scrublet":
+            if params.soup:
+                raise ValueError("Choose an R doublet method when using SoupX.")
+            import scanpy as sc
+            part = obj[positions].copy()
+            if len(positions) < 50:
+                raise ValueError(f"{lib} has too few cells for reliable automatic doublet detection")
+            # Keep the decomposition sparse even for high-depth libraries.
+            sc.pp.scrublet(part, mean_center=False, use_approx_neighbors=False, expected_doublet_rate=params.doublet_rate,
+                           random_state=params.seed, n_prin_comps=min(30, len(positions)//5))
+            calls.append(pd.DataFrame({"doublet_score": part.obs.doublet_score.to_numpy(),
+                                       "doublet_call": np.where(part.obs.predicted_doublet, "doublet", "singlet")},
+                                      index=positions))
+            del part
+            import gc
+            gc.collect()
+            continue
         with tempfile.TemporaryDirectory(dir=out) as folder:
             work = Path(folder)
             io.mmwrite(work / "filtered.mtx", obj.X[positions].T)
@@ -297,6 +315,9 @@ def differential(raw, obs, genes, params):
             log["status"] = "insufficient biological replicates"
             continue
         y = pd.DataFrame(np.stack(values)[use], index=frame.index, columns=genes)
+        if "count_kind" in obs and obs.count_kind.eq("rsem_expected").all():
+            y = y.round().astype(np.int64)
+            log["rounding"] = "RSEM expected counts rounded once after donor-level aggregation"
         y = y.loc[:, (y >= 10).sum(axis=0) >= 3]
         log["eligible"] = y.shape[1]
         if y.shape[1] < 10 or y.sum(axis=1).eq(0).any():
@@ -494,7 +515,15 @@ def feature_map(obj, expression, out, extra_path=None):
     (out / "marker_map.json").write_text(json.dumps(values, separators=(",", ":")), encoding="utf-8")
 
 
+def write_pca(out, obj):
+    coordinates = obj.obsm["X_pca"][:, :2]
+    frame = pd.DataFrame(coordinates, columns=["PC1", "PC2"])
+    frame.insert(0, "cell", obj.obs_names)
+    save(frame, out / "pca.tsv")
+
+
 def write_embedding(out, obj):
+    write_pca(out, obj)
     columns = ["sample", "donor", "group", "cell_type", "cluster", "UMAP1", "UMAP2", "counts", "genes", "mito"]
     extra = [c for c in obj.obs if c not in columns]
     save(obj.obs[columns + extra].reset_index(), out / "cells.tsv")
@@ -503,6 +532,9 @@ def write_embedding(out, obj):
 
 def analyze(params, out):
     obj = read_data(params.counts, params.meta)
+    source = params.counts.parent / "source.json"
+    if source.is_file():
+        (out / "source.json").write_bytes(source.read_bytes())
     print(f"Input: {obj.n_obs} cells × {obj.n_vars} features", flush=True)
     obj, qc = quality_control(obj, params)
     print(f"After QC: {obj.n_obs} cells", flush=True)
@@ -532,7 +564,11 @@ def analyze(params, out):
     save(tests, out / "composition_tests.tsv")
     raw, obs, genes = obj.layers["counts"], obj.obs, obj.var_names
     del obj
-    results, logs = differential(raw, obs, genes, params)
+    if params.defer_clusters and info["cell_type"] == "cluster only":
+        results = pd.DataFrame(columns=["cell_type", "gene", "log2FC", "p", "padj", "lfcSE", "baseMean"])
+        logs = pd.DataFrame(columns=["cell_type", "status"])
+    else:
+        results, logs = differential(raw, obs, genes, params)
     save(results, out / "de.tsv")
     save(logs, out / "de_audit.tsv")
     write_audit(out, info, obs, genes, params)
@@ -540,6 +576,9 @@ def analyze(params, out):
 
 def write_audit(out, info, obs, genes, params):
     count_type = "SoupX-adjusted integer" if info.get("ambient_correction") == "SoupX" else "Raw"
+    if "count_kind" in obs and obs.count_kind.eq("rsem_expected").all():
+        info["count_kind"] = "rsem_expected"
+        count_type = "RSEM expected (rounded once after pseudobulk aggregation)"
     info.update(
         cells=len(obs), features=len(genes), mito_available=bool(obs.mito.notna().any()),
         donors=int(obs.donor.nunique()), samples=int(obs["sample"].nunique()),
@@ -581,7 +620,7 @@ def main():
     parser.add_argument("--max-mito", type=float, default=15, help="Exclusive upper bound, percentage.")
     parser.add_argument("--min-counts", type=int, default=500)
     parser.add_argument("--max-counts", type=int, default=50000)
-    parser.add_argument("--doublets", choices=["none", "scDblFinder", "DoubletFinder"], default="none",
+    parser.add_argument("--doublets", choices=["none", "scDblFinder", "DoubletFinder", "scrublet"], default="none",
                         help="After QC, process each library (or sample when library is absent) separately via R.")
     parser.add_argument("--doublet-rate", type=float, default=.05, help="Expected fraction for DoubletFinder.")
     parser.add_argument("--pk", type=float, default=.01, help="Neighborhood proportion for DoubletFinder.")
@@ -591,6 +630,7 @@ def main():
     parser.add_argument("--pcs", type=int, default=30)
     parser.add_argument("--resolution", type=float, default=.6)
     parser.add_argument("--harmonize", choices=["auto", "batch", "donor", "none"], default="auto")
+    parser.add_argument("--defer-clusters", action="store_true", help="Run pseudobulk DE after reference annotation.")
     parser.add_argument("--min-cells", type=int, default=20, help="Minimum cells per donor × group × type for DE.")
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--cpus", type=int, default=1, help="Number of PyDESeq2 workers.")

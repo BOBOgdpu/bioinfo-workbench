@@ -34,6 +34,22 @@ p,.bar span{color:var(--sub);font-size:14px}
 .plans button::after{content:"";position:absolute;right:16px;top:17px;width:13px;height:13px;border-radius:50%;border:1px solid #aebfc2}
 .plans [aria-pressed=true]{border-color:var(--accent);background:var(--tint);box-shadow:inset 0 0 0 1px var(--accent)}
 .plans [aria-pressed=true]::after{background:var(--teal);box-shadow:inset 0 0 0 3px white;border:2px solid var(--teal)}
+.notice[aria-busy="true"]:not(:empty)::before {
+  content: "";
+  display: inline-block;
+  vertical-align: -.1em;
+  width: .9em;
+  height: .9em;
+  margin-right: .55em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: sc-loading 1s linear infinite;
+}
+@keyframes sc-loading { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) {
+  .notice[aria-busy="true"]:not(:empty)::before { animation: none }
+}
 .notice:not(:empty){margin:12px 0;background:#fff2dc;color:#804b0d;padding:12px 16px;border-radius:10px}
 .workbench #workspace>.bar{padding-block:1rem}
 #dataset{display:inline-block;margin-right:14px;font-size:17px}
@@ -96,3 +112,17 @@ dialog details{padding:12px 0;border-top:1px solid var(--line)}
 #inspect,#jobStatus{color:var(--teal);overflow-wrap:anywhere}
 @media(max-width:990px){.grid{grid-template-columns:1fr}.plans span{font-size:13px}.plans button{padding-inline:13px}.plans strong{font-size:16px}.top{margin-block:20px}nav{gap:16px}}
 @media(max-width:690px){nav{gap:0 20px}nav a{font-size:13px;line-height:42px}.brand{width:100%;font-size:16px;line-height:48px}h1{font-size:24px}.card{padding:14px}.viewer{padding-top:0}.plans{gap:6px}.plans button{padding:10px}.plans strong{font-size:14px}.plans button::after{width:8px;height:8px;top:16px;right:8px}.plans span{display:none}.steps{grid-template-columns:1fr}#workspace>.bar{padding-block:14px}.actions{gap:6px}button,.button{font-size:13px;padding:8px 10px}.bar span{display:block}.fields{grid-template-columns:1fr}.actions select,.actions input{max-width:100%}.plotbar .actions{max-width:100%}#method{margin-bottom:20px}}
+
+#inputs .geo-entry { display:flex; gap:8px; margin:.4rem 0 .75rem }
+.geo-entry input { flex:1; min-width:0 }
+#inputs .studies { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin-bottom:.65rem }
+.studies button { padding:7px 2px; font-size:14px; border-color:var(--line) }
+.studies button[aria-pressed=true] { color:var(--accent); background:var(--tint); border-color:var(--accent) }
+.studies span { display:block; font-size:11.5px; font-weight:500; margin-top:.12rem }
+#inputs #nodeSettings { margin-top:.75rem; border-block:1px solid var(--line); padding-block:.7rem; font-size:14px }
+#nodeSettings summary { cursor:pointer; font-weight:600 }
+#nodeSettings .use-node { display:flex; gap:8px; align-items:center; margin:10px 0 }
+#nodeSettings .use-node input { width:auto }
+#nodeSettings .link { margin:6px 0 0; padding-left:0 }
+#inputs #paperStyle { margin-top:.6rem }
+#source,#story,#counts { overflow-wrap:anywhere }

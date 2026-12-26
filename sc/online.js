@@ -96,30 +96,95 @@ function presentOnline(raw,id){
   el('status').textContent='';
   setPlan(1);
 }
-let currentWorker;
-document.getElementById('geoLive').onsubmit=event=>{
+
+const publishedStudies = ['GSE96583','GSE86469','GSE162183'];
+const apiInput = document.getElementById('computeServer');
+const geoForm = document.getElementById('geoLive');
+let currentRequest;
+try { apiInput.value = localStorage.getItem('sc.compute') || '' } catch {}
+
+async function loadCohort(accession, ticket, signal){
+  const report = text => { if(ticket === generation) el('status').textContent = accession+' · '+text };
+  const options = {signal, credentials:'omit', referrerPolicy:'no-referrer'};
+  async function get(url, init){
+    const res = await fetch(url,{...options,...init});
+    if(!res.ok) throw Error(res.status===429 ? '计算队列已满，请稍后重试。' : '资源读取失败，HTTP '+res.status);
+    return res;
+  }
+  async function read(url){
+    const archive=await get(url);
+    return readArchive(await archive.arrayBuffer());
+  }
+  const sets = [1,2,3].map(()=>({data:{},files:{}}));
+  const remote = apiInput.value.trim();
+  let base;
+  if(publishedStudies.includes(accession) && !(remote && el('recompute').checked)){
+    report('载入三套方案的实测结果，正在核对数据…');
+    const prefix = 'sc/cohorts/'+accession+'/';
+    const layers = await (await get(prefix+'layers.json?v=full1')).json();
+    if(!layers.includes('123') || !layers.every(key=>/^[123]{1,3}$/.test(key)))throw Error('结果清单不完整。');
+    const loaded=await Promise.all(layers.map(key=>read(prefix+key+'.zip?v=full1')));
+    base=loaded[layers.indexOf('123')];
+    layers.forEach((key,i)=>{
+      if(key==='123')return;
+      for(const digit of key){
+        const layer=loaded[i], item=sets[Number(digit)-1];
+        Object.assign(item.data,layer.data);
+        Object.assign(item.files,layer.zip.files);
+        if(layer.config.name)item.config=layer.config;
+      }
+    });
+  }else{
+    if(!remote){
+      el('nodeSettings').open=true;
+      throw Error('本站已发布三个示例的实测结果。计算其他 GSE 需要连接自部署服务，可在下方下载后端。');
+    }
+    const api=new URL(remote);
+    if(!(api.protocol==='https:' || (api.protocol==='http:' && ['localhost','127.0.0.1','[::1]'].includes(api.hostname))) ||
+       api.username || api.password || api.search || api.hash)throw Error('请填写 HTTPS 服务地址，或本机 http://127.0.0.1:8787');
+    const path=api.href.replace(/\/$/,'')+'/v1/'+accession;
+    try{localStorage.setItem('sc.compute',remote)}catch{}
+    report('正在提交三套方案…');
+    let state=await (await get(path,{method:'POST',headers:{'X-Study-Request':'1'}})).json();
+    while(['queued','running'].includes(state.status)){
+      report(state.status==='queued'?'任务排队中…':'正在计算 · '+(state.step||'处理矩阵'));
+      await new Promise(resolve=>setTimeout(resolve,5000));
+      state=await (await get(path)).json();
+    }
+    if(state.status!=='ready')throw Error('计算服务未完成任务。'+(state.step||'请检查节点及运行日志。'));
+    report('校验分析结果…');
+    for(const [i,set] of sets.entries()){
+      const layer=await read(path+'/'+(i+1)+'.zip');
+      if(!base)base=layer;
+      if(layer.core.cells!==base.core.cells || layer.core.reference!==base.core.reference ||
+          layer.core.comparison!==base.core.comparison || layer.data.cells?.length!==base.core.cells)throw Error('三套方案的样本或分组不一致。');
+      Object.assign(set,{config:layer.config,data:layer.data,files:layer.zip.files});
+    }
+    return combine(base,{}, {},false);
+  }
+  return combine(base,base.data,{...base.zip.files},true);
+  function combine(archive,baseData,baseFiles,cached){
+    if(sets.some((item,i)=>item.config?.name!==accession || item.config.plan!==i+1 || item.config.engine!=='full')){
+      throw Error('结果与所选队列或方案不匹配。');
+    }
+    return {...archive,sets,baseData,baseFiles,cached,demo:true,config:sets[0].config};
+  }
+}
+geoForm.onsubmit=event=>{
   event.preventDefault();
   const id=el('geoId').value.trim().toUpperCase();
-  if(!/^GSE\d{4,9}$/.test(id)){el('status').textContent='请输入有效 GSE 编号';return}
-  currentWorker?.terminate();
-  if(id==='GSE96583'){loadStudy();return}
-  const ticket=++generation;
-  el('workspace').hidden=el('summaryCard').hidden=true;
-  el('demo').hidden=false;
-  message('准备下载 '+id);
-  const worker=currentWorker=new Worker('sc/geo-worker.js?v=3');
-  function message(text){if(ticket===generation)el('status').textContent=text};
-  worker.onerror=e=>message(e.message||'计算线程启动失败');
-  worker.onmessage=async({data})=>{
-    if(ticket!==generation){worker.terminate();return}
-    if(data.status){message(id+' · '+data.status);return}
-    worker.terminate();
-    if(data.error){message(data.error);return}
-    try{
-      message('核对作者注释与 CellMarker 2024');
-      const matches=await cellReference.match(data.markers,data.meta.tissue,data.meta.species);
-      if(ticket===generation)presentOnline({...data,matches},id);
-    }catch(e){message(e.message)}
+  if(!/^GSE[1-9]\d{2,8}$/.test(id)){el('status').textContent='请输入有效的 GSE 编号。';return}
+  loadStudy(null,id);
+};
+document.querySelectorAll('[data-study]').forEach(button=>{
+  button.onclick=()=>{
+    el('recompute').checked=false;
+    loadStudy(null,button.dataset.study);
   };
-  worker.postMessage(id);
+});
+apiInput.onchange=()=>{
+  if(!apiInput.value.trim()){
+    el('recompute').checked=false;
+    try{localStorage.removeItem('sc.compute')}catch{}
+  }
 };
