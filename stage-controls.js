@@ -46,7 +46,7 @@ const figureStages = {
   'DEG-bp':['oraQ'],'DEG-kegg':['oraQ'],
   'Hub-UpSet':['score','top'],'Hub-expression':['score','top'],
   'CV-weights':['score','top'],
-  'STRING-PPI':['score','top'],
+  'STRING-PPI':['score','top'],'tox-network':['score','top'],
   'DGIdb':['score','top'],
   'TRRUST-network':['tf'],
   'GSVA-phenotype':['gsvaQ'],

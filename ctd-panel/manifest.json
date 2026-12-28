@@ -1,0 +1,615 @@
+{
+  "version": "Tue Nov 24 13:18:23 EST 2026",
+  "source": "https://ctdbase.org/reports/CTD_chem_gene_ixns.tsv.gz",
+  "sha256": "1b8936c63c6a75dc81b5e099c52abc548f39a57bad4123107ab0247b5b7e346e",
+  "attribution": {
+    "database": "Comparative Toxicogenomics Database (CTD)",
+    "citation": "Davis AP et al. Comparative Toxicogenomics Database: update 2027. doi:10.1093/nar/gkag1041.",
+    "terms": "https://ctdbase.org/about/legal.jsp#datause",
+    "contact": "https://ctdbase.org/help/contact.go",
+    "access": "Research and education. Public for CTD quality review. From MEDLINE/PubMed, US National Library of Medicine (PMIDs).",
+    "copyright": "Copyright 2002-2012 MDI Biological Laboratory. All rights reserved. Copyright 2012-2026 NC State University. All rights reserved."
+  },
+  "chemicals": [
+    {
+      "id": "D011137",
+      "en": "Polystyrenes",
+      "zh": "聚苯乙烯",
+      "alias": "PS",
+      "group": "plastics",
+      "rows": 3228,
+      "records": 4838,
+      "sha256": "17b9938cfe3583387bbfecbb1498b73952deae7e7b7f8c7524e2dff730a31c5e"
+    },
+    {
+      "id": "D000080545",
+      "en": "Microplastics",
+      "zh": "微塑料",
+      "alias": "MPs",
+      "group": "plastics",
+      "rows": 3320,
+      "records": 5170,
+      "sha256": "f67f064cc741e44f023fafee5c17e19f7ae29fc0c3395b2f447fc3a3da2e532c"
+    },
+    {
+      "id": "D020959",
+      "en": "Polyethylene",
+      "zh": "聚乙烯",
+      "alias": "PE",
+      "group": "plastics",
+      "rows": 142,
+      "records": 247,
+      "sha256": "36c9e2bdd447f594b538f13f605965c98c10b7ab7fe8d9683fa3bd360323a3d6"
+    },
+    {
+      "id": "D011126",
+      "en": "Polypropylenes",
+      "zh": "聚丙烯",
+      "alias": "PP",
+      "group": "plastics",
+      "rows": 42,
+      "records": 59,
+      "sha256": "d3518d16f6da400d10c364c278720d6f524fb71d4950f6d5d69a8c4195d6bd7e"
+    },
+    {
+      "id": "D011143",
+      "en": "Polyvinyl Chloride",
+      "zh": "聚氯乙烯",
+      "alias": "PVC",
+      "group": "plastics",
+      "rows": 54,
+      "records": 147,
+      "sha256": "18ff332c9aef80980420fb9028f4e1a58c9696f6fd8d8cfeebacb439e5a5bcaf"
+    },
+    {
+      "id": "D011093",
+      "en": "Polyethylene Terephthalates",
+      "zh": "聚对苯二甲酸乙二醇酯",
+      "alias": "PET",
+      "group": "plastics",
+      "rows": 149,
+      "records": 178,
+      "sha256": "90449eabb89ce565485af499b52749fdb8ddd625aaacc550046efdc930b2045d"
+    },
+    {
+      "id": "D020058",
+      "en": "Styrene",
+      "zh": "苯乙烯",
+      "alias": "ST",
+      "group": "plastics",
+      "rows": 130,
+      "records": 220,
+      "sha256": "80f24281fbb68670c3a1fe7351bd89edd8607181aca3bc9e84308c8ea9bb7286"
+    },
+    {
+      "id": "D014752",
+      "en": "Vinyl Chloride",
+      "zh": "氯乙烯",
+      "alias": "VCM",
+      "group": "plastics",
+      "rows": 183,
+      "records": 245,
+      "sha256": "401ea6958cdd54ff4283f13f720441dc1b6953e767c33f80b2fc602dd51dee66"
+    },
+    {
+      "id": "C006780",
+      "en": "bisphenol A",
+      "zh": "双酚 A",
+      "alias": "BPA,双酚A",
+      "group": "additives",
+      "rows": 26645,
+      "records": 100052,
+      "sha256": "764772fa18d3fbaff7cb98e3e1b79e9c285576ba1d789ccd10d0edb5aab7ab4b"
+    },
+    {
+      "id": "C543008",
+      "en": "bisphenol S",
+      "zh": "双酚 S",
+      "alias": "BPS,双酚S",
+      "group": "additives",
+      "rows": 13789,
+      "records": 25131,
+      "sha256": "cb7f4d362a02732d0a85488c2f2d0cd21008683df5ba300ce8a0b52470716ece"
+    },
+    {
+      "id": "C000611646",
+      "en": "bisphenol F",
+      "zh": "双酚 F",
+      "alias": "BPF,双酚F",
+      "group": "additives",
+      "rows": 9000,
+      "records": 13828,
+      "sha256": "e0ed114a184b8e919b276ea8d2a6d0c46dfa9783d024b91c4d0e865e1fd52a87"
+    },
+    {
+      "id": "C583074",
+      "en": "bisphenol AF",
+      "zh": "双酚 AF",
+      "alias": "BPAF,双酚AF",
+      "group": "additives",
+      "rows": 2828,
+      "records": 3515,
+      "sha256": "dbd9246a2d32ac8c239bdda3953c11084377a2bf5672f75c916ed39a118e86d5"
+    },
+    {
+      "id": "C020806",
+      "en": "tetrabromobisphenol A",
+      "zh": "四溴双酚 A",
+      "alias": "TBBPA,四溴双酚A",
+      "group": "additives",
+      "rows": 2186,
+      "records": 2695,
+      "sha256": "5a28341a5296b37830c26b5a10652870c646809d43192227498f143bbfeaada7"
+    },
+    {
+      "id": "D004051",
+      "en": "Diethylhexyl Phthalate",
+      "zh": "邻苯二甲酸二（2-乙基己基）酯",
+      "alias": "DEHP",
+      "group": "additives",
+      "rows": 8374,
+      "records": 15318,
+      "sha256": "16b083127532e22f7993276c7d2000709844cad516acc5fcbf4a5ee3c19a817b"
+    },
+    {
+      "id": "C016599",
+      "en": "mono-(2-ethylhexyl)phthalate",
+      "zh": "邻苯二甲酸单（2-乙基己基）酯",
+      "alias": "MEHP",
+      "group": "additives",
+      "rows": 3790,
+      "records": 5783,
+      "sha256": "0d5a63bf7fc1d8ec198287d44019697c8c98e16ee2a29868ed527b8bc2b9759d"
+    },
+    {
+      "id": "D003993",
+      "en": "Dibutyl Phthalate",
+      "zh": "邻苯二甲酸二丁酯",
+      "alias": "DBP",
+      "group": "additives",
+      "rows": 5472,
+      "records": 8240,
+      "sha256": "abcf11c38fa7908876aa711c2b98615443341a295496e20223519641268d255f"
+    },
+    {
+      "id": "C007379",
+      "en": "diethyl phthalate",
+      "zh": "邻苯二甲酸二乙酯",
+      "alias": "DEP",
+      "group": "additives",
+      "rows": 872,
+      "records": 1163,
+      "sha256": "3ef3fabc73550770cf8e8de564a135ed001dd620991056890ea0a7c3e9d570cf"
+    },
+    {
+      "id": "C027561",
+      "en": "butylbenzyl phthalate",
+      "zh": "邻苯二甲酸丁苄酯",
+      "alias": "BBP",
+      "group": "additives",
+      "rows": 5041,
+      "records": 6442,
+      "sha256": "c1f88a04f4aa6dc8640fa5b2b7632e99619aaf0031a573ce914f951f6f01f5b1"
+    },
+    {
+      "id": "C012125",
+      "en": "diisononyl phthalate",
+      "zh": "邻苯二甲酸二异壬酯",
+      "alias": "DINP",
+      "group": "additives",
+      "rows": 912,
+      "records": 1270,
+      "sha256": "0ad7e4cef2daa82197648248b4f3dc9988247fbe8f1e6de94738310b0bba3eff"
+    },
+    {
+      "id": "C023036",
+      "en": "perfluorooctanoic acid",
+      "zh": "全氟辛酸",
+      "alias": "PFOA",
+      "group": "pfas",
+      "rows": 6124,
+      "records": 9820,
+      "sha256": "887c2277bc0ae45f4048c42387cf12ecae54ee3b4eab74eaa62f263151707c7a"
+    },
+    {
+      "id": "C076994",
+      "en": "perfluorooctane sulfonic acid",
+      "zh": "全氟辛烷磺酸",
+      "alias": "PFOS,全氟辛磺酸",
+      "group": "pfas",
+      "rows": 12140,
+      "records": 24985,
+      "sha256": "c095eaa10e16a6fbb460722cb39c73ae882d4122232da3ff7fe94fa4db3c290e"
+    },
+    {
+      "id": "C471071",
+      "en": "perfluorohexanesulfonic acid",
+      "zh": "全氟己烷磺酸",
+      "alias": "PFHxS",
+      "group": "pfas",
+      "rows": 2769,
+      "records": 3017,
+      "sha256": "f6efbf56b7ec71e4ac49b8b7b904c09dc327a1b5ec77dad2fda7ab6da3b354b9"
+    },
+    {
+      "id": "C101816",
+      "en": "perfluoro-n-nonanoic acid",
+      "zh": "全氟正壬酸",
+      "alias": "PFNA,全氟壬酸",
+      "group": "pfas",
+      "rows": 5570,
+      "records": 6542,
+      "sha256": "b4e0026a7db74f680235102df447193143a871dac126d6a9245572360b558638"
+    },
+    {
+      "id": "C036567",
+      "en": "perfluorodecanoic acid",
+      "zh": "全氟癸酸",
+      "alias": "PFDA",
+      "group": "pfas",
+      "rows": 319,
+      "records": 461,
+      "sha256": "77e473a28425618793a4eb37606022655138c0f443c896c3175cff17fb346cb7"
+    },
+    {
+      "id": "C539348",
+      "en": "perfluorobutanesulfonic acid",
+      "zh": "全氟丁烷磺酸",
+      "alias": "PFBS",
+      "group": "pfas",
+      "rows": 258,
+      "records": 372,
+      "sha256": "6765efdbad1ff52ea14b4cec559370426da2139f3d876d91ae5ccb4dce814a98"
+    },
+    {
+      "id": "C479228",
+      "en": "perfluorohexanoic acid",
+      "zh": "全氟己酸",
+      "alias": "PFHxA",
+      "group": "pfas",
+      "rows": 77,
+      "records": 94,
+      "sha256": "ba160ca88b440c4106faa88993ce4e1721e38ea1143ebbfaf8ac86e71b15928c"
+    },
+    {
+      "id": "D052638",
+      "en": "Particulate Matter",
+      "zh": "颗粒物",
+      "alias": "PM",
+      "group": "air",
+      "rows": 14287,
+      "records": 33643,
+      "sha256": "ff507da5bb1c9b9eab93a25de9fe544ce2e273bd05ebd8afb1b6907c907c58be"
+    },
+    {
+      "id": "D014028",
+      "en": "Tobacco Smoke Pollution",
+      "zh": "烟草烟雾污染",
+      "alias": "ETS,环境烟草烟雾",
+      "group": "air",
+      "rows": 12259,
+      "records": 19806,
+      "sha256": "b0eefadfd314308c53b73bfd2f1503c13aac1c068536ecbc8f00e800a2eb8dad"
+    },
+    {
+      "id": "D001564",
+      "en": "Benzo(a)pyrene",
+      "zh": "苯并[a]芘",
+      "alias": "BaP,苯并芘",
+      "group": "air",
+      "rows": 19890,
+      "records": 56053,
+      "sha256": "3e3ed2a7fc00564ff31ef2ee32126c2dfdf9d7e0b40e75b9a4a3e4fdcb864d77"
+    },
+    {
+      "id": "D001554",
+      "en": "Benzene",
+      "zh": "苯",
+      "alias": "C6H6",
+      "group": "air",
+      "rows": 1231,
+      "records": 1885,
+      "sha256": "a5f1a48113aeb8ad2b6217b18d4712c2c77a14608dffedb0d2dc67e0278484a8"
+    },
+    {
+      "id": "D014050",
+      "en": "Toluene",
+      "zh": "甲苯",
+      "alias": "C7H8",
+      "group": "air",
+      "rows": 976,
+      "records": 1275,
+      "sha256": "32228ca39a4e980acbd620a9b9a45d14284dacdf8deb3dc79f250d2e7dd2c814"
+    },
+    {
+      "id": "D005557",
+      "en": "Formaldehyde",
+      "zh": "甲醛",
+      "alias": "HCHO",
+      "group": "air",
+      "rows": 9872,
+      "records": 12445,
+      "sha256": "e3a6857df6d62f33595400b3e523497b1e18441bd2e9301fa7206365e596fc9c"
+    },
+    {
+      "id": "D000171",
+      "en": "Acrolein",
+      "zh": "丙烯醛",
+      "alias": "Acrylaldehyde",
+      "group": "air",
+      "rows": 2405,
+      "records": 5552,
+      "sha256": "906a28e8d1964dc0933b2be65afa7b944d07c2c7a124fad48eab6d865eb783e6"
+    },
+    {
+      "id": "D010126",
+      "en": "Ozone",
+      "zh": "臭氧",
+      "alias": "O3",
+      "group": "air",
+      "rows": 9108,
+      "records": 20506,
+      "sha256": "148e873c6699ef914d2393f7104439d58fce388a887579cf47222d0b1d8b4420"
+    },
+    {
+      "id": "D009585",
+      "en": "Nitrogen Dioxide",
+      "zh": "二氧化氮",
+      "alias": "NO2",
+      "group": "air",
+      "rows": 207,
+      "records": 279,
+      "sha256": "2724ec723bdca0d226d692ddbadcf4901555d0fde2a6680a1229f4109aa1564b"
+    },
+    {
+      "id": "D013458",
+      "en": "Sulfur Dioxide",
+      "zh": "二氧化硫",
+      "alias": "SO2",
+      "group": "air",
+      "rows": 177,
+      "records": 335,
+      "sha256": "63252ba40454fd9408239483eb1dbb76bd7584d41e2eaa1da991e3187b2da86b"
+    },
+    {
+      "id": "D002104",
+      "en": "Cadmium",
+      "zh": "镉",
+      "alias": "Cd",
+      "group": "metals",
+      "rows": 10183,
+      "records": 21324,
+      "sha256": "67960002b1daab53c868ccda40f4132039a51afb54d4a7dd52dffdbae8efc458"
+    },
+    {
+      "id": "D007854",
+      "en": "Lead",
+      "zh": "铅",
+      "alias": "Pb",
+      "group": "metals",
+      "rows": 3385,
+      "records": 5219,
+      "sha256": "991bb8f0e42daeca56d692f9a1d8cb20bb86c6c4d7dc8b3961b1ebf67a3ccf99"
+    },
+    {
+      "id": "D008628",
+      "en": "Mercury",
+      "zh": "汞",
+      "alias": "Hg,水银",
+      "group": "metals",
+      "rows": 700,
+      "records": 1204,
+      "sha256": "7452eb44dde37dd1290f083aa605594b1f91d594fe05989f09979f739185af36"
+    },
+    {
+      "id": "D008767",
+      "en": "Methylmercury Compounds",
+      "zh": "甲基汞化合物",
+      "alias": "MeHg",
+      "group": "metals",
+      "rows": 1169,
+      "records": 1690,
+      "sha256": "45880852eb7ffb7cba0ed0966acec53a22004b75b91a6233d3924b0fc5cdbdce"
+    },
+    {
+      "id": "D001151",
+      "en": "Arsenic",
+      "zh": "砷",
+      "alias": "As",
+      "group": "metals",
+      "rows": 10617,
+      "records": 21185,
+      "sha256": "971337e2b8d3195147dfb2c4b5e6f24b4bbbb32b3868443ec2b1f4d2aba25ef3"
+    },
+    {
+      "id": "C017947",
+      "en": "sodium arsenite",
+      "zh": "亚砷酸钠",
+      "alias": "As(III),NaAsO2",
+      "group": "metals",
+      "rows": 19748,
+      "records": 53544,
+      "sha256": "13b860d6427faf14466a8ff26bb7857ce20db731eb5ca7f264fc67abd2fb3cbc"
+    },
+    {
+      "id": "D002857",
+      "en": "Chromium",
+      "zh": "铬",
+      "alias": "Cr",
+      "group": "metals",
+      "rows": 281,
+      "records": 558,
+      "sha256": "c24f54cf4d16578a6eb1bd041db3deb246ffdb6efc69f24cdc1214487c92d957"
+    },
+    {
+      "id": "D009532",
+      "en": "Nickel",
+      "zh": "镍",
+      "alias": "Ni",
+      "group": "metals",
+      "rows": 4441,
+      "records": 5798,
+      "sha256": "4938ce63f1990562eba044a38258cb200863e4e5dc0d65b5ae59dd73bfc031b0"
+    },
+    {
+      "id": "D003300",
+      "en": "Copper",
+      "zh": "铜",
+      "alias": "Cu",
+      "group": "metals",
+      "rows": 6350,
+      "records": 10958,
+      "sha256": "95b02aca8af33ad34538eadab5e104c7fabd70795a09cf47fe6a0d28e73020c2"
+    },
+    {
+      "id": "D008345",
+      "en": "Manganese",
+      "zh": "锰",
+      "alias": "Mn",
+      "group": "metals",
+      "rows": 3124,
+      "records": 4632,
+      "sha256": "7cb9f47f665def739548b58d3a1a6c137daba57e59793d3634e9cdbf405c5dc4"
+    },
+    {
+      "id": "D015032",
+      "en": "Zinc",
+      "zh": "锌",
+      "alias": "Zn",
+      "group": "metals",
+      "rows": 2708,
+      "records": 5105,
+      "sha256": "66c4ec53d9fd7fd1a11ceb87d9a862630a66200314a46eb3b91f4531a3813bf5"
+    },
+    {
+      "id": "D000097797",
+      "en": "Glyphosate",
+      "zh": "草甘膦",
+      "alias": "GLY",
+      "group": "pesticides",
+      "rows": 4221,
+      "records": 5617,
+      "sha256": "39d054d1849fda55ea9aae5aeab3ef14d34c93f5017ca531334c8175ad8ec6a4"
+    },
+    {
+      "id": "D010269",
+      "en": "Paraquat",
+      "zh": "百草枯",
+      "alias": "PQ",
+      "group": "pesticides",
+      "rows": 5010,
+      "records": 10220,
+      "sha256": "eca28b89f6add961a5067fc91c44419a580ed0f25a21c3b9afcecad3296d10f3"
+    },
+    {
+      "id": "D004390",
+      "en": "Chlorpyrifos",
+      "zh": "毒死蜱",
+      "alias": "CPF,氯吡硫磷",
+      "group": "pesticides",
+      "rows": 6654,
+      "records": 9211,
+      "sha256": "81f035fa3049b38a9578c7a289c25692a9771c7080b84123aee0035cbfc40af9"
+    },
+    {
+      "id": "D001280",
+      "en": "Atrazine",
+      "zh": "莠去津",
+      "alias": "ATZ,阿特拉津",
+      "group": "pesticides",
+      "rows": 10026,
+      "records": 13614,
+      "sha256": "9a7151d5daed431c2ec04e02f7d04fda1110d442af0dbc8f1386807d2f740835"
+    },
+    {
+      "id": "D003634",
+      "en": "DDT",
+      "zh": "滴滴涕",
+      "alias": "DDT",
+      "group": "pesticides",
+      "rows": 786,
+      "records": 1193,
+      "sha256": "84a0fcefe25e0248821cb3c7829da478586502bbc058d124c34470ec7713affb"
+    },
+    {
+      "id": "D004006",
+      "en": "Dichlorvos",
+      "zh": "敌敌畏",
+      "alias": "DDVP",
+      "group": "pesticides",
+      "rows": 152,
+      "records": 474,
+      "sha256": "89c45827ee8d107078d0fbcea9c16ec2e40c460bec0a546a45c99ac9e099b3d1"
+    },
+    {
+      "id": "D004726",
+      "en": "Endosulfan",
+      "zh": "硫丹",
+      "alias": "Endosulfan",
+      "group": "pesticides",
+      "rows": 5132,
+      "records": 6042,
+      "sha256": "d6243266da2a6b76e7444501b78c23b4733b650484857592d899f4d41d5ee691"
+    },
+    {
+      "id": "D011078",
+      "en": "Polychlorinated Biphenyls",
+      "zh": "多氯联苯",
+      "alias": "PCBs",
+      "group": "other",
+      "rows": 864,
+      "records": 1099,
+      "sha256": "af2499189bd9448524d5f9f2a77593dbc66a8335f988054f8048689d53304561"
+    },
+    {
+      "id": "D013749",
+      "en": "Tetrachlorodibenzodioxin",
+      "zh": "四氯二苯并对二噁英",
+      "alias": "TCDD",
+      "group": "other",
+      "rows": 17147,
+      "records": 55913,
+      "sha256": "30b4e5ac0164fc0404682ac5c91f358a6a1707d66b5d51053bb30bc0299c5145"
+    },
+    {
+      "id": "D014260",
+      "en": "Triclosan",
+      "zh": "三氯生",
+      "alias": "TCS",
+      "group": "other",
+      "rows": 3473,
+      "records": 4260,
+      "sha256": "7b65ec0d96c7102a8e3b670fc56bb21213c49535504534700116aef2c1c86b5e"
+    },
+    {
+      "id": "C025256",
+      "en": "nonylphenol",
+      "zh": "壬基酚",
+      "alias": "NP",
+      "group": "other",
+      "rows": 672,
+      "records": 1200,
+      "sha256": "e9b07fc42ea8ae95aee41610b599099c5268860ad477a328b7f26950e4e42f23"
+    },
+    {
+      "id": "D014241",
+      "en": "Trichloroethylene",
+      "zh": "三氯乙烯",
+      "alias": "TCE",
+      "group": "other",
+      "rows": 6824,
+      "records": 8101,
+      "sha256": "3eb0c029e851b97ed2db5916acae9fce93a73e6f096ccd8239f98e9557079afe"
+    },
+    {
+      "id": "C009495",
+      "en": "titanium dioxide",
+      "zh": "二氧化钛",
+      "alias": "TiO2",
+      "group": "other",
+      "rows": 13146,
+      "records": 22359,
+      "sha256": "e0cbfc477b29c8992279fb20503c2cd961711b09be48614db97b9a393777ac04"
+    }
+  ]
+}

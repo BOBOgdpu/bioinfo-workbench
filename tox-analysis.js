@@ -1,14 +1,63 @@
 'use strict';
 
-// Process the official CTD export in bounded chunks. No matrix or file upload.
-async function toxCTDRecords(file){
-  if(!file||file.size>950e6)throw Error('Select the official CTD interactions TSV or TSV.gz.');
+// An automatic run fetches only the aggregate for the selected CTD accession.
+// Local releases and web aggregates use the same HGNC and species checks.
+async function toxPanelRows(item){
+  const res=await response('ctd-panel/'+item.id+'.tsv.gz?v='+item.sha256.slice(0,12));
+  const compressed=await res.arrayBuffer();
+  const hash=await crypto.subtle.digest('SHA-256',compressed);
+  const digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+  if(digest!==item.sha256)throw Error(lng('CTD 参考表与目录版本不同，请刷新后重试。','CTD version mismatch. Reload and retry.'));
+  const [header,...rows]=cells(await unzip(new Response(compressed)));
+  if(header.join('\t')!=='gene\tgeneId\ttaxa\tpmids\thumanPMIDs\trecords'||rows.length!==item.rows||
+     rows.reduce((sum,row)=>sum+Number(row[5]),0)!==item.records){
+    throw Error(lng('CTD 条目数量校验失败。','CTD record count check failed.'));
+  }
+  return rows;
+}
+
+async function toxCTDRecords(item,file){
   const mapping=cells(await response('tox-gene-map.tsv.gz').then(unzip));
   const ids=new Map(mapping.map(([id,symbol,taxa])=>[id,{symbol,taxa:new Set((taxa||'').split('|').filter(Boolean))}]));
-  const data=file.name.endsWith('.gz')?file.stream().pipeThrough(new DecompressionStream('gzip')):file.stream();
+  const records=new Map();
+  function add(gene,geneId,taxa,pmids,humanPMIDs,count){
+    const match=ids.get(geneId);
+    if(!match)return;
+    const symbol=match.symbol.toUpperCase();
+    if(!records.has(symbol)){
+      records.set(symbol,{gene,geneId,humanSymbol:match.symbol,pmids:new Set(),humanPMIDs:new Set(),taxa:new Set(),human:'0',retained:'0',records:0});
+    }
+    const entry=records.get(symbol);
+    entry.records+=Number(count);
+    for(const taxon of taxa.split('|')){
+      entry.taxa.add(taxon||'unknown');
+      if(taxon==='9606')entry.human='1';
+      if(taxon==='9606'||match.taxa.has(taxon))entry.retained='1';
+    }
+    for(const paper of pmids.split('|'))if(paper)entry.pmids.add(paper);
+    for(const paper of humanPMIDs.split('|'))if(paper)entry.humanPMIDs.add(paper);
+  }
+  let version;
+  if(file){
+    version=await readToxLocal(item.id,file,add);
+  }else{
+    message('researchRunStatus',lng('正在自动读取 CTD · '+item.zh,'Loading CTD · '+item.en)+' ('+item.id+')');
+    for(const row of await toxPanelRows(item))add(...row);
+    version=toxCatalog.version;
+  }
+  for(const entry of records.values()){
+    for(const field of ['pmids','humanPMIDs','taxa'])entry[field]=[...entry[field]].sort().join('|');
+  }
+  if(!records.size)throw Error(lng('未找到可映射的 CTD 记录，请核对数据版本和条目 ','No mappable CTD annotations for ')+item.id);
+  return {all:records,version};
+}
+
+async function readToxLocal(id,file,add){
+  if(file.size>950e6)throw Error('Select the official CTD interactions TSV or TSV.gz.');
+  const data=/\.gz$/i.test(file.name)?file.stream().pipeThrough(new DecompressionStream('gzip')):file.stream();
   const stream=data.pipeThrough(new TextDecoderStream()).getReader();
   let remainder='',version='',total=0;
-  const records=new Map();
+  const marker='\t'+id+'\t';
   try{
     while(true){
       const {value,done}=await stream.read();
@@ -18,32 +67,16 @@ async function toxCTDRecords(file){
       remainder=done?'':lines.pop();
       for(const line of lines){
         if(line.startsWith('# Report created:'))version=line.slice(17).trim().slice(0,60);
-        if(!line.includes('\tD011137\t'))continue;
+        if(!line.includes(marker))continue;
         const fields=line.split('\t');
-        if(fields.length!==11||fields[1]!=='D011137')continue;
+        if(fields.length!==11||fields[1]!==id)continue;
         const [,,,gene,geneId,,,taxon,,,papers]=fields;
-        const match=ids.get(geneId);
-        if(!match)continue;
-        const symbol=match.symbol.toUpperCase();
-        if(!records.has(symbol))records.set(symbol,{gene,geneId,humanSymbol:match.symbol,pmids:new Set(),humanPMIDs:new Set(),taxa:new Set(),human:'0',retained:'0',records:0});
-        const entry=records.get(symbol);
-        entry.records++;
-        entry.taxa.add(taxon||'unknown');
-        if(taxon==='9606')entry.human='1';
-        if(taxon==='9606'||match.taxa.has(taxon))entry.retained='1';
-        for(const pmid of papers.split('|').filter(Boolean)){
-          entry.pmids.add(pmid);
-          if(taxon==='9606')entry.humanPMIDs.add(pmid);
-        }
+        add(gene,geneId,taxon,papers,taxon==='9606'?papers:'',1);
       }
       if(done)break;
     }
   }finally{await stream.cancel();}
-  for(const entry of records.values()){
-    for(const field of ['pmids','humanPMIDs','taxa'])entry[field]=[...entry[field]].sort().join('|');
-  }
-  if(!records.size)throw Error(lng('没有 D011137 记录，请选择完整的 CTD 化学物与基因互作表。','No D011137 records in this file. Select the full CTD interactions report.'));
-  return {all:records,version:version||file.name};
+  return version||file.name;
 }
 
 // Evidence enters by gene symbol, never by the disease diagnosis or article hit list.
@@ -73,11 +106,17 @@ async function toxEvidence(scope){
     if(!records.size)throw Error(lng('基因表为空。','Empty gene list.'));
     return {chemical:$('toxName').value.trim(),origin:$('toxOrigin').value.trim(),records,scopes:{custom:records}};
   }
-  const {all,version}=await toxCTDRecords($('toxCTDFile').files[0]);
+  const item=toxChemical();
+  const manual=$('toxLocal').checked;
+  const file=manual?$('toxCTDFile').files[0]:null;
+  if(!item||manual&&!file)throw Error(lng('请核对 CTD 数据来源。','Check the CTD source.'));
+  const {all,version}=await toxCTDRecords(item,file);
   const filter=check=>new Map([...all].filter(([,row])=>check(row)));
   const scopes={all,retained:filter(x=>x.retained==='1'),human:filter(x=>x.human==='1'),
     multiple:filter(x=>x.pmids.split('|').filter(Boolean).length>=2)};
-  return {chemical:'Polystyrenes',origin:'CTD D011137 · '+version+' · '+toxCTD,version,records:scopes[scope],scopes};
+  if(!scopes[scope].size)throw Error(lng('此条目在所选范围内无可用基因，请调整证据范围。','No genes in this evidence scope. Review the scope.'));
+  return {chemical:item.en,chemicalZh:item.zh,chemicalId:item.id,automatic:!manual,
+    origin:'CTD '+item.id+' · '+item.en+' · '+version+' · '+toxCTDLink(item.id),version,records:scopes[scope],scopes};
 }
 
 function toxOverlap(d,genes,degs,r,evidence,outputs){
@@ -114,7 +153,7 @@ async function toxNetwork(d,outputs){
   outputs.tsv('STRING',[['protein_a','protein_b','score'],...edges]);
   if(!edges.length)return {status:'empty',summary:'No edges at the selected cutoff.'};
   const stats=new Map(d.overlap.map(g=>[g.gene,g]));
-  const [header,...ranks]=rankModel1Hubs(edges,d.cuts.top,2).table;
+  const [header,...ranks]=rankModel1Hubs(edges,d.cuts.top,2,1000000).table;
   const eligible=ranks.filter(row=>row[1]===2).sort((x,y)=>(x[4]+x[5])-(y[4]+y[5])||x[4]-y[4]);
   d.candidates=eligible.map(row=>row[0]);
   d.hubs=eligible.slice(0,8).map(([gene,,degree])=>({...stats.get(gene),degree}));
@@ -255,6 +294,13 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   message('researchRunStatus',lng('正在匹配化学物证据与基因符号…','Matching chemical evidence and gene symbols…'));
   const evidence=await toxEvidence(d.scope);
   d.chemical=evidence.chemical;
+  d.chemicalId=evidence.chemicalId;
+  d.chemicalZh=evidence.chemicalZh;
+  d.automatic=evidence.automatic;
+  if(d.chemicalId){
+    mark('CTD · '+d.chemicalId,'completed',evidence.scopes.all.size,d.scope,evidence.version,
+      d.chemical+' · '+evidence.records.size+' symbols · '+(d.automatic?'automatic':'user release'),'Chemical reference');
+  }
   d.origin=evidence.origin;
   d.reportDate=evidence.version;
   const universe=evidence.background?genes.filter(g=>evidence.background.has(g.gene)):genes;
@@ -351,7 +397,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     message('researchRunStatus',lng('正在核对中英文手稿和图件…','Checking both manuscripts and figures…'));
     const settings={workflow:'bulk-2.8',protocol:'toxicology',source:d.source,profile:d.profile,reference:r.ref,comparison:r.test,
       method:r.method,version:r.version,runtime:r.runtime,design:r.fitInfo,cuts:d.cuts,alpha:r.alpha,effect:r.effect,
-      origin:d.origin,chemical:d.chemical,ellipse:$('ellipseMode').value,cleanFigures:state.cleanFigures,
+      origin:d.origin,chemical:d.chemical,chemicalId:d.chemicalId,reportDate:d.reportDate,ellipse:$('ellipseMode').value,cleanFigures:state.cleanFigures,
       plots:Object.fromEntries(previews.map(({canvas,name})=>[name,plotOptions(canvas.id||canvas.dataset.figureKey)]))};
     const drafts=await docx(toxManuscript(d,r,previews,false),previews.map(x=>({panels:[x]})),null,toxManuscript(d,r,previews,true));
     const zip=new JSZip(),folder=$('exportFolderLabel').hidden?zip:zip.folder(state.exportPrefix);
@@ -376,7 +422,8 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     folder.file('00_Index.tsv',resultTable(index));
     folder.file('04_Audit/research-step-audit.tsv',resultTable([['step','status','input','criteria','version','output','role'],...audit]));
     folder.file('04_Audit/run-settings.json',JSON.stringify(settings,null,2));
-    const name=datasetFilename('Network-toxicology.docx');
+    const stem=d.chemicalId?'CTD-'+d.chemicalId+'-'+d.scope+'-Network-toxicology':'Network-toxicology';
+    const name=datasetFilename(stem+'.docx');
     for(const [filename,doc] of [[name,drafts.en],[chineseWordName(name),drafts.zh]]){
       const data=await doc.arrayBuffer(),check=await JSZip.loadAsync(data,{checkCRC32:true});
       const xml=await check.file('word/document.xml').async('string');
@@ -387,7 +434,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     const content=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:2}});
     if(state.planExport!==session||session.revision!==revision)return;
     showManuscriptDownloads('researchWord',drafts,name);
-    showDownload($('researchDownload'),new File([content],datasetFilename('Network-toxicology.zip'),{type:'application/zip'}),lng,
+    showDownload($('researchDownload'),new File([content],datasetFilename(stem+'.zip'),{type:'application/zip'}),lng,
       {manual:true,label:lng('下载全部图表与手稿','Download complete results')});
     message('researchRunStatus',lng('已生成 '+previews.length+' 张图、'+tables.size+' 张表和中英文手稿。','Generated '+previews.length+' figures, '+tables.size+' tables and both manuscripts.')+
       (d.missing.length?lng(' 未完成步骤 · ',' Unavailable · ')+d.missing.join(', '):''),!!d.missing.length);

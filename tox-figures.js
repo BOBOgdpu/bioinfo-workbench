@@ -15,6 +15,9 @@ function toxFigures(d) {
   const orderP = (a,b) => a.q - b.q || a.p - b.p;
   const variation = v => v < 0 ? blue : v > 0 ? red : gray;
   const contrast = d.test + ' (n = ' + d.nTest + ') vs ' + d.ref + ' (n = ' + d.nRef + ')';
+  const ctd = d.chemicalId ? 'CTD ' + d.chemicalId : '';
+  const chemical = d.chemical + (ctd ? ' (' + ctd + ')' : '');
+  const chemicalZh = toxChemicalName(d,true) + (ctd ? '（' + ctd + '）' : '');
   const nodes = unique(d.edges.flatMap(e => [e.a,e.b]));
   const hubNames = d.hubs.map(h => h.gene);
   let ctx;
@@ -69,16 +72,16 @@ function toxFigures(d) {
     }
     if (hubNames.length) {
       branches.push(['Hub prioritization',count(hubNames.length,'hub'),
-        d.tf.length ? count(unique(d.tf.map(e=>e.tf)).length,'annotated TF') : 'Network degree']);
+        d.tf.length ? count(unique(d.tf.map(e=>e.tf)).length,'annotated TF') : 'Degree ∩ MCC']);
     }
     const tail = branches.length ? 650 : 483;
     panel('workflow',tail + (d.immune.length ? 119 : 0),'Study design and evidence integration',
       d.source + '    ·    ' + contrast,
-      'Differentially expressed genes and chemical associations were intersected within the tested gene background. Counts reflect this comparison.',
-      '在本次检验的基因背景中，将差异基因与化学物相关基因取交集。图中数字来自当前比较。');
+      'Differentially expressed genes were intersected with genes associated with '+chemical+' within the tested background.',
+      '在本次检验的基因背景中，将差异基因与'+chemicalZh+'相关基因取交集。');
     const inputs = [
       [280,blue,'Expression contrast',count(d.degCount,'DEG'),count(d.background,'tested gene')],
-      [840,teal,'Chemical associations',count(d.targetCount,'measured gene'),d.chemical]
+      [840,teal,ctd || 'Chemical associations',count(d.targetCount,'measured gene'),d.chemical]
     ];
     for (const [x,color,head,value,sub] of inputs) {
       text(head,x,165,25,color,'center',true);
@@ -125,14 +128,15 @@ function toxFigures(d) {
   function overlap() {
     const hits = d.overlap.filter(h=>Number.isFinite(h.fc)).sort((a,b)=>a.q-b.q || Math.abs(b.fc)-Math.abs(a.fc)).slice(0,10);
     const center = hits.length ? 284 : mid;
-    panel('overlap',666,'Shared genes and expression changes',d.chemical+'    ·    '+contrast,
-      'Region counts use unique measured genes. Circle areas are schematic.' +
+    panel('overlap',666,hits.length ? 'Shared genes and expression changes' : 'Gene set overlap',chemical+'    ·    '+contrast,
+      'Region counts use unique measured genes for '+chemical+'. Circle areas are schematic.' +
       (hits.length ? ' Signed log₂ fold changes are shown for '+count(hits.length,'shared gene')+' ranked by BH-adjusted P.' : ''),
-      '交集按实测基因去重计数，圆面积仅作示意。' +
+      chemicalZh+'相关基因与差异基因按实测基因去重计数，圆面积仅作示意。' +
       (hits.length ? '按 BH 校正 P 值排序，展示前 '+hits.length+' 个交集基因的 log₂ 倍数变化。' : ''));
-    text('DEGs',center-136,182,24,blue,'center',true);
-    text('Chemical set',center+122,182,24,teal,'center',true);
-    for (const [x,color] of [[center-91,blue],[center+91,teal]]) {
+    const gap = d.overlap.length ? 91 : 205;
+    text('DEGs',center-Math.max(gap,136),182,24,blue,'center',true);
+    text('Chemical set',center+Math.max(gap,122),182,24,teal,'center',true);
+    for (const [x,color] of [[center-gap,blue],[center+gap,teal]]) {
       ctx.globalAlpha = .12;
       dot(x,363,146,color);
       ctx.globalAlpha = 1;
@@ -140,11 +144,11 @@ function toxFigures(d) {
       ctx.lineWidth = 3;
       ctx.stroke();
     }
-    text(fmt(d.degCount-d.overlap.length),center-144,375,35,blue,'center',true,132);
+    text(fmt(d.degCount-d.overlap.length),center-Math.max(gap,144),375,35,blue,'center',true,132);
     text(fmt(d.overlap.length),center,375,36,ink,'center',true,84);
-    text(fmt(d.targetCount-d.overlap.length),center+144,375,35,teal,'center',true,132);
+    text(fmt(d.targetCount-d.overlap.length),center+Math.max(gap,144),375,35,teal,'center',true,132);
     text(count(d.background,'tested gene'),center,573,24,ink,'center',true);
-    text('Schematic areas',center,608,20,muted);
+    text(d.overlap.length ? 'Schematic areas' : 'No genes shared at the selected thresholds',center,608,20,muted);
     if (!hits.length) return;
     line(551,140,551,603);
     const bound = Math.max(1,Math.ceil(Math.max(...hits.map(h=>Math.abs(h.fc)))));
@@ -224,7 +228,7 @@ function toxFigures(d) {
 
   function network() {
     if (!nodes.length) return;
-    const hubs = d.hubs.slice(0,10);
+    const hubs = d.hubs;
     const degrees = new Map(nodes.map(g=>[g,0]));
     for (const {a,b} of d.edges) {
       degrees.set(a,degrees.get(a)+1);
@@ -251,9 +255,9 @@ function toxFigures(d) {
     panel('network',735,'Protein interaction network',
       'STRING    ·    '+count(nodes.length,'protein')+'    ·    '+count(d.edges.length,'edge')+note,
       'Lines indicate STRING associations. '+(hubs.length ? 'Numbered nodes correspond to the listed hubs. Bars give full-network degree. ' : '')+
-      (limited ? 'The view retains up to 10 hubs, 72 other highest-degree nodes and the 450 strongest links between them.' : ''),
+      (limited ? 'The view retains all prioritized hubs, up to 72 other highest-degree nodes and the 450 strongest links between displayed nodes.' : ''),
       '连线表示 STRING 关联。'+(hubs.length ? '节点编号与右侧枢纽基因对应，条形长度表示完整网络中的度。' : '')+
-      (limited ? '图中至多展示 10 个枢纽、其余度最高的 72 个节点及其间评分最高的 450 条边。' : ''));
+      (limited ? '图中展示所有优选枢纽及其余度最高的至多 72 个节点，保留所示节点间评分最高的至多 450 条边。' : ''));
     ctx.globalAlpha = shown.length > 200 ? .30 : .60;
     for (const e of shown) {
       const a = layout.get(e.a), b = layout.get(e.b);
@@ -402,9 +406,9 @@ function toxFigures(d) {
     panel('regulators',height,'Transcription factor annotations of hub genes',
       'Regulators in rows    ·    Target genes in columns',
       'TF–hub annotations are computational predictions and do not demonstrate direct regulation. Dashed gray lines indicate an unannotated direction.'+
-      (limited ? ' Up to ten hubs and the 18 TFs with the most displayed targets are shown.' : ''),
+      (limited ? ' We display the 18 TFs with the most annotated hub targets.' : ''),
       '转录因子与枢纽基因的注释交集为计算预测，无法证实直接调控。灰色虚线表示调控方向缺失。'+
-      (limited ? '至多展示十个枢纽和对这些枢纽注释覆盖最多的 18 个转录因子。' : ''));
+      (limited ? '展示对这些枢纽注释覆盖最多的 18 个转录因子。' : ''));
     function link(x,y,len,mode) {
       const color = mode==='Activation' ? red : mode==='Repression' ? blue : gray;
       const end = x+len/2;
@@ -440,7 +444,7 @@ function toxFigures(d) {
   }
 
   workflow();
-  if (d.overlap.length) overlap();
+  overlap();
   enrichment();
   network();
   immune();

@@ -316,7 +316,8 @@ function geneSymbols(value,organism,renames){
 $('run').onclick=()=>action('run','runStatus',()=>runDifferential());
 async function runDifferential(options={}){
   if(!options.fold)resetResults();
-  if(!$('confirmGroups').checked) throw Error(lng('请先确认样本分组。','Confirm sample groups first.'));
+  const auto=options.planner&&options.autoContrast&&options.autoContrast===toxAutoContrast();
+  if(!$('confirmGroups').checked&&!auto)throw Error(lng('请先确认样本分组。','Confirm sample groups first.'));
   const ref=$('reference').value, test=$('case').value, method=$('method').value;
   const alpha=options.alpha??$('alpha').valueAsNumber, effect=options.effect??$('effect').valueAsNumber;
   const adjustedPass=q=>options.strict?q<alpha:q<=alpha;

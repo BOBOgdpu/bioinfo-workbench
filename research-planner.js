@@ -167,7 +167,8 @@ async function runResearchProtocol(id,profile,files){
   const {alpha,effect}=protocolThresholds();
   $('alpha').value=alpha;
   $('effect').value=effect;
-  await runDifferential({alpha,effect,strict:true,planner:true});
+  const autoContrast=id==='toxicology'?profile.autoContrast:'';
+  await runDifferential({alpha,effect,strict:true,planner:true,autoContrast});
   if(!state.result)return;
   const r=state.result,genes=advancedGenes(r),degs=genes.filter(row=>row.call);
   const mapping=symbolAudit(r,outputs);
@@ -187,7 +188,7 @@ async function runResearchProtocol(id,profile,files){
   drawPca(r);
   for(const id of ['volcano','pca','heat']){
     if(id==='heat'&&!r.heat.length)continue;
-    await step('Figure '+id,r.indices.length,'Confirmed two-group contrast',r.method+' '+r.version,'Visualization',async()=>{
+    await step('Figure '+id,r.indices.length,autoContrast||'Confirmed two-group contrast',r.method+' '+r.version,'Visualization',async()=>{
       await outputs.figure($(id),id,id,false);
       return {summary:'PNG/PDF/TIFF/SVG generated'};
     });
@@ -627,7 +628,7 @@ function installResearchPlanner(){
       if (running || checking || !latest) return;
       manualSelection = true;
       selectPlan(key);
-      drawProtocol();
+      refresh();
     };
     choices.set(key, {button, title, badge});
     $(key==='toxicology'?'literaturePlans':'rpCatalog').append(button);
@@ -691,8 +692,6 @@ function installResearchPlanner(){
       message('rpReuseStatus','');
       clearPlanOutput();
       $('rpDrug').value='';
-      $('toxQuality').value='';
-      $('toxDock').value='';
       resetOptions();
       $('rpScale').value=state.tcga||state.geoImport?.converted?'log1':state.geoCounts||$('method').value!=='limma'?'linear':'log';
       $('rpAffy').checked=state.source==='GSE15605';
@@ -733,6 +732,7 @@ function installResearchPlanner(){
       lng('参照组  ','Reference  ')+(ref||'—')+' (n='+profile.referenceN+')\n'+
       lng('比较组  ','Comparison  ')+(test||'—')+' (n='+profile.comparisonN+')':'';
     $('rpConfirmGroups').checked=profile.confirmed;
+    if(manualSelection&&selection==='toxicology')profile.autoContrast=toxAutoContrast();
     const min=Math.min(profile.referenceN,profile.comparisonN),total=selected.length;
     if(total){
       const design=participantDesign(selected);
@@ -750,7 +750,7 @@ function installResearchPlanner(){
     let reason='';
     if(!profile.hasMatrix)reason=lng('先导入一份人类 bulk 表达矩阵，再选定两组。','Import one human bulk matrix and select two groups.');
     else if(ref===test||min<2)reason=lng('请先设置两个不同的组，每组至少两个样本。','Set two groups with at least two samples each.');
-    else if(!profile.confirmed)reason=lng('请核对下方参照组与比较组，勾选确认后即可运行。','Check the groups below and confirm the comparison.');
+    else if(!profile.confirmed&&!profile.autoContrast)reason=lng('请核对下方参照组与比较组，勾选确认后即可运行。','Check the groups below and confirm the comparison.');
     else if(profile.species!=='human'||profile.type==='unknown')reason=lng('请核对人类物种与数据类型。LM22 和网络注释需要人类基因。','Confirm human species and assay for LM22 and network annotations.');
     else if(total<20){
       eligible.push('network','stability','toxicology');
@@ -778,15 +778,25 @@ function installResearchPlanner(){
     drawToxOptions(tox,profile,running||checking);
     drawCatalog(finding);
     const available = finding.eligible.includes(selection);
-    $('rpReview').hidden=!profile.hasMatrix;
+    const importing=tox&&toxNeedsImport();
+    $('rpActions').hidden=!profile.hasMatrix&&!tox;
+    $('rpSave').hidden=importing;
+    $('rpReview').hidden=$('rpContrast').hidden=!profile.hasMatrix||importing;
+    $('rpConfirmGroups').closest('label').hidden=!!profile.autoContrast;
+    if(importing){
+      for(const field of ['rpDataSettings','rpEvidence','rpRuntime'])$(field).hidden=true;
+    }
     $('rpConfirmGroups').disabled=running||checking||$('confirmGroups').disabled;
     const pane = $('rpRecommendation');
     const reduced=cohortAlgorithms(plan,profile)<plan.algorithms;
     pane.textContent=finding.reason||(!available?lng('五折训练需要每组至少 5 例，总计至少 26 例。','Five-fold training needs ≥5 per group and ≥26 overall.'):
       reduced?lng('总数少于 40 或任一组少于 10 例，按小样本规则改用三算法。','Small-cohort rule: three ranks for n < 40 or < 10 in either group.'):
       lng('已确认两组，按单队列方案执行。','Two groups confirmed for single-cohort analysis.'));
-    if(tox&&available)pane.textContent=lng('两组已确认。将以实际受检基因为背景，检验交集是否超出随机期望。','Ready to test overlap against the measured background.');
-    pane.classList.toggle('needs-data',!available&&profile.hasMatrix);
+    if(importing)pane.textContent=lng('分组明确时直接生成图表与双语手稿。若有多个比较方向，将暂停供你核对。','A clear contrast runs automatically. Ambiguous groups require review.');
+    else if(tox&&available)pane.textContent=profile.autoContrast?
+      lng('已自动识别比较方向，可在运行前修改。','Contrast detected automatically. You can edit it before running.'):
+      lng('已确认两组，按受检基因背景检验交集。','Confirmed groups. The overlap test uses measured genes.');
+    pane.classList.toggle('needs-data',!available&&profile.hasMatrix&&!importing);
     const panel=$('rpProtocol');
     const list = document.createElement('ol');
     for (const [zh,en,detail] of plan.steps.concat(tox?[]:extraSteps(profile))) {
@@ -831,7 +841,7 @@ function installResearchPlanner(){
     if($('rpScale').disabled)$('rpScale').value='linear';
     if(tox)for(const key of ['rpTumor','rpPathways','rpGroupGsva','rpAssociation','rpAffy'])$(key).closest('label').hidden=true;
     $('rpCheckPackages').disabled = running || checking;
-    $('rpRun').disabled = running || checking || !available;
+    $('rpRun').disabled = running || checking || !available&&!importing;
     $('rpSave').disabled = running || checking || !available;
     $('rpReuse').disabled=running||checking||!profile.hasMatrix;
     $('rpCutoffs').inert = $('rpEvidence').inert = $('rpDataSettings').inert = running || checking;
@@ -909,7 +919,7 @@ function installResearchPlanner(){
         !Number.isFinite(saved.effect)||saved.effect<0||!saved.plots||!['samples','mean','off'].includes(saved.ellipse))throw Error();
       const styles=readProtocolStyles(saved.plots);
       const cuts=checkStageCuts(researchProtocols[saved.protocol],saved.cuts);
-      if(saved.protocol==='toxicology')restoreToxSettings(saved.profile);
+      if(saved.protocol==='toxicology')await restoreToxSettings(saved.profile);
       savedStageCuts.set(saved.protocol,cuts);
       delete $('stageCutoffs').dataset.plan;
       // Data, cohort evidence, annotations and credentials must belong to this run.
@@ -1000,9 +1010,40 @@ function installResearchPlanner(){
   $('rpRun').onclick=async()=>{
     if(running||checking||$('demo').disabled||!latest||!researchProtocols[selection])return;
     refresh();
-    const id=selection,{profile,files}=latest;
-    if(!profile.confirmed||!latest.finding.eligible.includes(id))return;
-    if(id==='toxicology'&&!validateToxOptions())return;
+    const id=selection;
+    if(id==='toxicology'){
+      if(!validateToxOptions())return;
+      if(toxNeedsImport()){
+        const accession=toxRequestedGSE();
+        if(!/^GSE[1-9]\d{0,8}$/.test(accession)){
+          message('researchRunStatus',lng('请输入有效的 GSE 编号。','Enter a valid GSE accession.'),true);
+          $('toxAccession').focus();
+          return;
+        }
+        checking=true;
+        clearPlanOutput();
+        drawProtocol();
+        const stop=trackRun();
+        message('researchRunStatus',lng('正在下载并检查 ','Loading and checking ')+accession+'…');
+        try{
+          await importToxGSE(accession);
+        }catch(error){
+          message('researchRunStatus',accession+' · '+error.message,true);
+          return;
+        }finally{
+          stop();
+          checking=false;
+          refreshData();
+        }
+        if(!latest.finding.eligible.includes(id)){
+          message('researchRunStatus',latest.finding.reason,true);
+          $('rpRecommendation').scrollIntoView({block:'center'});
+          return;
+        }
+      }
+    }
+    const {profile,files}=latest;
+    if(!latest.finding.eligible.includes(id))return;
     if(id!=='toxicology'&&profile.tumor&&/\b(normal|healthy|control)\b|正常|健康|对照/i.test($('case').value)){
       message('researchRunStatus',lng('比较组名称提示正常或对照。请核对方向与肿瘤组织选项。','The comparison group appears to be a control. Check direction and tumor status.'),true);
       return;

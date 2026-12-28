@@ -1,6 +1,71 @@
 'use strict';
 
-function rankModel1Hubs(edges, top, methodCount=6) {
+// Bron–Kerbosch with a pivot, in the same sorted vertex order for every protocol.
+// Bitsets accelerate membership tests on large CTD overlaps. Fall back to the
+// existing adjacency sets if packing a larger graph would exceed 48 MiB.
+function maximalCliqueCentrality(names, adjacency, byName, maxVisits) {
+  const words=Math.ceil(names.length/32);
+  const packed=names.length*words*Uint32Array.BYTES_PER_ELEMENT<=48*1024*1024;
+  const rows=names.map(name=>{
+    const peers=adjacency.get(name);
+    if(!packed)return peers;
+    const bits=new Uint32Array(words);
+    for(const peer of peers){
+      const index=byName.get(peer);
+      bits[index>>>5]|=1<<(index&31);
+    }
+    return bits;
+  });
+  const adjacent=packed
+    ? (row,index)=>row[index>>>5]&(1<<(index&31))
+    : (row,index)=>row.has(names[index]);
+  const mcc=names.map(()=>0n);
+  const path=[];
+  // A maximal clique of size k contributes (k - 1)! to every member.
+  const weights=[1n,1n,1n];
+  let visits=0;
+  function cliques(remaining,excluded) {
+    if(++visits>maxVisits)throw Error('MCC search exceeded the computation limit');
+    if(!remaining.length&&!excluded.length){
+      while(weights.length<=path.length){
+        const previous=weights.length-1;
+        weights.push(weights[previous]*BigInt(previous));
+      }
+      for(const node of path)mcc[node]+=weights[path.length];
+      return;
+    }
+    let best=-1,pivot;
+    for(const pool of [remaining,excluded]){
+      for(const node of pool){
+        const row=rows[node];
+        let count=0;
+        for(const candidate of remaining)if(adjacent(row,candidate))count++;
+        if(count>best){
+          pivot=row;
+          best=count;
+        }
+      }
+    }
+    for(let i=0;i<remaining.length;){
+      const node=remaining[i];
+      if(adjacent(pivot,node)){
+        i++;
+        continue;
+      }
+      const row=rows[node];
+      const neighbor=value=>adjacent(row,value);
+      path.push(node);
+      cliques(remaining.filter(neighbor),excluded.filter(neighbor));
+      path.pop();
+      remaining.splice(i,1);
+      excluded.push(node);
+    }
+  }
+  cliques(names.map((_,i)=>i),[]);
+  return mcc;
+}
+
+function rankModel1Hubs(edges, top, methodCount=6, maxVisits=200000) {
   const adjacency=new Map();
   for(const [a,b] of edges) {
     if(!adjacency.has(a))adjacency.set(a,new Set());
@@ -12,29 +77,10 @@ function rankModel1Hubs(edges, top, methodCount=6) {
   const neighbors=names.map(name=>[...adjacency.get(name)].sort());
   const byName=new Map(names.map((name,i)=>[name,i]));
   const scores=names.map((name,i)=>[neighbors[i].length,0,0,0,0,0]);
-  const mcc=scores.map(()=>0n);
-  let visits=0;
-  function cliques(path,remaining,excluded) {
-    if(++visits>200000)throw Error('MCC search exceeded the computation limit');
-    if(!remaining.size&&!excluded.size){
-      let weight=1n;
-      for(let i=2;i<path.length;i++)weight*=BigInt(i);
-      for(const node of path)mcc[byName.get(node)]+=weight;
-      return;
-    }
-    const pivot=[...remaining,...excluded].reduce((best,node)=>{
-      const count=[...remaining].filter(value=>adjacency.get(node).has(value)).length;
-      return count>best.count?{node,count}:best;
-    },{node:null,count:-1}).node;
-    for(const node of [...remaining].filter(value=>!adjacency.get(pivot)?.has(value))){
-      const next=adjacency.get(node);
-      cliques([...path,node],new Set([...remaining].filter(value=>next.has(value))),new Set([...excluded].filter(value=>next.has(value))));
-      remaining.delete(node);
-      excluded.add(node);
-    }
-  }
-  cliques([],new Set(names),new Set());
-  for(const [i,name] of names.entries()){
+  const mcc=maximalCliqueCentrality(names,adjacency,byName,maxVisits);
+  // Two-rank protocols need only degree and MCC. Skip all remaining graph traversals.
+  for(let i=0;methodCount>=3&&i<names.length;i++){
+    const name=names[i];
     const seen=new Set(),allowed=adjacency.get(name);
     for(const first of allowed){
       if(seen.has(first))continue;

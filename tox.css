@@ -16,3 +16,18 @@
 #toxResult:not(:empty){margin:.85rem 0}
 #toxResult strong{display:block}
 #toxOptions [hidden],#toxOptions[hidden],#rpOptional[hidden],#researchPlanner .layout-picker[hidden]{display:none!important}
+#toxOptions .tox-byline label{margin:.5rem 0 .25rem;font-weight:650}
+#toxOptions .tox-byline button{margin:0}
+#toxOptions #toxFind{background:transparent;color:var(--accent);border:0;box-shadow:none;padding:.25rem;min-height:1.75rem;font-size:.81rem}
+#toxOptions #toxFind:hover{text-decoration:underline}
+#toxOptions #toxFind[aria-expanded=true]{text-decoration:underline}
+#toxOptions #toxSearch{margin:.32rem 0}
+#toxOptions :is(#toxSearch,#toxPollutant,#toxAccession,#toxSource){width:100%;max-width:100%;min-width:0}
+#toxGroupHint{display:block;line-height:1.5;margin-top:.35rem}
+#toxPicker{margin-top:.55rem}
+#toxCite{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.25rem .5rem;margin-top:.4rem;font-variant-numeric:tabular-nums}
+#toxOptions label.tox-switch{display:flex;align-items:center;gap:.5rem;font-weight:500}
+#toxOptions label.tox-switch input{width:auto;margin:0}
+#toxOptions :is(#toxArticle,#toxStudy){display:block;font-size:.8rem;margin-top:.35rem}
+#researchPlanner #rpActions[hidden],#researchPlanner #rpConfirmGroups:where([hidden]),#rpContrast label[hidden],#rpActions button[hidden]{display:none!important}
+#researchPlanner:has(#toxOptions:not([hidden])) #rpRun{flex:1 0 auto}
