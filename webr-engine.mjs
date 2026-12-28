@@ -435,8 +435,9 @@ export async function planCox(tsv,timePoint,minHubs=2){
   }finally{await r.evalRVoid(`unlink(file.path("/tmp", c(${names.map(n=>JSON.stringify(n)).join(',')})))`);}
 }
 
-export async function planConsensus(tsv,repeats=100,maxGroups=6) {
-  if(!Number.isInteger(repeats)||repeats<50||repeats>500||!Number.isInteger(maxGroups)||maxGroups<2||maxGroups>8)throw Error('Invalid consensus parameters.');
+export async function planConsensus(tsv,repeats=100,maxGroups=6,algorithm='hc') {
+  if(!['km','hc'].includes(algorithm))throw Error('Invalid consensus clustering algorithm.');
+  if(!Number.isInteger(repeats)||repeats<50||repeats>1000||!Number.isInteger(maxGroups)||maxGroups<2||maxGroups>9)throw Error('Invalid consensus parameters.');
   const r=await ready();
   await packageReady(r,'ConsensusClusterPlus');
   await packageReady(r,'cluster');
@@ -450,7 +451,7 @@ export async function planConsensus(tsv,repeats=100,maxGroups=6) {
       grDevices::pdf(NULL)
       on.exit(grDevices::dev.off(),add=TRUE)
       result <- ConsensusClusterPlus::ConsensusClusterPlus(x,maxK=min(${maxGroups}L,floor(ncol(x)/5)),reps=${repeats},
-        pItem=.8,pFeature=1,clusterAlg="hc",distance="euclidean",innerLinkage="ward.D2",finalLinkage="ward.D2",seed=2026,plot=NULL,writeTable=FALSE,verbose=FALSE)
+        pItem=.8,pFeature=1,clusterAlg="${algorithm}",distance="euclidean",innerLinkage="ward.D2",finalLinkage="ward.D2",seed=2026,plot=NULL,writeTable=FALSE,verbose=FALSE)
       ks <- seq.int(2,length(result))
       stats <- do.call(rbind,lapply(ks,function(k){
         m <- result[[k]]$consensusMatrix

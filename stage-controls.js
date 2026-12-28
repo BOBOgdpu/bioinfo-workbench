@@ -65,6 +65,7 @@ const figureStages = {
 const savedStageCuts = new Map();
 
 function stageDefaults(plan) {
+  if(plan===researchProtocols.senescence)return {};
   if(plan===researchProtocols.toxicology)return {score:plan.network/1000,top:plan.top};
   const keys=['gseaQ','oraQ','immQ','fit','moduleP','mm','gs','score','top'];
   keys.push('tf','minTargets','tfQ');

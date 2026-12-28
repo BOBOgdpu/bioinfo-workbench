@@ -706,6 +706,14 @@ async function runNamedPlan(id,plan,inputs){
 
 
 function planExpression(r,indices,names){
+  // Symbol-level fits can use expression already collapsed across probes.
+  if(r.expressionByGene){
+    const positions=new Map(r.indices.map((id,j)=>[id,j]));
+    return names.filter(name=>r.expressionByGene.has(name)).map(name=>{
+      const values=r.expressionByGene.get(name);
+      return {name,values:indices.map(id=>values[positions.get(id)])};
+    });
+  }
   const mapping=new Map(advancedGenes(r).map(row=>[row.gene,row.id]));
   const matrix=new Map(state.matrix.rows.map(row=>[row.id,row.values]));
   const totals=r.method==='limma'?null:sampleTotals(indices);

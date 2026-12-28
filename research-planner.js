@@ -29,7 +29,8 @@ const researchProtocols={
       ['Hub 分组 GSVA','Hub-stratified GSVA','Hallmark + KEGG · {permutations} permutations · BH < {gsvaQ}'],
       ['分层五折内部交叉验证','Five-fold internal CV','Ridge logistic · ROC, PR, calibration, DCA, MCC, balanced accuracy · cutoff 0.5 · supplementary {decision}'],
       ['校正后的免疫关联','Adjusted immune associations','Partial Spearman |ρ| > {rho} · BH < {immP}'],activityStep,['TF–Hub 定向注释','Directed TF–Hub annotations','TRRUST / DoRothEA / CollecTRI'],['药物互作','Drug interactions','DGIdb']]},
-  toxicology:toxProtocol
+  toxicology:toxProtocol,
+  senescence:senProtocol
 };
 
 function cohortAlgorithms(plan,profile){
@@ -164,6 +165,7 @@ async function runResearchProtocol(id,profile,files){
       for(const entry of notes.slice(firstNote))entry.section=section;
     }
   };
+  if(id==='senescence')return runSenescence({outputs,audit,mark,step,previews,savePlot,tables});
   const {alpha,effect}=protocolThresholds();
   $('alpha').value=alpha;
   $('effect').value=effect;
@@ -465,6 +467,7 @@ function installResearchPlanner(){
     <h2 id="researchTitle"></h2>
     <div id="rpCatalog" role="group" aria-labelledby="researchTitle"></div>
     <div id="toxOptions" hidden></div>
+    <div id="senOptions" hidden></div>
     <p id="rpRecommendation" role="status"></p><a id="rpReview" href="#design" hidden></a>
     <div id="optionalDemo">
       <button type="button" class="secondary" id="runLihcExample"></button>
@@ -513,6 +516,7 @@ function installResearchPlanner(){
     <p id="rpScope" hidden></p>
     <div class="actions" id="rpActions" hidden><button type="button" id="rpRun"></button><button class="secondary" type="button" id="rpSave"></button></div>
     <div id="toxResult" aria-live="polite"></div>
+    <div id="senResult" aria-live="polite"></div>
     <div id="rpProgress">
       <div id="rpRunning" hidden>
         <span class="rp-spinner" aria-hidden="true"></span>
@@ -576,8 +580,11 @@ function installResearchPlanner(){
     rpScale:[['log','log₂(x)','log₂(x)'],['log1','log₂(x + 1)','log₂(x + 1)'],['linear','线性表达 / counts','Linear / counts']]
   };
   let currentMatrix,selection='network',latest=null,running=false,checking=false,contrastKey='';
-  let manualSelection = new URLSearchParams(location.search).get('protocol')==='toxicology';
-  if(manualSelection)selection='toxicology';
+  const requested=new URLSearchParams(location.search).get('protocol');
+  let manualSelection=['toxicology','senescence'].includes(requested);
+  if(manualSelection)selection=requested;
+  installSenOptions();
+  $('senGSE').addEventListener('input',()=>{if(!checking&&!running)clearPlanOutput();});
   installToxOptions();
   const choices = new Map();
   for (const [key, plan] of Object.entries(researchProtocols)) {
@@ -605,7 +612,7 @@ function installResearchPlanner(){
       preview.hidden=false;
       preview.replaceChildren();
       preview.classList.remove('preview-above');
-      const optional=latest&&key!=='toxicology'?extraSteps(latest.profile):[];
+      const optional=latest&&plan.stars?extraSteps(latest.profile):[];
       for(const [zh,en,details] of plan.steps.concat(optional)){
         const line=document.createElement('span');
         line.textContent=lng(zh,en)+' · '+protocolDetail(details,key);
@@ -639,6 +646,7 @@ function installResearchPlanner(){
     clearDownload($('researchWordZh'));
     $('rpFigureTitle').hidden=true;
     $('toxResult').replaceChildren();
+    $('senResult').replaceChildren();
     if(state.planExport){
       state.planNotes=null;
       state.planName=null;
@@ -667,12 +675,16 @@ function installResearchPlanner(){
         button.querySelector('.stars').textContent=lng('网络毒理学','Toxicology');
         title.textContent=lng('+ CTD 污染物','+ CTD');
       }
+      if(key==='senescence'){
+        button.querySelector('.stars').textContent=lng('细胞衰老','Senescence');
+        title.textContent=lng('+ ML 预后','+ ML survival');
+      }
       badge.hidden = !recommended;
       badge.textContent = lng('推荐', 'Recommended');
       button.disabled = running || checking;
       button.setAttribute('aria-pressed', String(key === selection));
       button.setAttribute('aria-label', [
-        key==='toxicology'?lng('文献方案','Article protocol'):lng(['一星', '二星', '三星'][plan.stars - 1], plan.stars + '-star'),
+        !plan.stars?lng('文献方案','Article protocol'):lng(['一星', '二星', '三星'][plan.stars - 1], plan.stars + '-star'),
         lng(...plan.name), recommended ? badge.textContent : ''
       ].join(' ').trim());
     }
@@ -689,6 +701,11 @@ function installResearchPlanner(){
     if(state.matrix!==currentMatrix){
       // Retain a manually selected protocol across data changes. Recheck all new inputs.
       currentMatrix=state.matrix;
+      if(!checking){
+        $('senGSE').value=/^GSE\d+$/.test(state.source)?state.source:'';
+        $('senUpload').value='';
+        $('senUnit').value='auto';
+      }
       $('rpPackageStatus').replaceChildren();
       contrastKey='';
       message('rpReuseStatus','');
@@ -748,7 +765,7 @@ function installResearchPlanner(){
         lng('LM22 与模块相关按患者聚类校正，另报配对结果','LM22 and module tests use patient-clustered inference and a paired subset check'));
       $('researchSummary').textContent+='\n'+parts.join('\n');
     }
-    const eligible=[];
+    const eligible=['senescence'];
     let reason='';
     if(!profile.hasMatrix)reason=lng('先导入一份人类 bulk 表达矩阵，再选定两组。','Import one human bulk matrix and select two groups.');
     else if(ref===test||min<2)reason=lng('请先设置两个不同的组，每组至少两个样本。','Set two groups with at least two samples each.');
@@ -801,7 +818,7 @@ function installResearchPlanner(){
     pane.classList.toggle('needs-data',!available&&profile.hasMatrix&&!importing);
     const panel=$('rpProtocol');
     const list = document.createElement('ol');
-    for (const [zh,en,detail] of plan.steps.concat(tox?[]:extraSteps(profile))) {
+    for (const [zh,en,detail] of plan.steps.concat(plan.stars?extraSteps(profile):[])) {
       const item = document.createElement('li');
       const name = document.createElement('strong');
       const text = document.createElement('small');
@@ -847,6 +864,7 @@ function installResearchPlanner(){
     $('rpSave').disabled = running || checking || !available;
     $('rpReuse').disabled=running||checking||!profile.hasMatrix;
     $('rpCutoffs').inert = $('rpEvidence').inert = $('rpDataSettings').inert = running || checking;
+    drawSenOptions(selection==='senescence',running||checking);
   }
 
   for(const [designId,planId] of [['effect','rpEffect'],['alpha','rpAlpha']]){
@@ -957,7 +975,7 @@ function installResearchPlanner(){
     if(!latest?.finding.eligible.includes(selection)||!$('rpAlpha').reportValidity()||!$('rpEffect').reportValidity()||!commitStageCuts())return;
     const {profile}=latest,plan=researchProtocols[selection];
     const tox=selection==='toxicology';
-    const data={protocol:plan.name[1],stars:plan.stars,profile:tox?toxSettings(profile):profile,cuts:planCuts(selection),...protocolThresholds(),steps:plan.steps.concat(tox?[]:extraSteps(profile)).map(([zh,en,threshold])=>({zh,en,threshold:protocolDetail(threshold,selection)})),
+    const data={protocol:plan.name[1],stars:plan.stars,profile:tox?toxSettings(profile):profile,cuts:planCuts(selection),...protocolThresholds(),steps:plan.steps.concat(plan.stars?extraSteps(profile):[]).map(([zh,en,threshold])=>({zh,en,threshold:protocolDetail(threshold,selection)})),
       scope:'Single human bulk cohort. Immune, pathway and regulatory scores are exploratory.',
       status:'Check the execution audit for completed stages.'};
     const link=downloadLink(new File([JSON.stringify(data,null,2)],datasetFilename('Research-'+selection+'-protocol.json'),{type:'application/json'}));
@@ -1013,13 +1031,14 @@ function installResearchPlanner(){
     if(running||checking||$('demo').disabled||!latest||!researchProtocols[selection])return;
     refresh();
     const id=selection;
-    if(id==='toxicology'){
-      if(!validateToxOptions())return;
-      if(toxNeedsImport()){
-        const accession=toxRequestedGSE();
+    const sen=id==='senescence';
+    if(id==='toxicology'||sen){
+      if(!sen&&!validateToxOptions())return;
+      const accession=sen?senRequestedGSE():toxRequestedGSE();
+      if(sen?(!state.matrix||accession&&state.source!==accession):toxNeedsImport()){
         if(!/^GSE[1-9]\d{0,8}$/.test(accession)){
           message('researchRunStatus',lng('请输入有效的 GSE 编号。','Enter a valid GSE accession.'),true);
-          $('toxAccession').focus();
+          $(sen?'senGSE':'toxAccession').focus();
           return;
         }
         checking=true;
@@ -1046,16 +1065,16 @@ function installResearchPlanner(){
     }
     const {profile,files}=latest;
     if(!latest.finding.eligible.includes(id))return;
-    if(id!=='toxicology'&&profile.tumor&&/\b(normal|healthy|control)\b|正常|健康|对照/i.test($('case').value)){
+    if(!sen&&id!=='toxicology'&&profile.tumor&&/\b(normal|healthy|control)\b|正常|健康|对照/i.test($('case').value)){
       message('researchRunStatus',lng('比较组名称提示正常或对照。请核对方向与肿瘤组织选项。','The comparison group appears to be a control. Check direction and tumor status.'),true);
       return;
     }
-    if(!$('rpAlpha').reportValidity()||!$('rpEffect').reportValidity()||!commitStageCuts())return;
+    if(!sen&&(!$('rpAlpha').reportValidity()||!$('rpEffect').reportValidity()||!commitStageCuts()))return;
     manualSelection=true;
     running=true;drawProtocol();
     if(!$('galleryView').hidden)selectView('charts');
     clearPlanOutput();
-    message('researchRunStatus',lng('正在运行差异分析…','Running differential expression…'));
+    message('researchRunStatus',sen?lng('正在核对随访与基因覆盖…','Checking follow-up and gene coverage…'):lng('正在运行差异分析…','Running differential expression…'));
     const finishProgress=trackRun();
     const controls=['data','design','language','outputNav','results','figureStylePicker'].map($).filter(Boolean);
     const previous=controls.map(element=>element.inert);

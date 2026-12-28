@@ -60,7 +60,7 @@ function toxFigureGroups(previews) {
   return groups;
 }
 
-function toxFigureCanvas(panels) {
+function toxFigureCanvas(panels,labelPanels=true) {
   // Two long panels fit best stacked. Reserve a larger row for dense heatmaps
   // or LM22 plots, and put the score summary above pairs of docking poses.
   const columns = panels.length < 3 ? 1 : 2;
@@ -99,7 +99,7 @@ function toxFigureCanvas(panels) {
           x+w<=page.width-margin+.1 && top+h<=page.height-margin+.1)) {
       throw Error('Invalid panel bounds for '+panels[i].name);
     }
-    ctx.fillText(figurePanelLetter(i),x+6,baseline);
+    if(labelPanels)ctx.fillText(figurePanelLetter(i),x+6,baseline);
     ctx.drawImage(canvas,x,top,w,h);
     // Embed unmodified drawing commands. vectorFile applies the paper palette
     // once to the complete sheet, preserving panel-specific color edits.
