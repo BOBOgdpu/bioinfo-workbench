@@ -397,7 +397,7 @@ png pocket.png, 2400, 1800, dpi=300, ray=1
 
 function personalDockingOutput(run,ligand,audit,outputs){
   const runs=[run],{scores:rows,result,record}=run;
-  const {heavy,symbol,taxon,config}=record;
+  const {heavy,symbol,accession,taxon,config}=record;
   const {budget}=config;
   outputs.tsv('docking-audit',audit);
   outputs.tsv('docking-QC',[['dataset','target','primary_symbol','UniProt','drug','ligand_source','heavy_atoms','torsions','PDB','chain','resolution_A','missing_REMARK465','CID','pocket_ligand','center_A','box_A','exhaustiveness','seed','budget','retrieved','read_at','top_pose_RMSD_A','min_RMSD_A','validation'],
