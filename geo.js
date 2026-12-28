@@ -197,6 +197,7 @@ function geoMethodNote(info,zh){
   const lines=[];
   if(info.converted)lines.push(zh?'归一化表达值经 log₂(x + 1) 转换后进入线性模型。':
     'Normalized expression was transformed as log₂(x + 1) before linear modeling.');
+  if(info.quantile)lines.push(zh?'剔除存在缺失值的探针后，对各样本的对数表达值做分位数标准化。':'Probes with missing values were excluded and log intensities were quantile normalized across samples.');
   if(info.kind==='log')lines.push(zh?'直接使用作者提供的对数表达值。':'We used the submitted log-scale expression values.');
   if(info.platforms.length>1)lines.push(zh?'样本来自多个平台（'+info.platforms.join('、')+'），可能存在平台效应。':
     'Samples spanned multiple platforms ('+info.platforms.join(', ')+'), a potential source of technical variation.');
@@ -376,6 +377,22 @@ async function geoCountArchive(url,meta){
 }
 
 async function importGeo(id){
+  if(id==='GSE24807'){
+    message('geoStatus',lng('正在读取 GSE24807 和 GPL2895 注释…','Loading GSE24807 and GPL2895…'));
+    const [raw,samples,annotation]=await Promise.all([
+      response('GSE24807-log.tsv.gz').then(unzip),
+      response('GSE24807-samples.json').then(res=>res.json()),
+      response('GPL2895.json.gz').then(unzip).then(JSON.parse)
+    ]);
+    const matrix=parseMatrix(raw);
+    if(matrix.ids.length!==samples.length||matrix.ids.some((id,i)=>id!==samples[i].id))throw Error('GSE24807 sample alignment failed.');
+    setData(matrix,samples,id,annotation);
+    Object.assign(state,{geoTechnology:'array',organism:'Homo sapiens',geoTitle:'NASH vs normal liver',
+      geoFiles:['GSE24807_series_matrix.txt.gz','GPL2895.annot.gz'],
+      geoImport:{kind:'normalized',converted:true,platforms:['GPL2895'],external:0,groupField:'disease state',quantile:true}});
+    message('geoStatus',lng('已导入 GSE24807 · CodeLink 肝组织芯片。对照与病例的样本来源不同，请核对比较方向。','Loaded GSE24807 · CodeLink liver array. Controls and cases differ in tissue sourcing. Check the contrast.'));
+    return;
+  }
   const dir=geoDirectory(id),matrixDir=dir+'matrix/',suppDir=dir+'suppl/';
   const files=$('geoFiles');
   files.replaceChildren();

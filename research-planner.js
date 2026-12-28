@@ -12,6 +12,7 @@ const deeperSteps=[['Reactome GSEA 与全样本 GSVA','Reactome GSEA and phenoty
 const hubAuditStep=['Hub 共线性与截断敏感性','Hub collinearity and truncation','Spearman / VIF · all vs Top 10 vs retained'];
 const activityStep=['全局 TF 活性差异推断','Global inferred TF activity differences (DoRothEA)','DoRothEA A/B · n ≥ {minTargets} · BH < {tfQ}'];
 const researchProtocols={
+  toxicology:toxProtocol,
   network:{stars:1,name:['基础版','Basic'],network:400,algorithms:2,top:10,max:5,
     steps:[...cohortCommonSteps,
       ['双算法筛选','Two-rank intersection','STRING {score} · Degree ∩ MCC · Top {top}'],
@@ -192,6 +193,7 @@ async function runResearchProtocol(id,profile,files){
     });
   }
   mark('PCA sample check','completed',r.indices.length,'PC1 / PC2 · within-group |robust z| > 3.5','MAD × 1.4826',flagged+' flagged for review, all samples retained','QC');
+  if(id==='toxicology')return runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previews,savePlot,tables});
   if(genes.length<MIN_ORA_BACKGROUND){
     const reason='Measured background too small for ORA ('+genes.length+' unique tested symbols, minimum '+MIN_ORA_BACKGROUND+').';
     notes.push({results:reason+' GO and KEGG enrichment were omitted.'});
@@ -461,6 +463,8 @@ function installResearchPlanner(){
   section.innerHTML=`
     <h2 id="researchTitle"></h2>
     <div id="rpCatalog" role="group" aria-labelledby="researchTitle"></div>
+    <div id="literaturePlans"></div>
+    <div id="toxOptions" hidden></div>
     <p id="rpRecommendation" role="status"></p><a id="rpReview" href="#design" hidden></a>
     <div id="optionalDemo">
       <button type="button" class="secondary" id="runLihcExample"></button>
@@ -508,6 +512,7 @@ function installResearchPlanner(){
     </details>
     <p id="rpScope" hidden></p>
     <div class="actions" id="rpActions" hidden><button type="button" id="rpRun"></button><button class="secondary" type="button" id="rpSave"></button></div>
+    <div id="toxResult" aria-live="polite"></div>
     <div id="rpProgress">
       <div id="rpRunning" hidden>
         <span class="rp-spinner" aria-hidden="true"></span>
@@ -571,7 +576,9 @@ function installResearchPlanner(){
     rpScale:[['log','log₂(x)','log₂(x)'],['log1','log₂(x + 1)','log₂(x + 1)'],['linear','线性表达 / counts','Linear / counts']]
   };
   let currentMatrix,selection='network',latest=null,running=false,checking=false,contrastKey='';
-  let manualSelection = false;
+  let manualSelection = new URLSearchParams(location.search).get('protocol')==='toxicology';
+  if(manualSelection)selection='toxicology';
+  installToxOptions();
   const choices = new Map();
   for (const [key, plan] of Object.entries(researchProtocols)) {
     const button = document.createElement('button');
@@ -582,7 +589,7 @@ function installResearchPlanner(){
     const stars = document.createElement('span');
     stars.className = 'stars';
     stars.setAttribute('aria-hidden', 'true');
-    stars.textContent = '★'.repeat(plan.stars);
+    stars.textContent = key==='toxicology'?'': '★'.repeat(plan.stars);
     const title = document.createElement('strong');
     const badge = document.createElement('small');
     const preview=document.createElement('span');
@@ -598,13 +605,13 @@ function installResearchPlanner(){
       preview.hidden=false;
       preview.replaceChildren();
       preview.classList.remove('preview-above');
-      const optional=latest?extraSteps(latest.profile):[];
+      const optional=latest&&key!=='toxicology'?extraSteps(latest.profile):[];
       for(const [zh,en,details] of plan.steps.concat(optional)){
         const line=document.createElement('span');
         line.textContent=lng(zh,en)+' · '+protocolDetail(details,key);
         preview.append(line);
       }
-      const bounds=$('rpCatalog').getBoundingClientRect();
+      const bounds=button.parentElement.getBoundingClientRect();
       const below=window.innerHeight-bounds.bottom-16;
       const above=bounds.top-16;
       const flip=below<preview.scrollHeight&&above>below;
@@ -623,7 +630,7 @@ function installResearchPlanner(){
       drawProtocol();
     };
     choices.set(key, {button, title, badge});
-    $('rpCatalog').append(button);
+    $(key==='toxicology'?'literaturePlans':'rpCatalog').append(button);
   }
 
   function clearPlanOutput(){
@@ -631,6 +638,7 @@ function installResearchPlanner(){
     clearDownload($('researchWord'));
     clearDownload($('researchWordZh'));
     $('rpFigureTitle').hidden=true;
+    $('toxResult').replaceChildren();
     if(state.planExport){
       state.planNotes=null;
       state.planName=null;
@@ -655,12 +663,13 @@ function installResearchPlanner(){
       const plan = researchProtocols[key];
       const recommended = key === finding.recommended;
       title.textContent = lng(...plan.name);
+      if(key==='toxicology')button.querySelector('.stars').textContent=lng('文献方案','Literature');
       badge.hidden = !recommended;
       badge.textContent = lng('推荐', 'Recommended');
       button.disabled = running || checking;
       button.setAttribute('aria-pressed', String(key === selection));
       button.setAttribute('aria-label', [
-        lng(['一星', '二星', '三星'][plan.stars - 1], plan.stars + '-star'),
+        key==='toxicology'?lng('文献方案','Article protocol'):lng(['一星', '二星', '三星'][plan.stars - 1], plan.stars + '-star'),
         title.textContent, recommended ? badge.textContent : ''
       ].join(' ').trim());
     }
@@ -682,6 +691,8 @@ function installResearchPlanner(){
       message('rpReuseStatus','');
       clearPlanOutput();
       $('rpDrug').value='';
+      $('toxQuality').value='';
+      $('toxDock').value='';
       resetOptions();
       $('rpScale').value=state.tcga||state.geoImport?.converted?'log1':state.geoCounts||$('method').value!=='limma'?'linear':'log';
       $('rpAffy').checked=state.source==='GSE15605';
@@ -742,11 +753,11 @@ function installResearchPlanner(){
     else if(!profile.confirmed)reason=lng('请核对下方参照组与比较组，勾选确认后即可运行。','Check the groups below and confirm the comparison.');
     else if(profile.species!=='human'||profile.type==='unknown')reason=lng('请核对人类物种与数据类型。LM22 和网络注释需要人类基因。','Confirm human species and assay for LM22 and network annotations.');
     else if(total<20){
-      eligible.push('network','stability');
+      eligible.push('network','stability','toxicology');
       reason=lng('当前共 '+total+' 例。WGCNA 至少需 20 例。将运行差异分析等可用步骤，需 Hub 的步骤将跳过。','WGCNA requires 20 samples. Available analyses will run. Hub-dependent analyses will be skipped.');
     }
     else{
-      eligible.push('network','stability');
+      eligible.push('network','stability','toxicology');
       if(total>=26&&min>=5)eligible.push('validation');
     }
     const recommended=total>=60&&min>=15?'validation':total>=30&&min>=5?'stability':'network';
@@ -762,7 +773,9 @@ function installResearchPlanner(){
     $('rpOptional').inert=running||checking;
     $('splicingNote').hidden=selection!=='validation';
     const plan = researchProtocols[selection];
+    const tox=selection==='toxicology';
     showOptions(profile);
+    drawToxOptions(tox,profile,running||checking);
     drawCatalog(finding);
     const available = finding.eligible.includes(selection);
     $('rpReview').hidden=!profile.hasMatrix;
@@ -772,10 +785,11 @@ function installResearchPlanner(){
     pane.textContent=finding.reason||(!available?lng('五折训练需要每组至少 5 例，总计至少 26 例。','Five-fold training needs ≥5 per group and ≥26 overall.'):
       reduced?lng('总数少于 40 或任一组少于 10 例，按小样本规则改用三算法。','Small-cohort rule: three ranks for n < 40 or < 10 in either group.'):
       lng('已确认两组，按单队列方案执行。','Two groups confirmed for single-cohort analysis.'));
+    if(tox&&available)pane.textContent=lng('两组已确认。将以实际受检基因为背景，检验交集是否超出随机期望。','Ready to test overlap against the measured background.');
     pane.classList.toggle('needs-data',!available&&profile.hasMatrix);
     const panel=$('rpProtocol');
     const list = document.createElement('ol');
-    for (const [zh,en,detail] of plan.steps.concat(extraSteps(profile))) {
+    for (const [zh,en,detail] of plan.steps.concat(tox?[]:extraSteps(profile))) {
       const item = document.createElement('li');
       const name = document.createElement('strong');
       const text = document.createElement('small');
@@ -798,7 +812,7 @@ function installResearchPlanner(){
         (['rho','immP'].includes(key)&&plan.stars<2&&!profile.association);
     }
     const scope=$('rpScope');
-    scope.hidden=!profile.hasMatrix;
+    scope.hidden=!profile.hasMatrix||tox;
     scope.textContent=[
       lng('筛选网络 Hub，查询 TF 靶向证据和药物互作。','Network hubs, TF evidence and drug interactions.'),
       lng('以分层重采样检查 Hub 表达效应，按中位数分组检验通路，再推断 TF 活性。','Resample expression effects, compare median-split pathways and infer TF activity.'),
@@ -809,12 +823,13 @@ function installResearchPlanner(){
     }
     $('rpPathways').closest('label').hidden=plan.stars>=2;
     $('rpAssociation').closest('label').hidden=plan.stars>=2;
-    $('rpDrug').closest('label').hidden=false;
+    $('rpDrug').closest('label').hidden=tox;
     $('rpEstimate').closest('label').hidden=true;
     $('rpGroupGsva').closest('label').hidden=plan.stars>=2;
     $('rpAffy').closest('label').hidden=profile.type!=='array'||!profile.tumor;
     $('rpScale').disabled=$('method').value!=='limma';
     if($('rpScale').disabled)$('rpScale').value='linear';
+    if(tox)for(const key of ['rpTumor','rpPathways','rpGroupGsva','rpAssociation','rpAffy'])$(key).closest('label').hidden=true;
     $('rpCheckPackages').disabled = running || checking;
     $('rpRun').disabled = running || checking || !available;
     $('rpSave').disabled = running || checking || !available;
@@ -866,8 +881,8 @@ function installResearchPlanner(){
     checking=true;drawProtocol();panel.textContent=lng('正在检查 R 依赖…','Checking R dependencies…');
     try{
       const {checkAnalysisPackages}=await analysisEngine();
-      const packages=['limma','dynamicTreeCut','e1071'];
-      if(latest.profile.extras.consensus)packages.push('ConsensusClusterPlus','cluster');
+      const packages=id==='toxicology'?['limma','e1071']:['limma','dynamicTreeCut','e1071'];
+      if(id!=='toxicology'&&latest.profile.extras.consensus)packages.push('ConsensusClusterPlus','cluster');
       if($('method').value==='DESeq2')packages.push('DESeq2');
       let reports;
       await action('research','rpPackageStatus',async()=>{reports=await checkAnalysisPackages(packages);});
@@ -894,6 +909,7 @@ function installResearchPlanner(){
         !Number.isFinite(saved.effect)||saved.effect<0||!saved.plots||!['samples','mean','off'].includes(saved.ellipse))throw Error();
       const styles=readProtocolStyles(saved.plots);
       const cuts=checkStageCuts(researchProtocols[saved.protocol],saved.cuts);
+      if(saved.protocol==='toxicology')restoreToxSettings(saved.profile);
       savedStageCuts.set(saved.protocol,cuts);
       delete $('stageCutoffs').dataset.plan;
       // Data, cohort evidence, annotations and credentials must belong to this run.
@@ -925,9 +941,11 @@ function installResearchPlanner(){
     }
   };
   $('rpSave').onclick=()=>{
+    if(selection==='toxicology'&&!validateToxOptions())return;
     if(!latest?.finding.eligible.includes(selection)||!$('rpAlpha').reportValidity()||!$('rpEffect').reportValidity()||!commitStageCuts())return;
     const {profile}=latest,plan=researchProtocols[selection];
-    const data={protocol:plan.name[1],stars:plan.stars,profile,cuts:planCuts(selection),...protocolThresholds(),steps:plan.steps.concat(extraSteps(profile)).map(([zh,en,threshold])=>({zh,en,threshold:protocolDetail(threshold,selection)})),
+    const tox=selection==='toxicology';
+    const data={protocol:plan.name[1],stars:plan.stars,profile:tox?toxSettings(profile):profile,cuts:planCuts(selection),...protocolThresholds(),steps:plan.steps.concat(tox?[]:extraSteps(profile)).map(([zh,en,threshold])=>({zh,en,threshold:protocolDetail(threshold,selection)})),
       scope:'Single human bulk cohort. Immune, pathway and regulatory scores are exploratory.',
       status:'Check the execution audit for completed stages.'};
     const link=downloadLink(new File([JSON.stringify(data,null,2)],datasetFilename('Research-'+selection+'-protocol.json'),{type:'application/json'}));
@@ -984,7 +1002,8 @@ function installResearchPlanner(){
     refresh();
     const id=selection,{profile,files}=latest;
     if(!profile.confirmed||!latest.finding.eligible.includes(id))return;
-    if(profile.tumor&&/\b(normal|healthy|control)\b|正常|健康|对照/i.test($('case').value)){
+    if(id==='toxicology'&&!validateToxOptions())return;
+    if(id!=='toxicology'&&profile.tumor&&/\b(normal|healthy|control)\b|正常|健康|对照/i.test($('case').value)){
       message('researchRunStatus',lng('比较组名称提示正常或对照。请核对方向与肿瘤组织选项。','The comparison group appears to be a control. Check direction and tumor status.'),true);
       return;
     }

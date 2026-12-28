@@ -1,0 +1,87 @@
+[
+  {
+    "id": "GSM435828",
+    "group": "Normal liver",
+    "title": "Global gene expression of NASH patients, Normal control A486"
+  },
+  {
+    "id": "GSM435833",
+    "group": "Normal liver",
+    "title": "Global gene expression of NASH patients, normal control A643"
+  },
+  {
+    "id": "GSM610718",
+    "group": "Normal liver",
+    "title": "Global gene expression of NASH patients, normal control A99"
+  },
+  {
+    "id": "GSM610737",
+    "group": "Normal liver",
+    "title": "Global gene expression of NASH patients, normal control A107"
+  },
+  {
+    "id": "GSM610738",
+    "group": "Normal liver",
+    "title": "Global gene expression of NASH patients, normal control A154"
+  },
+  {
+    "id": "GSM435821",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patients, P53"
+  },
+  {
+    "id": "GSM435822",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patients, P55"
+  },
+  {
+    "id": "GSM435823",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patient, P59"
+  },
+  {
+    "id": "GSM435824",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patients, P35"
+  },
+  {
+    "id": "GSM435825",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patients, P37"
+  },
+  {
+    "id": "GSM435826",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patients, P40"
+  },
+  {
+    "id": "GSM435827",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patients, P41"
+  },
+  {
+    "id": "GSM610690",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patient, P34"
+  },
+  {
+    "id": "GSM610691",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patients, P51"
+  },
+  {
+    "id": "GSM610695",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patients, P62"
+  },
+  {
+    "id": "GSM610696",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patients, P64"
+  },
+  {
+    "id": "GSM610717",
+    "group": "NASH",
+    "title": "Global gene expression of NASH patients, P66"
+  }
+]
