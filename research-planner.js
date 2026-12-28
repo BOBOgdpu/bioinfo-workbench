@@ -12,7 +12,6 @@ const deeperSteps=[['Reactome GSEA 与全样本 GSVA','Reactome GSEA and phenoty
 const hubAuditStep=['Hub 共线性与截断敏感性','Hub collinearity and truncation','Spearman / VIF · all vs Top 10 vs retained'];
 const activityStep=['全局 TF 活性差异推断','Global inferred TF activity differences (DoRothEA)','DoRothEA A/B · n ≥ {minTargets} · BH < {tfQ}'];
 const researchProtocols={
-  toxicology:toxProtocol,
   network:{stars:1,name:['基础版','Basic'],network:400,algorithms:2,top:10,max:5,
     steps:[...cohortCommonSteps,
       ['双算法筛选','Two-rank intersection','STRING {score} · Degree ∩ MCC · Top {top}'],
@@ -29,7 +28,8 @@ const researchProtocols={
       hubAuditStep,
       ['Hub 分组 GSVA','Hub-stratified GSVA','Hallmark + KEGG · {permutations} permutations · BH < {gsvaQ}'],
       ['分层五折内部交叉验证','Five-fold internal CV','Ridge logistic · ROC, PR, calibration, DCA, MCC, balanced accuracy · cutoff 0.5 · supplementary {decision}'],
-      ['校正后的免疫关联','Adjusted immune associations','Partial Spearman |ρ| > {rho} · BH < {immP}'],activityStep,['TF–Hub 定向注释','Directed TF–Hub annotations','TRRUST / DoRothEA / CollecTRI'],['药物互作','Drug interactions','DGIdb']]}
+      ['校正后的免疫关联','Adjusted immune associations','Partial Spearman |ρ| > {rho} · BH < {immP}'],activityStep,['TF–Hub 定向注释','Directed TF–Hub annotations','TRRUST / DoRothEA / CollecTRI'],['药物互作','Drug interactions','DGIdb']]},
+  toxicology:toxProtocol
 };
 
 function cohortAlgorithms(plan,profile){
@@ -464,7 +464,6 @@ function installResearchPlanner(){
   section.innerHTML=`
     <h2 id="researchTitle"></h2>
     <div id="rpCatalog" role="group" aria-labelledby="researchTitle"></div>
-    <div id="literaturePlans"></div>
     <div id="toxOptions" hidden></div>
     <p id="rpRecommendation" role="status"></p><a id="rpReview" href="#design" hidden></a>
     <div id="optionalDemo">
@@ -631,7 +630,7 @@ function installResearchPlanner(){
       refresh();
     };
     choices.set(key, {button, title, badge});
-    $(key==='toxicology'?'literaturePlans':'rpCatalog').append(button);
+    $('rpCatalog').append(button);
   }
 
   function clearPlanOutput(){
@@ -664,14 +663,17 @@ function installResearchPlanner(){
       const plan = researchProtocols[key];
       const recommended = key === finding.recommended;
       title.textContent = lng(...plan.name);
-      if(key==='toxicology')button.querySelector('.stars').textContent=lng('文献方案','Literature');
+      if(key==='toxicology'){
+        button.querySelector('.stars').textContent=lng('网络毒理学','Toxicology');
+        title.textContent=lng('+ CTD 污染物','+ CTD');
+      }
       badge.hidden = !recommended;
       badge.textContent = lng('推荐', 'Recommended');
       button.disabled = running || checking;
       button.setAttribute('aria-pressed', String(key === selection));
       button.setAttribute('aria-label', [
         key==='toxicology'?lng('文献方案','Article protocol'):lng(['一星', '二星', '三星'][plan.stars - 1], plan.stars + '-star'),
-        title.textContent, recommended ? badge.textContent : ''
+        lng(...plan.name), recommended ? badge.textContent : ''
       ].join(' ').trim());
     }
   }

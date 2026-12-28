@@ -290,7 +290,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   if(!genes.length)throw Error(lng('未识别到唯一的人类基因符号，请核对平台注释。','No unambiguous human symbols. Check platform annotation.'));
   const d={source:state.source,ref:r.ref,test:r.test,nRef:r.nA,nTest:r.nB,scope:$('toxSource').value,
     background:genes.length,degCount:degs.length,cuts:outputs.cuts,terms:[],edges:[],candidates:[],hubs:[],
-    immune:[],correlations:[],tf:[],dock:[],expression:[],profile:toxSettings(profile)};
+    immune:[],correlations:[],tf:[],dock:[],structures:{runs:[],failures:[]},expression:[],profile:toxSettings(profile)};
   message('researchRunStatus',lng('正在匹配化学物证据与基因符号…','Matching chemical evidence and gene symbols…'));
   const evidence=await toxEvidence(d.scope);
   d.chemical=evidence.chemical;
@@ -360,8 +360,10 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     if(lm)await step('Hub–LM22',d.hubs.length*lm.length,'BH < 0.05','Spearman','Association',()=>toxCorrelations(d,r,lm,outputs));
     await step('TF–hub annotations',d.hubs.length,'Exact targets','TRRUST human v2','Regulation',()=>toxRegulators(d,outputs));
   }
-  if($('toxDock').files.length)await step('Structural evidence',d.tf.length,'Matched TF only','Imported scores','Exploratory',()=>toxDocking(d,outputs));
-  else mark('Docking','empty',d.tf.length,'Optional','External file','No external docking scores supplied.','Unassessed');
+  if(d.profile.docking&&d.hubs.length){
+    await step('Hub–pollutant docking',d.hubs.length,'Human receptors · PubChem CID','AutoDock Vina 1.2.7','Exploratory',()=>toxScreenHubs(d,outputs));
+  }else mark('Hub–pollutant docking','empty',d.hubs.length,'Human receptors','AutoDock Vina 1.2.7',d.profile.docking?'No prioritized hubs':'Disabled by user','Exploratory');
+  if($('toxDock').files.length)await step('Imported TF docking',d.tf.length,'Matched TF only','Imported scores','Exploratory',()=>toxDocking(d,outputs));
   d.missing=audit.filter(row=>['partial','unavailable'].includes(row[1])).map(row=>row[0]);
   const titles={
     workflow:['研究流程','Workflow'],overlap:['化学物关联基因交集','Gene overlap'],enrichment:['交集基因功能富集','Overlap enrichment'],
@@ -373,7 +375,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     volcano:['比较组相对参照组的表达变化。虚线表示预设效应量与 BH 校正 P 值阈值。','Expression changes in the comparison group relative to the reference. Lines indicate fold-change and BH-adjusted P thresholds.'],
     heat:['按行标准化的差异特征表达水平。','Row-standardized expression of selected differential features.']
   };
-  const figures=toxFigures(d);
+  const figures=toxFigures(d).concat(toxDockFigures(d));
   if(d.expression.length){
     const box=planCanvas('Hub expression','').canvas;
     drawScoreBoxplots(box,'Hub gene expression','Original group contrast   ·   feature-wide BH adjustment',r.method==='limma'?'Expression (log₂)':'log₂ CPM',d.expression,r.nA,r.ref,r.test);
@@ -395,23 +397,42 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   const session=installPlanGallery(previews,async(changes,revision)=>{
     for(const {canvas,name} of changes)await savePlot(canvas,name);
     message('researchRunStatus',lng('正在核对中英文手稿和图件…','Checking both manuscripts and figures…'));
-    const settings={workflow:'bulk-2.8',protocol:'toxicology',source:d.source,profile:d.profile,reference:r.ref,comparison:r.test,
+    const settings={workflow:'bulk-2.19',release:new URLSearchParams(releaseQuery).get('v'),protocol:'toxicology',source:d.source,profile:d.profile,reference:r.ref,comparison:r.test,
       method:r.method,version:r.version,runtime:r.runtime,design:r.fitInfo,cuts:d.cuts,alpha:r.alpha,effect:r.effect,
       origin:d.origin,chemical:d.chemical,chemicalId:d.chemicalId,reportDate:d.reportDate,ellipse:$('ellipseMode').value,cleanFigures:state.cleanFigures,
       plots:Object.fromEntries(previews.map(({canvas,name})=>[name,plotOptions(canvas.id||canvas.dataset.figureKey)]))};
-    const drafts=await docx(toxManuscript(d,r,previews,false),previews.map(x=>({panels:[x]})),null,toxManuscript(d,r,previews,true));
+    const composites=await toxCompositeFigures(d,previews);
+    settings.figurePanels=composites.map(x=>x.keys);
+    settings.docking={cid:d.structures.cid,runs:d.structures.runs.map(x=>x.record),failures:d.structures.failures,skipped:d.structures.skip};
+    const drafts=await docx(toxManuscript(d,r,composites,false),composites.map(x=>({panels:[x]})),null,toxManuscript(d,r,composites,true));
     const zip=new JSZip(),folder=$('exportFolderLabel').hidden?zip:zip.folder(state.exportPrefix);
     const index=[['type','number','file']];
-    for(const [i,x] of previews.entries()){
-      const stem='01_Figures/Figure-'+String(i+1).padStart(2,'0')+'-'+x.name;
+    for(const [i,{canvas,keys}] of composites.entries()){
+      const number=String(i+1).padStart(2,'0');
+      const stem='01_Figures/Figure-'+number;
       for(const ext of ['png','tiff','pdf','svg']){
-        const file=outputs.archive.file('figures/'+x.name+'.'+ext);
-        if(!file)throw Error('Missing figure '+x.name);
-        folder.file(stem+'.'+ext,file.async('uint8array'));
+        const file=await figureFile(canvas,ext);
+        folder.file(stem+'.'+ext,await file.arrayBuffer());
       }
       index.push(['Figure',i+1,stem+'.png']);
+      canvas.width=0;
+      for(const [j,key] of keys.entries()){
+        const label=number+figurePanelLetter(j);
+        const path='01_Figures/Panels/Figure-'+label+'-'+key;
+        for(const ext of ['png','tiff','pdf','svg']){
+          const file=outputs.archive.file('figures/'+key+'.'+ext);
+          if(!file)throw Error('Missing figure '+key);
+          folder.file(path+'.'+ext,file.async('uint8array'));
+        }
+        index.push(['Panel',label,path+'.png']);
+      }
     }
-    const main=['gene-level-DEG','overlap-analysis','shared-genes','BP','CC','MF','KEGG','hub-ranking','immune-contrasts','hub-LM22','TF-hub-evidence','docking'];
+    for(const file of outputs.archive.file(/^docking\//)){
+      const path=file.name.replace(/^docking\//,'05_Docking/');
+      folder.file(path,file.async('uint8array'));
+      if(path.endsWith('/parameters.json'))index.push(['Docking',path.split('/')[1],path]);
+    }
+    const main=['gene-level-DEG','overlap-analysis','shared-genes','BP','CC','MF','KEGG','hub-ranking','immune-contrasts','hub-LM22','TF-hub-evidence','hub-docking','docking'];
     let n=0,s=0;
     for(const [key,data] of tables){
       const primary=main.includes(key),number=primary?++n:++s;
@@ -428,7 +449,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
       const data=await doc.arrayBuffer(),check=await JSZip.loadAsync(data,{checkCRC32:true});
       const xml=await check.file('word/document.xml').async('string');
       if(new DOMParser().parseFromString(xml,'application/xml').querySelector('parsererror')||
-         check.file(/^word\/media\/.+\.png$/).length!==previews.length)throw Error('Word layout validation failed.');
+         check.file(/^word\/media\/.+\.png$/).length!==composites.length)throw Error('Word layout validation failed.');
       folder.file(filename,data);
     }
     const content=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:2}});
@@ -436,7 +457,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     showManuscriptDownloads('researchWord',drafts,name);
     showDownload($('researchDownload'),new File([content],datasetFilename(stem+'.zip'),{type:'application/zip'}),lng,
       {manual:true,label:lng('下载全部图表与手稿','Download complete results')});
-    message('researchRunStatus',lng('已生成 '+previews.length+' 张图、'+tables.size+' 张表和中英文手稿。','Generated '+previews.length+' figures, '+tables.size+' tables and both manuscripts.')+
+    message('researchRunStatus',lng('已生成 '+composites.length+' 张组合图（'+previews.length+' 个面板）、'+tables.size+' 张表和中英文手稿。','Generated '+composites.length+' figures ('+previews.length+' panels), '+tables.size+' tables and both manuscripts.')+
       (d.missing.length?lng(' 未完成步骤 · ',' Unavailable · ')+d.missing.join(', '):''),!!d.missing.length);
   },'toxicology',d.cuts);
   await session.save();

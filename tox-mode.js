@@ -1,7 +1,7 @@
 'use strict';
 
 const toxProtocol={
-  stars:0,name:['网络毒理学 × 转录组','Network toxicology × transcriptomics'],
+  stars:0,name:['网络毒理学+CTD污染物','Network toxicology + CTD'],
   network:400,algorithms:2,top:20,
   steps:[
     ['差异表达与质控','Expression and QC','BH < {alpha} · |log₂FC| ≥ {effect} · PCA'],
@@ -10,7 +10,7 @@ const toxProtocol={
     ['互作网络与枢纽基因','Network and hub genes','STRING ≥ {score} · Degree ∩ MCC · Top {top} · ≤ 8'],
     ['免疫组成与表达关联','Immune context','LM22 · MCP-counter · Spearman · BH < 0.05'],
     ['转录因子注释','Transcription factors','TRRUST · PMID'],
-    ['可选的结构证据','Optional structural evidence','TF · PDB · ligand · docking score']
+    ['Hub 蛋白与污染物自动对接','Hub–pollutant docking','UniProt · PDB · PubChem · AutoDock Vina']
   ]
 };
 const toxPaper='https://doi.org/10.1016/j.envpol.2026.129582';
@@ -73,6 +73,15 @@ function toxChemicalList(preferred){
 function showToxReference(){
   const item=toxChemical();
   $('toxCite').hidden=!item;
+  if(item&&toxUsesCTD())loadToxLigands().then(entries=>{
+    if(!toxUsesCTD()||toxChemical()?.id!==item.id)return;
+    const ligand=entries[item.id];
+    if(!ligand)return;
+    $('toxAutoNote').textContent=ligand.cid?'PubChem CID '+ligand.cid+lng(' · 自动获取 PDB 结构并运行 Vina，约需数分钟。',' · PDB retrieval and Vina docking can take several minutes.'):
+      lng('本次将跳过对接。'+ligand.reasonZh,'Docking skipped. '+ligand.reason);
+  }).catch(()=>{
+    if(toxUsesCTD()&&toxChemical()?.id===item.id)$('toxAutoNote').textContent=lng('配体库暂时不可用，运行时重试。','Ligand library unavailable. Retrying at run time.');
+  });
   if(!item)return;
   $('toxCTD').textContent='CTD · '+item.id;
   $('toxCTD').href=toxCTDLink(item.id);
@@ -152,6 +161,8 @@ function installToxOptions(){
       <button type="button" class="secondary" id="toxRetry" hidden></button>
       <div id="toxCite" hidden><a id="toxCTD" target="_blank" rel="noopener"></a><span id="toxRelease"></span></div>
     </div>
+    <label class="tox-switch"><input type="checkbox" id="toxAutoDock" checked><span id="toxAutoLabel"></span></label>
+    <small id="toxAutoNote"></small>
     <details id="toxAdvanced"><summary id="toxAdvancedTitle"></summary>
       <label><span id="toxLabel"></span><select id="toxSource"></select></label>
       <div id="toxImport">
@@ -162,6 +173,7 @@ function installToxOptions(){
       </div>
     <div id="toxStudy"><a href="https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE307179" target="_blank" rel="noopener">GSE307179</a> · A549 · 3 + 3 · limma-voom</div>
     <div id="toxCustom"><label><span id="toxNameLabel"></span><input id="toxName" maxlength="75" required></label>
+    <label><span id="toxCidLabel"></span><input id="toxCid" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,9}" maxlength="10"></label>
     <label><span id="toxOriginLabel"></span><input id="toxOrigin" maxlength="200" required></label>
     <label><span id="toxTargetLabel"></span><input id="toxTargets" type="file" accept=".txt,.tsv,.csv" required></label></div>
       <a id="toxArticle" target="_blank" rel="noopener"></a>
@@ -276,9 +288,16 @@ function drawToxOptions(selected,profile,busy){
   $('toxNameLabel').textContent=lng('化学物名称（建议英文）','Chemical name');
   $('toxOriginLabel').textContent=lng('基因集来源及版本或 DOI','Gene set source and release or DOI');
   $('toxTargetLabel').textContent=lng('人类基因符号（首列，每行一个）','Human symbols in the first column');
-  $('toxExtras').textContent=lng('补充已有的免疫质控或对接结果','Add immune QC or docking results');
+  $('toxCidLabel').textContent=lng('PubChem CID（自动对接时填写）','PubChem CID for docking');
+  $('toxAutoLabel').textContent=lng('自动对接 Hub 蛋白与污染物','Dock the pollutant to hub proteins');
+  $('toxAutoNote').textContent=experiment?
+    lng('微塑料缺少唯一的小分子结构，自动跳过对接。','Microplastics lack a single small-molecule structure. Docking will be skipped.'):
+    lng('自动获取 PDB 和 PubChem 结构并运行 Vina，约需数分钟。聚合物、混合物或不适用的离子会注明原因。','PDB and PubChem structures are loaded automatically. Vina can take several minutes. Unsuitable ligands are flagged.');
+  if(custom)$('toxAutoNote').textContent=lng('在下方填写小分子 PubChem CID，留空跳过对接。','Enter a small-molecule PubChem CID below to enable docking.');
+  $('toxAutoNote').hidden=!$('toxAutoDock').checked;
+  $('toxExtras').textContent=lng('补充免疫质控或外部 TF 对接','Add immune QC or external TF docking');
   $('toxQualityLabel').textContent=lng('CIBERSORT 置换 P 值 · TSV','CIBERSORT permutation P · TSV')+' (sample, p)';
-  $('toxDockLabel').textContent=lng('对接结果 · TSV','Docking results · TSV')+' (tf, pdb, ligand, score, method)';
+  $('toxDockLabel').textContent=lng('外部 TF 对接 · TSV','External TF docking · TSV')+' (tf, pdb, ligand, score, method)';
   $('toxDockNote').textContent=lng('每个 TF 和配体保留一条代表构象，评分单位为 kcal/mol。仅纳入本次匹配的 TF。','Supply one representative pose per TF and ligand in kcal/mol. Only linked TFs are eligible.');
 }
 
@@ -293,12 +312,13 @@ function validateToxOptions(){
     if(!$('toxLocal').checked)return true;
   }
   $('toxAdvanced').open=true;
+  if($('toxSource').value==='custom'&&!$('toxCid').reportValidity())return false;
   const inputs=toxUsesCTD()?['toxCTDFile']:['toxName','toxOrigin','toxTargets'];
   return inputs.every(key=>$(key).reportValidity()&&$(key).value.trim());
 }
 
 function toxSettings(profile){
-  const settings={evidence:$('toxSource').value,scale:profile.scale,type:profile.type,disease:profile.disease,
+  const settings={evidence:$('toxSource').value,docking:$('toxAutoDock').checked,customCID:$('toxSource').value==='custom'?$('toxCid').value.trim():'',scale:profile.scale,type:profile.type,disease:profile.disease,
     grouping:profile.autoContrast||'User-reviewed contrast'};
   if(toxUsesCTD()){
     const item=toxChemical();
@@ -326,6 +346,8 @@ async function restoreToxSettings(profile){
     toxChemicalList(id);
   }
   options('toxSource',[[choice,choice]],choice);
+  $('toxAutoDock').checked=profile.docking!==false;
+  $('toxCid').value=profile.customCID||'';
   $('toxLocal').checked=profile.automatic===false;
   $('toxAdvanced').open=!toxUsesCTD()||$('toxLocal').checked;
   for(const key of ['toxCTDFile','toxTargets','toxQuality','toxDock','toxName','toxOrigin'])$(key).value='';

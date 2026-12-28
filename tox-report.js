@@ -43,15 +43,41 @@ function toxSummary(d){
     add(lng('Degree 与 MCC 前 '+d.cuts.top+' 名没有共同基因，已跳过依赖枢纽基因的分析。','No shared genes in the top '+d.cuts.top+' for degree and MCC. Hub-dependent analyses were skipped.'));
   }
   if(d.missing.includes('STRING and hub selection'))add(lng('未能完成网络筛选。请在运行记录中查看原因。','Network prioritization was incomplete. See the run log for details.'));
+  const {runs,skip,cid,failures}=d.structures;
+  if(skip)add(lng('已跳过对接。','Docking skipped. ')+lng(...skip));
+  if(runs.length){
+    add(lng('探索性对接 · ','Exploratory docking · ')+'PubChem CID '+cid,'strong');
+    for(const {record:r,gene,best} of runs){
+      const row=document.createElement('div'),score=document.createElement('b');
+      row.className='tox-dock-row';
+      score.textContent=best.toFixed(3)+' kcal/mol';
+      row.append(gene+' · '+r.pdb+' '+r.chain,score);
+      node.append(row);
+      if(r.review.length)add(lng('需复核 · ','Review · ')+toxDockReview(r,lng(true,false)),'small');
+    }
+    if(runs.some(x=>x.record.blind))add(lng('盲对接未进行共晶配体重对接验证。评分仅供结构探索，位置偏移超过 5 Å 的结果需重点复核。','Blind searches lack native ligand redocking. Review shifts above 5 Å. Scores support structural exploration only.'));
+  }
+  for(const item of failures)add(item.gene+' · '+item.reason);
+  if(!failures.length&&d.missing.includes('Hub–pollutant docking'))add(lng('对接依赖加载失败，详见运行记录。','Docking resources unavailable. See the run log.'));
   add(lng('建议在独立队列核对方向，并结合实际暴露数据进一步检验。','Check direction in an independent cohort with measured exposure.'));
 }
 
-function toxManuscript(d,r,previews,zh){
+function toxManuscript(d,r,composites,zh){
   const t=(cn,en)=>zh?cn:en;
   const sections=[];
   const section=(title,...lines)=>sections.push([title,...lines.filter(Boolean)]);
   const n=d.overlap.length,experiment=d.scope==='experiment',ctd=!['custom','experiment'].includes(d.scope);
   const chem=toxChemicalName(d,zh);
+  const dock=d.structures;
+  const {runs}=dock;
+  const blind=runs.filter(x=>x.record.blind);
+  const pockets=runs.filter(x=>!x.record.blind);
+  const figRef=key=>{
+    const i=composites.findIndex(g=>g.keys.includes(key));
+    if(i<0)return '';
+    const letter=figurePanelLetter(composites[i].keys.indexOf(key));
+    return t('（图 '+(i+1)+letter+'）',' (Figure '+(i+1)+letter+')');
+  };
   const networkIncomplete=d.missing.includes('STRING and hub selection');
   const ranked=d.edges.length>0&&!networkIncomplete;
   const names=d.hubs.map(h=>displaySymbols(h.gene)).join(t('、',', '));
@@ -99,8 +125,14 @@ function toxManuscript(d,r,previews,zh){
     d.hubs.length?t('检索人类 TRRUST v2 的对应靶基因记录。','We queried human TRRUST v2 for target annotations.'):'',
     immuneMethods,
     d.correlations.length?t((r.design.repeated?'先对每名参与者的重复测量取均值。':'')+'计算基因表达与 LM22 相对比例的 Spearman 相关，以双侧 t 近似检验并在全部可估计组合中做 BH 校正。',(r.design.repeated?'We averaged repeated samples within participant. ':'')+'We computed Spearman correlations between hub expression and LM22 fractions and applied a two-sided t approximation with BH adjustment across estimable pairs.'):'',
-    d.dock.length?t('根据转录因子符号匹配外部对接结果，每个转录因子和配体保留一个代表构象。','We matched supplied docking results to linked factors by gene symbol, using one representative pose per factor and ligand.'):'',
-    t('运行环境为 '+r.runtime+'。次要分析以 BH 校正 P < 0.05 为判据。','Computations used '+r.runtime+'. Secondary families used BH-adjusted P < 0.05.'));
+    t('统计计算使用 '+r.runtime+'。次要分析中的多重检验以 BH 校正 P < 0.05 为判据。','Statistical analyses used '+r.runtime+'. Secondary test families used BH-adjusted P < 0.05.'),
+    runs.length?{heading:t('分子对接方法','Molecular docking')}:null,
+    runs.length?t('将优选基因映射至人类 UniProt 条目，按 PDB 链核对实验结构。去除水和异源分子后，用 Open Babel 3.1.1 在名义 pH 7.4 下处理刚性受体和'+chem+'的 PubChem 三维构象（CID '+dock.cid+'），赋予 Gasteiger 电荷。AutoDock Vina 1.2.7 的主分析种子为 2026，搜索强度为 8，评估预算为 100,000，最多保留 9 个构象。',
+      'We mapped prioritized genes to human UniProt entries and verified experimental PDB chains. After removing waters and heteroatoms, we prepared rigid receptors and the PubChem conformer of '+chem+' (CID '+dock.cid+') with Open Babel 3.1.1 at nominal pH 7.4 using Gasteiger charges. AutoDock Vina 1.2.7 used seed 2026, exhaustiveness 8, an evaluation budget of 100,000 and up to nine poses.'):'',
+    blind.length?t('缺少合适共晶配体时，搜索框覆盖所选结构各轴并向两侧各扩展 6 Å。以种子 4319 重复盲搜，比较两次首位构象的重原子质心。距离超过 5 Å 标记为需复核，主评分始终取第一次结果。',
+      'For structures lacking a suitable co-crystallized ligand, the blind search box extended 6 Å beyond each side of the retained coordinates. We repeated the search with seed 4319 and flagged shifts above 5 Å between the two top-pose heavy-atom centroids for review. The first seed defined the primary score.'):'',
+    pockets.length?t('有合适共晶配体时，以其重原子质心为搜索中心，在同一框中重对接共晶配体，按受体坐标系中的重原子 RMSD 评价一致性。','For eligible co-complexes, we centered the box on the native ligand heavy-atom centroid and redocked that ligand to determine heavy-atom RMSD in the receptor frame.'):'',
+    d.dock.length?t('根据转录因子符号匹配外部对接结果，每个转录因子和配体保留一个代表构象。','We matched supplied docking results to linked factors by gene symbol, using one representative pose per factor and ligand.'):'' );
   const sensitivity=r.cohort.sensitivity;
   const groups=[];
   for(const key of new Set(d.terms.map(x=>x.library))){
@@ -133,6 +165,20 @@ function toxManuscript(d,r,previews,zh){
     d.hubs.length&&!d.missing.includes('TF–hub annotations')?t('TRRUST 中共有 '+tfCount+' 个转录因子涉及 '+d.tf.length+' 条与优选基因的注释关系，'+d.tf.filter(x=>x.mode==='Unknown').length+' 条方向未确定。','TRRUST linked '+tfCount+' transcription factors to the selected genes through '+d.tf.length+' annotations, including '+d.tf.filter(x=>x.mode==='Unknown').length+' with unresolved direction.'):'',
     d.dock.length?t('外部对接记录中与当前转录因子匹配的代表构象如下。','Imported representative poses for the linked transcription factors are listed below.'):'',
     ...d.dock.map(x=>[x.tf,x.pdb,x.ligand,x.method,x.score+' kcal/mol'].join(' · ')));
+  if(runs.length){
+    const displaced=blind.filter(x=>x.record.repeat?.centroidShift_A>5);
+    const repeated=blind.filter(x=>x.record.repeat);
+    section(t('结构探索','Exploratory docking'),
+      t('对 '+d.hubs.length+' 个候选中的 '+runs.length+' 个受体完成了'+chem+'对接'+figRef('tox-dock-scores')+'。表中列出首位构象的 Vina 评分（kcal/mol）和复算结果。',
+        'Docking of '+chem+' yielded poses for '+runs.length+' of '+d.hubs.length+' prioritized proteins'+figRef('tox-dock-scores')+'. The table reports top-pose Vina scores in kcal/mol and repeat checks.'),
+      {table:[t(['蛋白 · PDB（链）','主评分','复算','质心偏移 / 重对接'],['Target · PDB (chain)','Primary','Repeat','Shift or redocking']),
+        ...runs.map(({record:r,gene,best,validation})=>[gene+' · '+r.pdb+' ('+r.chain+')',best.toFixed(3),r.repeat?.score.toFixed(3)??'—',
+          r.repeat?t('偏移 ','Shift ')+r.repeat.centroidShift_A.toFixed(2)+' Å':validation.rmsd.length?'RMSD '+validation.rmsd[0].toFixed(2)+' Å':t('未验证','Unverified')])]},
+      repeated.length?t('在 '+repeated.length+' 个完成复算的盲搜受体中，'+(displaced.length?displaced.map(x=>x.gene).join('、')+' 的质心偏移超过复核阈值，预测位置对种子敏感。':'均未超过预设的位置偏移复核阈值。'),
+        'We repeated the blind search for '+repeated.length+' receptor'+(repeated.length===1?'':'s')+'. '+(displaced.length?'The top pose shifted beyond the review threshold for '+displaced.map(x=>x.gene).join(' and ')+', indicating seed-sensitive localization.':'All centroid shifts fell within the review threshold.')):'',
+      ...runs.filter(x=>x.record.warning||x.record.repeatError||x.validation.rmsd[0]>2).map(x=>x.gene+' · '+toxDockReview(x.record,zh)));
+  }
+  if(dock.skip)section(t('结构适用性','Structural eligibility'),t('已跳过自动对接。','We omitted automated docking. ')+t(...dock.skip));
   section(t('讨论','Discussion'),(top?t('交集中的 '+top.term+' 注释提示，后续可在独立样本中检验这一过程的表达方向和细胞来源。','The annotation of shared genes to '+top.term+' motivates testing the direction and cellular origin of this signal in an independent cohort.'):t('后续研究应在有暴露测量的独立队列中检验方向一致性。','An independent cohort with measured exposure would allow assessment of directional consistency.')),
     names?t('网络优选的 '+names+' 在相互关联的基因中居于相对中心位置。研究较多的蛋白往往连接更多，因而应结合组织特异表达和实验数据评价这一排序。','The network prioritization of '+names+' reflects connectivity among proteins in the overlap. Well-studied proteins tend to have more annotated interactions, making tissue-specific expression and experimental evidence important for interpreting these rankings.'):'',
     lead?t(lead.name+' 的变化提示样本的细胞组成可能影响整体表达信号。可在分选细胞或单细胞参考中检验对应基因是否仍有差异。','The difference involving '+lead.name+' suggests that sample composition may contribute to the bulk expression signal. Cell-resolved measurements could distinguish changes in cell abundance from changes within a cell type.'):'');
@@ -142,6 +188,9 @@ function toxManuscript(d,r,previews,zh){
     ctd?t('CTD 注释可涉及不同实验模型、共同暴露和剂量。'+chem+'相关基因的记录未必反映目标组织在特定剂量下的应答，文献覆盖差异也会影响交集。','CTD annotations may span different experimental models, co-exposures and doses. Associations for '+chem+' may not transfer to the tissue and exposure conditions of interest. Uneven literature coverage can also influence the overlap.'):'',
     experiment?t('参考选自具有可检出应答的公开实验。A549 细胞系的体外应答及处理条件限制了向其他组织的外推。','We selected an experiment with a detectable response among public studies. Transferability is limited by the A549 cell model and exposure conditions.'):'',
     lm.length?t('LM22 为相对组成估计，采用独立 ν-SVR 实现。'+(d.quality?'质控来自另行提供的文件。':'缺少外部置换检验质控子集。'),'LM22 estimates are relative and use an independent ν-SVR implementation. '+(d.quality?'Quality scores were supplied separately.':'No external permutation-filtered subset was available.')):'',
+    runs.length?t('对接评分用于提出结构假设，无法据此确定实验亲和力、受体特异性或毒性。结构仅代表所选链的已解析区域，未建模的残基和构象变化会影响结果。','Docking scores generate structural hypotheses. They cannot establish measured affinity, selectivity or toxicity. The models cover only resolved regions of selected chains and omit receptor flexibility.'):'',
+    blind.length?t('盲搜覆盖较大的空间，采样可能不充分。'+blind.map(x=>x.gene).join('、')+' 缺少合适的共晶配体，未做重对接验证。','Large blind search boxes may be undersampled. No redocking validation was available for '+blind.map(x=>x.gene).join(', ')+' because the structures lacked a suitable native ligand.'):'',
+    dock.failures.length?t('以下蛋白未获得可用对接结果。','Docking was unavailable for ')+dock.failures.map(x=>x.gene).join(', ')+'.':'',
     d.dock.length?t('对接分数为外部计算结果，仅用于提出结构假设。','Externally supplied docking scores support structural hypotheses only.'):'',
     d.background<MIN_ORA_BACKGROUND?t('可比背景小于 '+MIN_ORA_BACKGROUND+' 个基因，省略交集显著性与通路富集检验。','The eligible universe was smaller than '+MIN_ORA_BACKGROUND+' genes. We omitted overlap and pathway tests.'):'',
     d.missing.length?t('缺少可解释输出的步骤包括 ','Unavailable analyses included ')+d.missing.join(', ')+'.':'');
@@ -151,10 +200,19 @@ function toxManuscript(d,r,previews,zh){
     'https://ctdbase.org/ '+t('本地分析日期为 ','Local analysis date: ')+new Date().toLocaleDateString(zh?'zh-CN':'en-GB',{year:'numeric',month:'long',day:'numeric'})+t('。','. '):'';
   section(t('数据与代码','Data and code'),/^GSE\d+$/.test(d.source)?geoUrl(d.source):d.source,
     ctd?chem+' · CTD '+d.chemicalId+' · '+toxCTDLink(d.chemicalId):d.origin,ctdAttribution,
+    runs.length?'PubChem CID '+dock.cid+' · https://pubchem.ncbi.nlm.nih.gov/compound/'+dock.cid:'',
+    ...runs.map(x=>x.gene+' · UniProt '+x.record.accession+' · '+x.record.resolution_A+' Å · https://www.rcsb.org/structure/'+x.record.pdb),
     'https://github.com/BOBOgdpu/bioinfo-workbench/tree/pages-v63');
-  section(t('图注','Figure Legends'),...previews.map(({name},i)=>t('图 '+(i+1)+'。','Figure '+(i+1)+'. ')+d.labels[name][zh?0:1]));
+  section(t('图注','Figure Legends'),...composites.map((g,i)=>t('图 '+(i+1)+'。'+g.zh,'Figure '+(i+1)+'. '+g.en)));
   const keys=[/^GSE/.test(d.source)&&'geo',r.method,'bh',d.terms.length&&'go',d.terms.length&&'kegg',d.networkSource&&'ppi',
-    d.hubs.length&&'hub',lm.length&&'cibersort',mcp.length&&'immune',d.tf.length&&'tf'];
+    d.hubs.length&&'hub',lm.length&&'cibersort',mcp.length&&'immune',d.tf.length&&'tf',runs.length&&'vina'];
   section(t('参考文献','References'),'Zhang L, Wu J, Ren Y, et al. Integration of network toxicology and transcriptomic data: exploring molecular associations between polystyrene microplastics exposure and metabolic dysfunction-associated steatohepatitis. Environ Pollut. 413, 129582. '+toxPaper,ctd?toxCitation+' CTD, MDI Biological Laboratory and NC State University. MeSH/PMID records from MEDLINE/PubMed, US National Library of Medicine.':'',...keys.map(k=>papers[k]).filter(Boolean));
   return sections;
+}
+
+function toxDockReview(record,zh){
+  if(!zh)return record.review.join(', ');
+  return [record.warning&&'受体芳香性识别警告',record.repeatError&&'复算失败',
+    record.repeat?.centroidShift_A>5&&'质心偏移 '+record.repeat.centroidShift_A.toFixed(2)+' Å',
+    record.redocking.rmsd[0]>2&&'重对接 RMSD 超过 2 Å'].filter(Boolean).join('，');
 }

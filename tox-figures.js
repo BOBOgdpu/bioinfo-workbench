@@ -74,6 +74,9 @@ function toxFigures(d) {
       branches.push(['Hub prioritization',count(hubNames.length,'hub'),
         d.tf.length ? count(unique(d.tf.map(e=>e.tf)).length,'annotated TF') : 'Degree ∩ MCC']);
     }
+    if(d.structures.runs.length){
+      branches.push(['Hub docking',count(d.structures.runs.length,'receptor'),'PubChem CID '+d.structures.cid]);
+    }
     const tail = branches.length ? 650 : 483;
     panel('workflow',tail + (d.immune.length ? 119 : 0),'Study design and evidence integration',
       d.source + '    ·    ' + contrast,
@@ -450,5 +453,148 @@ function toxFigures(d) {
   immune();
   correlations();
   regulators();
+  return figures;
+}
+
+// Render all structural panels from the current run's PDBQT coordinates.
+function toxDockFigures(d){
+  const {runs,cid}=d.structures;
+  if(!runs.length)return [];
+  const figures=[];
+  const ink='#193447',muted='#4D6575',teal='#146F74',blue='#35679B',orange='#CF7225';
+  const width=1240,height=920;
+  let ctx;
+  function text(value,x,y,size,color=ink,bold=false,max=width-80,align='center'){
+    ctx.fillStyle=color;
+    ctx.font=(bold?'bold ':'')+size+'px Arial';
+    ctx.textAlign=align;
+    ctx.fillText(value,x,y,max);
+  }
+  function line(a,b,color,weight){
+    ctx.strokeStyle=color;
+    ctx.lineWidth=weight;
+    ctx.beginPath();
+    ctx.moveTo(a.x,a.y);
+    ctx.lineTo(b.x,b.y);
+    ctx.stroke();
+  }
+  function dot(x,y,r,color){
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    ctx.arc(x,y,r,0,Math.PI*2);
+    ctx.fill();
+  }
+  function panel(key,names,title,subtitle,zh,en){
+    const canvas=document.createElement('canvas');
+    canvas.width=width;
+    canvas.height=height;
+    ctx=figureContext(canvas);
+    ctx.lineCap='round';
+    ctx.fillStyle='white';
+    ctx.fillRect(0,0,width,height);
+    text(title,620,64,49,ink,true);
+    text(subtitle,620,120,34,muted);
+    figureNames[key]=names;
+    figures.push({key,canvas,zh,en});
+  }
+
+  const repeated=runs.some(x=>x.record.repeat);
+  panel('tox-dock-scores',['Hub 对接评分','Docking scores'],'Docking scores by receptor',d.chemical+'   ·   PubChem CID '+cid,
+    '各蛋白首位构象的 Vina 评分。'+(repeated?'空心点为独立种子复算。':''),
+    'Vina scores for the top pose of each receptor.'+(repeated?' Open markers show a second seed.':''));
+  const scores=runs.flatMap(x=>[x.best,x.record.repeat?.score]).filter(Number.isFinite);
+  const low=Math.floor(Math.min(...scores)-.4),high=Math.ceil(Math.max(...scores)+.4);
+  const step=Math.max(1,Math.ceil((high-low)/6));
+  const px=v=>295+(v-low)/(high-low)*676;
+  for(let tick=low;tick<=high;tick+=step){
+    const x=px(tick);
+    line({x,y:196},{x,y:713},'#DEE7EC',2);
+    text(tick,x,766,33,muted);
+  }
+  for(const [i,run] of runs.entries()){
+    const y=197+(i+.5)*515/runs.length;
+    const x=px(run.best);
+    text(run.gene,254,y+13,37,ink,true,220,'right');
+    line({x:295,y},{x:971,y},'#DBE8EB',3);
+    dot(x,y,15,teal);
+    if(run.record.repeat){
+      const other=px(run.record.repeat.score);
+      line({x,y},{x:other,y:y-18},blue,3);
+      dot(other,y-18,13,blue);
+      dot(other,y-18,7,'#FFFFFF');
+    }
+    text(run.best.toFixed(3),1095,y+13,36,ink,true,210);
+  }
+  text('Vina score (kcal/mol)',632,832,39,ink,true);
+  text(repeated?'Filled: primary seed       Open: repeat seed':'Primary search',625,885,32,muted);
+  for(const [i,run] of runs.entries()){
+    const {gene,record:r,contacts,pose}=run;
+    const qc=run.validation.rmsd[0];
+    const search=r.blind?'Blind search':qc==null?'No redocking validation':'Redocking RMSD '+qc.toFixed(2)+' Å';
+    panel('tox-dock-pose-'+(i+1),[gene+' 预测构象',gene+' pose'],gene+'   ·   PDB '+r.pdb+'  '+r.chain,
+      search+'     /     '+run.best.toFixed(3)+' kcal/mol',
+      gene+' 的首位构象与邻近残基（PDB '+r.pdb+'，链 '+r.chain+'）。',
+      'Top pose and nearby residues for '+gene+' (PDB '+r.pdb+', chain '+r.chain+').');
+    const near=contacts.filter(([,dist])=>dist<5);
+    const ids=new Set(near.map(([id])=>id));
+    const neighbors=structureAtoms(run.protein).filter(a=>ids.has(a.residue));
+    // Select an orthographic view with little superposition between ligand atoms.
+    const center=[0,1,2].map(j=>avg(pose.map(a=>a.xyz[j])));
+    let best=-Infinity,project;
+    for(let i=0;i<48;i++){
+      const a=i*2.399963,b=Math.acos(1-2*(i+.5)/48);
+      const view=atom=>{
+        const [x,y,z]=atom.xyz.map((v,k)=>v-center[k]);
+        const u=x*Math.cos(a)-y*Math.sin(a),v=x*Math.sin(a)+y*Math.cos(a);
+        return {...atom,x:u,y:v*Math.cos(b)-z*Math.sin(b),z:v*Math.sin(b)+z*Math.cos(b)};
+      };
+      const points=pose.map(view);
+      let score=0;
+      for(const [j,p] of points.entries())for(const q of points.slice(j+1)){
+        score+=Math.min(1.7,Math.hypot(p.x-q.x,p.y-q.y));
+      }
+      if(score>best){best=score;project=view;}
+    }
+    const atoms=[...neighbors,...pose].map(project);
+    const scale=Math.min(353/Math.max(...atoms.map(p=>Math.abs(p.x))),304/Math.max(...atoms.map(p=>Math.abs(p.y))));
+    function draw(list,isLigand){
+      const size=isLigand?15:7;
+      const color=atom=>{
+        const element=atom.atom.slice(0,2);
+        if(isLigand&&/^(BR|CL)/i.test(element))return '#559659';
+        return {O:'#CB493E',N:'#345EAC',S:'#C49C31',P:'#92549F',F:'#459350'}[element[0]]||(isLigand?orange:'#74A9AE');
+      };
+      const points=list.map(project).sort((a,b)=>a.z-b.z);
+      for(const p of points){
+        p.x=397+scale*p.x;
+        p.y=484-scale*p.y;
+      }
+      for(const [j,p] of points.entries())for(const q of points.slice(j+1)){
+        if(!isLigand&&p.residue!==q.residue)continue;
+        const distance=Math.hypot(...p.xyz.map((v,k)=>v-q.xyz[k]));
+        if(distance>1.96)continue;
+        for(const atom of [p,q])line(atom,{x:(p.x+q.x)/2,y:(p.y+q.y)/2},color(atom),size*1.14);
+      }
+      for(const p of points){
+        dot(p.x,p.y,size,color(p));
+        dot(p.x-size*.32,p.y-size*.32,size*.3,'#FFFFFF98');
+      }
+    }
+    draw(neighbors,false);
+    draw(pose,true);
+    text('Closest residues',995,241,38,ink,true,402);
+    text('Min. distance (Å)',995,294,32,muted);
+    for(const [j,[id,dist]] of contacts.slice(0,5).entries()){
+      const y=388+80*j;
+      text(id,793,y,33,ink,true,252,'left');
+      text(dist.toFixed(2),1186,y,34,teal,true,130,'right');
+      line({x:794,y:y+23},{x:1187,y:y+23},'#DCE7EA',2);
+    }
+    dot(123,861,14,orange);
+    text('Ligand carbon',155,873,33,ink,false,273,'left');
+    dot(468,861,14,'#74A9AE');
+    text('Receptor carbon',500,873,33,ink,false,285,'left');
+    text('Residues within 5 Å',995,873,30,muted,false,423);
+  }
   return figures;
 }

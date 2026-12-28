@@ -32,7 +32,9 @@ self.onmessage=async({data:{protein,sdf,nativeLigand,center,box,exhaustiveness,b
     const vina=await VinaSingle({...settings,wasmBinary:new Uint8Array(binary)});
     vina.FS.writeFile('receptor.pdbqt',receptor);
     vina.FS.writeFile('ligand.pdbqt',ligand);
-    const rc=vina.callMain([...center,box,box,box,exhaustiveness,poses,seed,budget].map(String));
+    const axes=Array.isArray(box)?box:[box,box,box];
+    if(axes.length!==3||!axes.every(v=>Number.isFinite(v)&&v>0))throw Error('Invalid search box');
+    const rc=vina.callMain([...center,...axes,exhaustiveness,poses,seed,budget].map(String));
     if(rc)throw Error('Vina failed ('+rc+')');
     const result=vina.FS.readFile('poses.pdbqt',{encoding:'utf8'});
     if(!/REMARK VINA RESULT:/.test(result))throw Error('Vina returned no poses.');
@@ -41,4 +43,3 @@ self.onmessage=async({data:{protein,sdf,nativeLigand,center,box,exhaustiveness,b
     self.postMessage({error:String(error?.message||error)+' '+log.slice(-2).join(' ').slice(-240)});
   }
 };
-

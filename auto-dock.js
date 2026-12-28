@@ -306,7 +306,6 @@ async function autoDock(hubs,opts,outputs){
     response('docking/structures.json.gz').then(unzip).then(JSON.parse)
   ]);
   const audit=[['gene','ligand','status','detail']];
-  const rows=[],runs=[];
   const taxon=opts.taxon;
   if(![9606,10090].includes(taxon))throw Error('Choose a human or mouse receptor.');
   const gene=hubs[0];
@@ -324,32 +323,44 @@ async function autoDock(hubs,opts,outputs){
   }catch(error){
     throw Error(symbol+' · '+accession+' · '+error.message+' · '+audit.slice(1).reverse().slice(0,2).map(row=>row[3]).join(' · '));
   }
-  const {protein,pdb,chain,residue,center}=structure;
   outputs.progress(lng('准备配体 · ','Preparing ligand · ')+drug);
   try{
     ligand=await resolveLigand(drug,cache);
+    if(ligand.cached)ligand.retrieved=cache.drugRetrieved?.[drug];
   }catch(error){
     throw Error(drug+' · '+error.message+' · '+lng('请检查配体名称或 CID、三维结构可用性和数据库连接。','Check the name or CID, 3D availability and database connection.'));
   }
+  const config={center:structure.center,box:ligand.heavy>55?28:24,exhaustiveness:8,seed:2026,poses:9,budget};
+  const run=await dockStructure({structure,ligand,config,gene,symbol,drug,taxon,dataset:gene+'-'+taxon,outputs});
+  audit.push([gene,drug,'completed',run.label]);
+  return personalDockingOutput(run,ligand,audit,outputs);
+}
+
+async function dockStructure({structure,ligand,config,gene,symbol,drug,taxon,dataset,outputs}){
+  const {protein,pdb,chain,residue,center,accession}=structure;
   const {sdf,cid,heavy}=ligand;
-  const config={center,box:heavy>55?28:24,exhaustiveness:8,seed:2026,poses:9,budget};
   outputs.progress('AutoDock Vina · '+symbol+' / '+ligand.name+' · '+pdb+' · '+ligand.source);
   const result=await runVina({protein,sdf,...config});
   const label='PDB '+pdb+' · '+chain+' / '+residue+' / CID '+cid;
   const scores=parseVinaPoses(result.poses,{dockDrug:drug,dockTarget:gene,dockSource:label});
   const pose=structureAtoms(result.poses.split('ENDMDL')[0]);
   if(!pose.length)throw Error('No ligand coordinates');
+  if(structure.screened){
+    const prepared=structureAtoms(result.receptor);
+    if(pose.length!==heavy)throw Error('Ligand heavy atom count mismatch');
+    if(!chain.split('+').every(id=>prepared.some(a=>a.chain===id)))throw Error('Missing chain after preparation');
+  }
   const contacts=residueContacts(structureAtoms(protein),pose).slice(0,12);
   const path='docking/'+gene+'-'+pdb+'-'+cid+'/';
-  const record={dataset:gene+"-"+taxon,taxon,gene,symbol,drug,ligandName:ligand.name,ligandSource:ligand.source,inchiKey:ligand.key,heavy,torsions:result.torsions,pdb,chain,residue,accession,cid,config,
+  const record={dataset,taxon,gene,symbol,drug,ligandName:ligand.name,ligandSource:ligand.source,inchiKey:ligand.key,heavy,torsions:result.torsions,pdb,chain,residue,accession,cid,config,
     resolution_A:structure.resolution,missing_residues_REMARK465:structure.missing,
-    pocket:'Centroid of co-crystal ligand heavy atoms with ≥4 contacting residues within 5 Å',
+    pocket:structure.blind?'Blind search over retained heavy atoms with 6 Å margin on each side':'Centroid of co-crystal ligand heavy atoms with ≥4 contacting residues within 5 Å',
     pdbRetrieval:structure.retrieved,pdbRead:new Date().toISOString(),
-    structureURL:'https://files.rcsb.org/download/'+pdb+'.pdb',
-    sdfURL:ligand.url,
+    structureURL:structure.url||'https://files.rcsb.org/download/'+pdb+'.pdb',
+    sdfURL:ligand.url,ligandRetrieval:ligand.retrieved,structureNotes:structure.notes,
     cachedStructure:structure.local,cachedLigand:!!ligand.cached};
   outputs.resources?.('PDB',pdb+' chain '+chain,structure.retrieved);
-  outputs.resources?.(ligand.source,'CID '+cid,ligand.cached?cache.drugRetrieved?.[drug]:new Date().toISOString());
+  outputs.resources?.(ligand.source,'CID '+cid,ligand.retrieved||new Date().toISOString());
   const folder=outputs.archive.folder(path);
   folder.file('source.pdb',structure.raw);
   folder.file('clean.pdb',protein);
@@ -375,15 +386,19 @@ orient ligand
 zoom ligand, 6
 png pocket.png, 2400, 1800, dpi=300, ray=1
 `);
-  outputs.progress(lng('共晶配体重对接质控 · ','Native ligand redocking · ')+pdb);
-  const validation=await redockPocket(structure,config,folder);
+  if(!structure.blind)outputs.progress(lng('共晶配体重对接质控 · ','Native ligand redocking · ')+pdb);
+  const validation=structure.blind?{rmsd:[],detail:'Blind search. No redocking validation.'}:await redockPocket(structure,config,folder);
   record.redocking=validation;
   folder.file('parameters.json',JSON.stringify(record,null,2));
   folder.file('preparation.log',result.log);
   folder.file('nearest-residues.tsv',asTsv([['residue','min_heavy_atom_distance_angstrom'],...contacts]));
-  runs.push({protein,gene,drug,record,validation,label,contacts,pose,best:scores[0].energy,center});
-  rows.push(...scores);
-  audit.push([gene,drug,'completed',label]);
+  return {protein,gene,drug,record,validation,label,contacts,pose,best:scores[0].energy,center,result,scores,folder};
+}
+
+function personalDockingOutput(run,ligand,audit,outputs){
+  const runs=[run],{scores:rows,result,record}=run;
+  const {heavy,symbol,taxon,config}=record;
+  const {budget}=config;
   outputs.tsv('docking-audit',audit);
   outputs.tsv('docking-QC',[['dataset','target','primary_symbol','UniProt','drug','ligand_source','heavy_atoms','torsions','PDB','chain','resolution_A','missing_REMARK465','CID','pocket_ligand','center_A','box_A','exhaustiveness','seed','budget','retrieved','read_at','top_pose_RMSD_A','min_RMSD_A','validation'],
     ...runs.map(({record:v,validation:t})=>[v.dataset,v.gene,v.symbol,v.accession,v.drug,v.ligandSource,v.heavy,v.torsions,v.pdb,v.chain,v.resolution_A,v.missing_residues_REMARK465.join(', ')||'none reported',v.cid,v.residue,v.config.center.join(', '),v.config.box,v.config.exhaustiveness,v.config.seed,v.config.budget||'standard',v.pdbRetrieval,v.pdbRead,t.rmsd[0]??'NA',t.rmsd.length?Math.min(...t.rmsd):'NA',t.detail])]);
