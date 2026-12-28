@@ -302,6 +302,7 @@ async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables})
   d.labels=m?['Low risk','High risk']:['C1',d.k===2?'C2':'C2+'];
   const r=senContrast(d,d.groups,...d.labels);
   d.counts=[r.nA,r.nB];
+  if(m)outputs.tsv('cohort-characteristics',senCohortTable(d,false));
   outputs.tsv('samples-and-OOF',[['sample','subtype','contrast_group',...Object.keys(d.clinical),'ICI_response',
     ...(m?['months','event','outer_fold','raw_OOF_LP','training_cutoff','OOF_z',...m.horizons.map(h=>'risk_'+h.time+'mo')]:[])],
     ...d.samples.map((id,i)=>[id,d.cluster[i]??'NA',d.labels[d.groups[i]],...Object.values(d.clinical).map(v=>v[i]),d.ici[i]??'NA',

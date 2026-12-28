@@ -82,6 +82,25 @@ function senFigureGroups(d){
   return pages;
 }
 
+function senCohortTable(d,zh){
+  const t=(cn,en)=>zh?cn:en;
+  const table=[[t('变量','Measure'),t('低风险组','Low risk'),t('高风险组','High risk'),t('全队列','Overall')]];
+  const add=(name,values,stat)=>table.push([name,...[0,1,null].map(k=>{
+    const v=values.filter((_,i)=>k===null||d.groups[i]===k);
+    return v.length?String(stat(v)):'–';
+  })]);
+  const sum=values=>values.reduce((s,x)=>s+x,0);
+  add(t('人数','Patients'),d.event,x=>x.length);
+  add(t('死亡','Deaths'),d.event,sum);
+  add(t('删失','Censored'),d.event,x=>x.length-sum(x));
+  if(d.clinical.age)add(t('中位年龄（岁）','Median age, years'),d.clinical.age,medianFinite);
+  if(d.clinical.sex)add(t('男性','Male'),d.clinical.sex,sum);
+  if(d.clinical.grade){
+    for(const grade of [...new Set(d.clinical.grade)].sort((a,b)=>a-b))add(t('分级 ','Grade ')+grade,d.clinical.grade,x=>x.filter(v=>v===grade).length);
+  }
+  return table;
+}
+
 async function senExport(d,groups,outputs,audit,tables,session,revision){
   const composites=groups.map(g=>{
     const caption=lang=>g[lang]+(lang==='zh'?'。':'. ')+g.panels.map((p,j)=>(g.panels.length>1?'('+figurePanelLetter(j)+') ':'')+p[lang]).join(' ');
@@ -110,7 +129,7 @@ async function senExport(d,groups,outputs,audit,tables,session,revision){
       index.push(['Panel',label,path+'.png']);
     }
   }
-  const main=['samples-and-OOF','consensus-diagnostics','module-subtype','candidate-models','OS-validation','final-coefficients','risk-or-subtype-expression','Hallmark-GSEA','LM22-groups','checkpoint-expression','ICI-response'];
+  const main=['cohort-characteristics','samples-and-OOF','consensus-diagnostics','module-subtype','candidate-models','OS-validation','final-coefficients','risk-or-subtype-expression','Hallmark-GSEA','LM22-groups','checkpoint-expression','ICI-response'];
   const write=(key,data,isMain,number)=>{
     const label=(isMain?'':'S')+String(number).padStart(2,'0');
     const path=(isMain?'02_Tables/':'03_Supplement/')+'Table-'+label+'-'+key+'.tsv';
@@ -195,7 +214,7 @@ function senManuscript(d,figures,zh){
       (m?t('随后独立评估衰老相关表达对生存排序的预测能力，避免把全队列分型信息带入模型选择。',' We separately assessed the ability of these transcripts to rank survival outcomes, keeping full-cohort subtyping outside model selection.'):''));
   const selection=t('输入 '+d.input+' 份表达谱。按可识别的患者编号保留首份具备有效随访的标本，无有效随访者保留首份标本，去除 '+d.duplicates+' 份重复记录。未提供患者编号时以样本为单位。',
     'Of '+d.input+' profiles, '+d.duplicates+' were repeat specimens. For each identified participant we retained the first specimen with usable follow-up, or the first available specimen if none had follow-up. We treated samples without participant identifiers as independent observations.');
-  const endpoint=m?t('总生存时间统一换算为月，死亡编码为 1，删失编码为 0。另排除 '+d.invalid+' 位未提供有效时间或结局的个体。',' We converted overall survival to months, coded death as 1 and censoring as 0, and excluded '+d.invalid+' individuals with incomplete endpoints.')+t('随访字段为 ',' Endpoint source: ')+d.endpoint+t('。','.'):
+  const endpoint=m?t('总生存时间统一换算为月，死亡编码为 1，删失编码为 0。另排除 '+d.invalid+' 位未提供有效时间或结局的个体。','We converted overall survival to months, coded death as 1 and censoring as 0, and excluded '+d.invalid+' individuals with incomplete endpoints.')+t('随访字段为 ',' Endpoint source: ')+d.endpoint+t('。','.'):
     t('总生存分析要求至少 20 人有可识别的随访时间和结局，其中至少 8 人发生死亡事件。未满足这一条件时保留去重样本进行分型。','We required valid follow-up for at least 20 subjects and at least eight deaths for survival modeling. Otherwise the subtype analysis retained all unique samples.');
   const mapping=t('使用 CellAge 第 3 版的 '+d.panel.genes.length+' 个基因 [2]，按 HGNC 历史符号表统一名称，去除映射不唯一、表达不完整或合并后恒定的基因。','We used '+d.panel.genes.length+' genes from CellAge Build 3 [2], reconciled historical HGNC symbols and excluded ambiguous mappings, incomplete measurements and invariant genes.')+
     (d.assay==='voom'?t('同一基因的计数相加。分型和模型使用 log₂(CPM + 1)，差异分析在总计数至少为 10 的基因上使用 limma–voom 和文库大小校正。',' We summed counts by symbol and used log₂(CPM + 1) for clustering and modeling. Limma–voom used library sizes and genes with at least 10 total counts.'):
@@ -203,7 +222,7 @@ function senManuscript(d,figures,zh){
   const cluster=t('按基因标准化后，ConsensusClusterPlus 对 80% 的样本进行 100 次重采样，使用欧氏距离和 K 均值聚类。候选 K 为 2 至 '+Math.min(9,Math.floor(d.n/5))+'。排除最小亚型少于 3 例的解，以平均轮廓系数最大为准，并列时优先选择模糊聚类比例（PAC，0.1–0.9）较小的解。','ConsensusClusterPlus used gene-wise standardization, 100 subsamples of 80% of specimens, Euclidean distance and k-means for K from 2 to '+Math.min(9,Math.floor(d.n/5))+'. Solutions needed at least three members per subtype. We maximized mean silhouette and broke ties by the lower proportion of ambiguous consensus values (PAC, 0.1–0.9).');
   const network=d.networkReady?t('对方差最高的 '+d.networkN+' 个基因构建有符号共表达网络。软阈值取'+(d.fallback?'预设备用值 6，因无候选值达到拟合要求':'首次达到拟合 R² ≥ 0.85 的 '+d.beta)+'。使用 1 减拓扑重叠矩阵聚类，按平均连接法与动态剪切得到模块，最小模块为 30 个基因。以 C1 为 0、其余亚型为 1，选择特征向量与分组 Pearson 相关系数绝对值最大的模块，统计与 CellAge 的重叠。','We built a signed weighted network from the '+d.networkN+' most variable genes. '+(d.fallback?'No power reached R² ≥ 0.85, so we used the prespecified fallback of 6.':'The first power attaining a signed fit R² ≥ 0.85 was '+d.beta+'.')+' Average-linkage clustering used one minus the topological overlap matrix, with dynamic tree cutting and a minimum of 30 genes. We ranked modules by absolute Pearson correlation of their eigengenes with subtype (C1 = 0, all others = 1) and intersected the leading module with CellAge.'):'';
   const survival=m?t('以死亡事件分层，外层 '+m.outer+' 折、内层 '+m.inner+' 折。训练折按单基因 Cox 得分统计量绝对值排序，保留死亡数除以 4 向下取整后限制在 3–30 个之间的可用基因，按训练均值和标准差标准化。并列事件采用 Breslow 法。内层以可比样本对数加权的 Harrell C 选择岭回归、Lasso、弹性网、梯度提升或监督主成分 Cox 模型及其参数。岭回归 λ 取 4、1 或 0.25，Lasso 和弹性网分别取 α = 1 和 0.5，λ 取最大值的 75%、45% 或 20%。提升步长为 0.1，迭代 10、30 或 80 次。监督主成分模型使用排名前 3、10 或 30 个可用基因，岭参数为 0.1。'+(clinical?'相同折次比较仅临床和临床联合表达的岭 Cox 模型，纳入 '+clinicalNames+'。':'')+'各测试样本以训练折线性预测值的中位数划分风险，训练分布标准化后汇总折外 C 指数。Kaplan–Meier 曲线与对数秩检验用于描述风险组。使用训练折基线累积风险估计死亡概率，以逆删失概率加权计算时间依赖性 AUC、Brier 分数和决策曲线。按预测风险分位比较预测与观察死亡率。最后重新调参并在全队列拟合，线性预测值为各基因标准化表达与系数乘积之和。',m.methods+(clinical?' Complete clinical predictors were '+clinicalNames+'.':'')):'';
-  const methods=[heading('研究设计与纳入标准','Design and eligibility'),selection+endpoint.slice(0,-1)+cite('workflow')+t('。','.'),mapping,
+  const methods=[heading('研究设计与纳入标准','Design and eligibility'),[selection,endpoint.slice(0,-1)].join(t('',' '))+cite('workflow')+t('。','.'),mapping,
     heading('分型与共表达分析','Subtyping and co-expression'),cluster,network];
   if(!d.networkReady)methods.push(t('网络分析需要至少 20 个独立样本、100 个可变基因和可用分型。本次未获得满足条件的网络。','The network step required at least 20 independent samples, 100 variable genes and an eligible partition. No network was available for this analysis.'));
   if(m)methods.push(heading('预后建模与验证','Prognostic modeling and validation'),survival,
@@ -245,7 +264,7 @@ function senManuscript(d,figures,zh){
         (m.horizons.length?t('各时点死亡风险的 AUC 与 Brier 分数分别为 ','Time-specific AUC and Brier estimates were ')+
           join(m.horizons.map(h=>t(Number(h.time.toFixed(1))+' 个月 ',Number(h.time.toFixed(1))+' months ')+n(h.auc)+' / '+n(h.brier)))+cite('roc')+t('。','.'):t('可用随访长度不足以绘制时间依赖性 ROC 曲线。','Follow-up did not support time-specific discrimination estimates.')));
     if(clinical)results.push(t('临床模型（'+clinicalNames+'）和临床联合基因模型的折外 C 指数分别为 '+n(clinical.clinical.cIndex)+' 和 '+n(clinical.combined.cIndex)+'。','The clinical model ('+clinicalNames+') and the combined model achieved out-of-fold C indices of '+n(clinical.clinical.cIndex)+' and '+n(clinical.combined.cIndex)+'. ')+
-      (cite('nomogram')?t('列线图按全队列联合模型计算各时点生存概率','The nomogram translates the full-cohort combined model into survival probabilities')+cite('nomogram')+t('。','. '):'')+conclusion);
+      conclusion);
   }
   if(de){
     results.push(heading(m?'风险相关的转录程序':'亚型相关的转录程序','Transcriptional programs across '+risk),
@@ -266,10 +285,6 @@ function senManuscript(d,figures,zh){
       (topImmune?t('以 '+topImmune.name+' 为例，'+b+'与'+a+'的平均相对比例分别为 '+(100*topImmune.comparison).toFixed(2)+'% 和 '+(100*topImmune.reference).toFixed(2)+'%（'+bh(topImmune.q)+'）。','For '+topImmune.name+', the mean fractions were '+(100*topImmune.comparison).toFixed(2)+'% in '+b+' and '+(100*topImmune.reference).toFixed(2)+'% in '+a+' ('+bh(topImmune.q)+').'):''));
     if(d.markers.length)results.push(t('在 '+d.markers.length+' 个受检免疫检查点相关基因中，'+hits(d.markers).length+' 个达到 BH 校正 P < 0.05','Of '+d.markers.length+' measured checkpoint-related genes, '+hits(d.markers).length+' met the BH-adjusted P < 0.05 criterion')+
       (hits(d.markers).length?t('，分别为 ',': ')+join(hits(d.markers).map(x=>x.name+' ('+(x.effect>0?'+':'')+n(x.effect)+')'))+t('。括号内为组间平均表达差值（log₂）','. Values in parentheses are mean log₂ expression differences'):'')+cite('markers')+t('。','.'));
-    if(d.response){
-      const x=d.response;
-      results.push(t('在可核实应答的样本中，'+a+'和'+b+'分别有 '+x.a.hits+'/'+x.a.n+' 和 '+x.b.hits+'/'+x.b.n+' 例出现客观应答','Among patients with recorded outcomes, '+x.a.hits+'/'+x.a.n+' in '+a+' and '+x.b.hits+'/'+x.b.n+' in '+b+' had an objective response')+' (Fisher, '+p(x.p)+')'+cite('ici-response')+t('。','.'));
-    }
   }
   if(d.mcpStats||d.xcell||d.combined){
     const comparisons=[['MCP-counter',d.mcpStats],['xCell',d.xcell]].filter(([,x])=>x);
@@ -278,22 +293,25 @@ function senManuscript(d,figures,zh){
         d.combined.low.toFixed(1)+t(' 和 ',' and ')+d.combined.high.toFixed(1)+' ('+bh(d.combined.q)+')':'')+
       (cite('estimate')||cite('mcp')||cite('xcell'))+t('。','.'));
   }
+  if(m){
+    results.push(heading('风险组的临床特征','Clinical characteristics across risk groups'),
+      t('表 1 按折外风险组汇总随访结局及可用的临床特征。','Table 1 summarizes follow-up outcomes and available clinical characteristics by out-of-fold risk. '));
+    if(d.clinical.age&&d.counts.every(x=>x>0)){
+      const medians=d.counts.map((_,g)=>medianFinite(d.clinical.age.filter((v,i)=>d.groups[i]===g)));
+      results.push(t('低风险组和高风险组的中位年龄分别为 '+medians[0]+' 岁和 '+medians[1]+' 岁','Median age was '+medians[0]+' years in the low-risk group and '+medians[1]+' years in the high-risk group')+cite('risk-clinical')+t('。','.'));
+    }else if(cite('risk-clinical')){
+      results.push(t('按可用的临床变量分层展示折外风险评分','We examined out-of-fold scores across the available clinical strata')+cite('risk-clinical')+t('。','.'));
+    }
+    if(cite('nomogram'))results.push(t('列线图按全队列联合模型计算各时点生存概率','The nomogram translates the full-cohort combined model into survival probabilities')+cite('nomogram')+t('。','.'));
+  }
+  if(d.response){
+    const x=d.response;
+    results.push(heading('免疫治疗应答','Immunotherapy response'),
+      t('在可核实应答的样本中，'+a+'和'+b+'分别有 '+x.a.hits+'/'+x.a.n+' 和 '+x.b.hits+'/'+x.b.n+' 例出现客观应答','Among patients with recorded outcomes, '+x.a.hits+'/'+x.a.n+' in '+a+' and '+x.b.hits+'/'+x.b.n+' in '+b+' had an objective response')+' (Fisher, '+p(x.p)+')'+cite('ici-response')+t('。','.'));
+  }
   section(t('结果','Results'),...results);
   if(m){
-    const table=[[t('变量','Measure'),...labels,t('全队列','Overall')]];
-    const add=(name,values,stat)=>table.push([name,...[0,1,null].map(k=>{
-      const v=values.filter((_,i)=>k===null||d.groups[i]===k);
-      return v.length?String(stat(v)):'–';
-    })]);
-    const sum=values=>values.reduce((s,x)=>s+x,0);
-    add(t('人数','Patients'),d.event,x=>x.length);
-    add(t('死亡','Deaths'),d.event,sum);
-    add(t('删失','Censored'),d.event,x=>x.length-sum(x));
-    if(d.clinical.age)add(t('中位年龄（岁）','Median age, years'),d.clinical.age,medianFinite);
-    if(d.clinical.sex)add(t('男性','Male'),d.clinical.sex,sum);
-    if(d.clinical.grade){
-      for(const grade of [...new Set(d.clinical.grade)].sort())add(t('分级 ','Grade ')+grade,d.clinical.grade,x=>x.filter(v=>v===grade).length);
-    }
+    const table=senCohortTable(d,zh);
     section(t('表 1　折外风险组的队列特征','Table 1. Cohort characteristics by out-of-fold risk'),{table});
   }
   const refit=m?.candidates.find(x=>x.name===m.model);
