@@ -4,7 +4,7 @@ const toxProtocol={
   stars:0,name:['网络毒理学+CTD污染物','Network toxicology + CTD'],
   network:400,algorithms:2,top:20,
   steps:[
-    ['差异表达与质控','Expression and QC','BH < {alpha} · |log₂FC| ≥ {effect} · PCA'],
+    ['单队列差异表达与质控','Single-cohort expression and QC','BH < {alpha} · |log₂FC| ≥ {effect} · PCA'],
     ['关联基因交集与敏感性','Gene overlap and sensitivity','Hypergeometric · BH vs nominal P'],
     ['交集基因功能富集','Overlap enrichment','GO BP / CC / MF + KEGG · BH < 0.05'],
     ['互作网络与枢纽基因','Network and hub genes','STRING ≥ {score} · Degree ∩ MCC · Top {top} · ≤ 8'],
@@ -247,7 +247,7 @@ function drawToxOptions(selected,profile,busy){
   $('toxDemo').disabled=busy||$('demo').disabled||state.source===toxDemo;
   $('toxDemo').textContent=lng('载入 GSE24807','Load GSE24807');
   $('toxArticle').textContent=lng('原文 · Zhang 等 ↗','Zhang et al. ↗');
-  $('toxGSELabel').textContent=lng('GEO 数据集','GEO dataset');
+  $('toxGSELabel').textContent=lng('单个 Bulk 队列','Single bulk cohort');
   $('toxAccession').placeholder=hasData&&!/^GSE\d+$/.test(state.source)?state.source:lng('输入 GSE 编号，如 GSE24807','Enter an accession, e.g. GSE24807');
   $('toxGroupHint').textContent=toxRequestedGSE()==='GSE15605'?
     lng('示例默认比较原发黑色素瘤与正常皮肤，排除转移样本。','Example preset: primary melanoma vs normal skin, excluding metastases.'):

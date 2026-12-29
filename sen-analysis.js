@@ -35,6 +35,7 @@ async function senExpression(d,outputs){
   d.total=genes.length;
   d.panel=panel;
   d.assay=counts?'voom':'limma';
+  d.converted=!!state.geoImport?.converted;
   d.scale=counts?'linear':state.tcga||state.geoImport?.converted?'log1':'log';
   outputs.tsv('CellAge-coverage',[['CellAge_symbol','mapped_symbol','complete_features','variable'],...keys.map((x,j)=>[panel.genes[j],x,records.get(x)?.features||0,lookup.has(x)])]);
   if(related.length<5)throw Error(lng('仅匹配 '+related.length+' 个可变衰老基因。请检查人类基因符号或平台注释。','Fewer than five variable CellAge genes. Check human gene symbols or platform annotation.'));
@@ -110,18 +111,41 @@ async function senFit(d,related,outputs){
   try{
     d.model=await new Promise((resolve,reject)=>{
       worker.onerror=e=>reject(Error(e.message));
-      worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data.model);
+      worker.onmessage=({data})=>{
+        if(data.progress){
+          const {step,total}=data.progress;
+          const phase=step===total?lng('全队列重拟合','Full-cohort refit'):
+            lng('外层交叉验证','Outer fold')+' '+step+' / '+(total-1);
+          outputs.progress(lng('正在比较 117 种生存模型组合','Comparing 117 survival specifications')+' · '+phase);
+          return;
+        }
+        if(data.error)reject(Error(data.error));
+        else resolve(data.model);
+      };
       worker.postMessage({matrix:d.indices.map((_,i)=>related.map(row=>row.values[i])),names:related.map(r=>r.name),time:d.time,event:d.event,clinical:d.clinical});
     });
   }finally{worker.terminate();}
   const m=d.model;
-  outputs.tsv('candidate-models',[['algorithm','pooled_OOF_C','outer_folds_chosen',...m.foldC.map((_,i)=>'C_fold_'+(i+1))],...m.candidates.map(c=>[c.name,c.cIndex,c.selected,...c.foldC])]);
+  const gridNames=new Set(m.candidates.map(c=>c.name));
+  outputs.tsv('candidate-models',[
+    ['algorithm','pooled_OOF_C','outer_folds_chosen',...m.foldC.map((_,i)=>'C_fold_'+(i+1)),
+      'selector','learner','OOF_status','full_data_inner_C','refit_status','selected_for_refit','failures'],
+    ...m.candidates.map(c=>[c.name,c.cIndex??'NA',c.selected,...c.foldC.map(x=>x??'NA'),
+      c.selector||'direct',c.kind,c.status,c.innerC??'NA',c.finalFit,c.name===m.model,c.failures.join(' | ')])]);
+  outputs.tsv('combination-fit-audit',[
+    ['split','family','algorithm','tuning','lambda','inner_C','input_features','retained_features','fit_status','chosen','test_C','reason'],
+    ...m.attempts.map(a=>[a.fold,gridNames.has(a.algorithm)?'expression':'clinical comparator',a.algorithm,
+      a.parameter??'NA',a.lambda??'NA',a.innerC??'NA',a.features?.join(';')||'',a.genes?.join(';')||'',
+      a.status,!!a.chosen,a.testC??'NA',a.reason||''])]);
+  outputs.tsv('candidate-OOF',[
+    ['sample','outer_fold',...m.candidates.map(c=>c.name)],
+    ...d.samples.map((id,i)=>[id,m.fold[i],...m.candidates.map(c=>c.scores[i]??'NA')])]);
   outputs.tsv('nested-validation',[['fold','train','test','training_deaths','algorithm','parameter','lambda','inner_C','test_C','median','converged','features'],
     ...m.folds.map(f=>[f.fold,f.train,f.test,f.events,f.model,f.parameter,f.lambda,f.innerC,f.cIndex,f.cutoff,f.converged,f.genes.join(';')])]);
   outputs.tsv('Cox-screen',[['gene','score_z','P','BH_adjusted_P','outer_folds_retained'],...m.screen.map(r=>[r.gene,r.z,r.p,r.q,r.selected])]);
   const models=[['Expression',m],...Object.entries(m.clinical||{})];
-  outputs.tsv('final-coefficients',[['model','variable','source','mean','SD','beta_per_SD','raw_coefficient','LP_median','in_leading_module'],
-    ...models.flatMap(([label,fit])=>fit.weights.map(w=>[label,w.gene,w.source,w.mean,w.sd,w.beta,w.coefficient,fit.cutoff,d.shared.includes(w.gene)]))]);
+  outputs.tsv('final-coefficients',[['model','variable','source','mean','SD','beta_per_SD','raw_coefficient','LP_median','in_leading_module','relative_importance'],
+    ...models.flatMap(([label,fit])=>fit.weights.map(w=>[label,w.gene,w.source,w.mean,w.sd,w.beta??'NA',w.coefficient??'NA',fit.cutoff,d.shared.includes(w.gene),w.importance??'NA']))]);
   outputs.tsv('baseline-hazards',[['model','months','cumulative_hazard'],...models.flatMap(([label,fit])=>fit.baseline.map(h=>[label,h.time,h.hazard]))]);
   outputs.tsv('OS-validation',[['model','OOF_C','comparable_pairs','months','cases','controls','IPCW_AUC','IPCW_Brier'],
     ...models.flatMap(([label,f])=>f.horizons.length?f.horizons.map(h=>[label,f.cIndex,f.pairs,h.time,h.cases,h.controls,h.auc,h.brier]):[[label,f.cIndex,f.pairs,'NA','NA','NA','NA','NA']])]);
@@ -131,7 +155,7 @@ async function senFit(d,related,outputs){
     outputs.tsv('risk-DCA',[['months','threshold','model','all','none'],...m.horizons.flatMap(h=>h.dca.map(r=>[h.time,r.threshold,r.model,r.all,r.none]))]);
     outputs.tsv('risk-ROC',[['months','FPR','TPR'],...m.horizons.flatMap(h=>h.roc.map(r=>[h.time,r.fpr,r.tpr]))]);
   }
-  return {summary:m.outer+' × '+m.inner+' CV · C = '+fmt(m.cIndex)+' · '+m.model+' · '+m.weights.length+' genes'};
+  return {summary:m.completed+'/'+m.candidates.length+' complete OOF · '+m.outer+' × '+m.inner+' CV · C = '+fmt(m.cIndex)+' · '+m.model+' · '+m.weights.length+' genes'};
 }
 
 async function senDifferential(d,genes,contrast,outputs){
@@ -293,7 +317,7 @@ async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables})
     await step('WGCNA',Math.min(1200,d.total)+' genes','R² ≥ 0.85 · |r| rank','Signed TOM','Secondary module analysis',()=>senNetwork(d,genes,related,outputs));
   }else mark('WGCNA','dependency',d.n+' samples','n ≥ 20 · ≥100 genes','Signed TOM','Requires eligible subtypes and sample size','Co-expression');
   if(d.time.length){
-    await step('Nested survival CV',d.n+' patients','Fold-specific screening · Harrell C','Cox','Internal validation',()=>senFit(d,related,outputs));
+    await step('Nested survival CV',d.n+' patients','117 combinations · fold-specific screening · Harrell C','Nested CV','Internal validation',()=>senFit(d,related,outputs));
     if(!d.model)throw Error(lng('预后建模失败。请在运行审计查看错误。','Survival modeling failed. See the run audit.'));
   }
   const m=d.model;

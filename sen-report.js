@@ -1,5 +1,43 @@
 'use strict';
 
+function senCandidateSummary(root,m){
+  const details=document.createElement('details');
+  const label=document.createElement('summary');
+  label.textContent=lng('查看全部组合与拟合状态','All combinations and fit status');
+  details.append(label);
+  const scroll=document.createElement('div');
+  scroll.style.cssText='max-height:23rem;overflow:auto;margin-top:8px';
+  const table=document.createElement('table');
+  table.style.cssText='font-size:13px;width:100%;font-variant-numeric:tabular-nums';
+  const head=table.createTHead().insertRow();
+  for(const name of [lng('组合','Model'),lng('折外 C','OOF C'),lng('入选折数','Wins'),lng('重拟合','Refit')]){
+    const cell=document.createElement('th');
+    cell.textContent=name;
+    head.append(cell);
+  }
+  const body=table.createTBody();
+  for(const candidate of m.candidates){
+    const row=body.insertRow();
+    const name=row.insertCell();
+    name.textContent=candidate.name;
+    if(candidate.failures.length){
+      const reason=document.createElement('details');
+      const heading=document.createElement('summary');
+      heading.textContent=lng('未完成原因','Reason');
+      reason.append(heading,document.createTextNode(candidate.failures.join(' | ')));
+      name.append(reason);
+    }
+    row.insertCell().textContent=Number.isFinite(candidate.cIndex)?candidate.cIndex.toFixed(3):'—';
+    row.insertCell().textContent=candidate.selected+' / '+m.outer;
+    const final=candidate.name===m.model;
+    row.insertCell().textContent=final?lng('选定','Selected'):candidate.finalFit==='fitted'?lng('成功','Fit'):lng('失败','Failed');
+    if(final)row.style.fontWeight='700';
+  }
+  scroll.append(table);
+  details.append(scroll);
+  root.append(details);
+}
+
 function senSummary(d){
   const root=$('senResult');
   root.replaceChildren();
@@ -24,7 +62,9 @@ function senSummary(d){
   if(d.selected)stat(lng('相关性最强模块','Leading module'),d.selected+' · r = '+fmt(d.modules[0].r));
   if(m){
     stat(lng('死亡 / 删失','Deaths / censored'),m.events+' / '+(d.n-m.events));
-    stat(lng('折外 C 指数','Out-of-fold C'),fmt(m.cIndex));
+    stat(lng('完整折外预测组合','Complete OOF combinations'),m.completed+' / '+m.candidates.length);
+    stat(lng('筛选流程折外 C 指数','Nested out-of-fold C'),fmt(m.cIndex));
+    senCandidateSummary(root,m);
     stat(lng('全队列重拟合','Full-cohort refit'),m.model);
     if(m.weights.length)add('small',m.weights.map(x=>displaySymbols(x.gene)).join(' · '));
     if(m.clinical)stat(lng('临床 / 联合模型 C','Clinical / joint C'),fmt(m.clinical.clinical.cIndex)+' / '+fmt(m.clinical.combined.cIndex));
@@ -141,7 +181,13 @@ async function senExport(d,groups,outputs,audit,tables,session,revision){
   folder.file('00_Index.tsv',asTsv(index));
   folder.file('04_Audit/steps.tsv',asTsv([['step','status','input','criteria','version','output','role'],...audit]));
   folder.file('04_Audit/CellAge.json',JSON.stringify(d.panel,null,2));
+  if(d.model){
+    const {model,features,weights,cutoff,baseline,parameter,lambda,transform,state:estimator,link,seed}=d.model;
+    folder.file('04_Audit/final-model.json',JSON.stringify({model,features,weights,cutoff,baseline,parameter,lambda,
+      transform,estimator,link,seed,timeUnit:'months',scale:d.scale},null,2));
+  }
   folder.file('04_Audit/settings.json',JSON.stringify({protocol:'senescence',source:d.source,endpoint:d.endpoint,unit:d.unit,release:releaseQuery,packages:d.versions,
+    design:'single cohort',log2Converted:d.converted,attempted:d.model?.candidates.length,completeOOF:d.model?.completed,
     model:d.model?.methods,warnings:d.model?.warnings,logrank:d.model?.logrank,subtypeK:d.k,subsampling:.8,reps:100,clusteringSeed:2026,
     networkPower:d.beta,networkFallback:d.fallback,groupOrder:d.labels,panels:composites.map(x=>x.keys)},null,2));
   const stem=d.model?'CellAge-ML-survival':'CellAge-subtypes';
@@ -201,7 +247,7 @@ function senManuscript(d,figures,zh){
     t('为研究衰老相关基因能否区分样本的转录状态'+(m?'并提供预后信息':'')+'，我们分析了 '+d.source+' 的 '+d.n+' 份独立样本，共匹配 '+d.matched+' 个可变表达的 CellAge 基因。','We investigated whether senescence-associated genes distinguish transcriptional states'+(m?' and inform prognosis':'')+' in '+d.source+'. We analyzed '+d.matched+' variable CellAge genes in '+d.n+' independent samples.'),
     m?methodGuide:t('共识聚类用于定义亚型，再比较各组转录谱和免疫特征。','We defined subtypes by consensus clustering and compared their expression and immune profiles.'),
     subtype?subtype+t('。','.'):'',
-    m?t('观察到 '+m.events+' 例死亡。五类预后算法经嵌套交叉验证得到的折外 C 指数为 '+n(m.cIndex)+'，全队列重拟合选择了 '+m.model+'。','We observed '+m.events+' deaths. Nested selection among five survival algorithms yielded a pooled out-of-fold C index of '+n(m.cIndex)+'. The full-cohort refit selected '+m.model+'.'):'',
+    m?t('死亡 '+m.events+' 例。117 种组合中，'+m.completed+' 种获得完整折外预测。嵌套筛选流程的折外 C 指数为 '+n(m.cIndex)+'。','We observed '+m.events+' deaths. Of 117 specifications, '+m.completed+' yielded complete out-of-fold predictions. The nested selection procedure achieved a pooled C index of '+n(m.cIndex)+'.'):'',
     d.immune.length?immuneCount+t('。','.'):'',
     clinical?conclusion:'',
     m?t('上述结果来自单队列内部验证，临床应用前需在独立队列复核。','Independent evaluation is needed before clinical use.'):
@@ -213,15 +259,23 @@ function senManuscript(d,figures,zh){
     t('Xu 等在胶质瘤多队列中研究了衰老基因、预后和免疫治疗之间的联系 [1]。本研究将其思路应用于 '+d.source+'，'+(lead?'首先检验衰老基因的表达结构是否与更广泛的共表达模块相关。':'考察衰老相关转录模式的个体差异。'),'Xu and colleagues related senescence genes to prognosis and immunotherapy in multiple glioma cohorts [1]. We adapted this design to '+d.source+(lead?' and first asked whether structure in the senescence gene set coincided with broader co-expression modules.':' to characterize variation in senescence-associated expression across samples.'))+
       (m?t('随后独立评估衰老相关表达对生存排序的预测能力，避免把全队列分型信息带入模型选择。',' We separately assessed the ability of these transcripts to rank survival outcomes, keeping full-cohort subtyping outside model selection.'):''));
   const selection=t('输入 '+d.input+' 份表达谱。按可识别的患者编号保留首份具备有效随访的标本，无有效随访者保留首份标本，去除 '+d.duplicates+' 份重复记录。未提供患者编号时以样本为单位。',
-    'Of '+d.input+' profiles, '+d.duplicates+' were repeat specimens. For each identified participant we retained the first specimen with usable follow-up, or the first available specimen if none had follow-up. We treated samples without participant identifiers as independent observations.');
-  const endpoint=m?t('总生存时间统一换算为月，死亡编码为 1，删失编码为 0。另排除 '+d.invalid+' 位未提供有效时间或结局的个体。','We converted overall survival to months, coded death as 1 and censoring as 0, and excluded '+d.invalid+' individuals with incomplete endpoints.')+t('随访字段为 ',' Endpoint source: ')+d.endpoint+t('。','.'):
+    'Of '+d.input+' profiles, '+d.duplicates+(d.duplicates===1?' was a repeat specimen.':' were repeat specimens.')+' For each identified participant we retained the first specimen with usable follow-up, or the first available specimen if none had follow-up. We treated samples without participant identifiers as independent observations.');
+  const endpoint=m?t('总生存时间统一换算为月，死亡编码为 1，删失编码为 0。另排除 '+d.invalid+' 位未提供有效时间或结局的个体。','We converted overall survival to months, coded death as 1 and censoring as 0, and excluded '+d.invalid+(d.invalid===1?' individual':' individuals')+' with incomplete endpoints.')+t('随访字段为 ',' Endpoint source: ')+d.endpoint+t('。','.'):
     t('总生存分析要求至少 20 人有可识别的随访时间和结局，其中至少 8 人发生死亡事件。未满足这一条件时保留去重样本进行分型。','We required valid follow-up for at least 20 subjects and at least eight deaths for survival modeling. Otherwise the subtype analysis retained all unique samples.');
   const mapping=t('使用 CellAge 第 3 版的 '+d.panel.genes.length+' 个基因 [2]，按 HGNC 历史符号表统一名称，去除映射不唯一、表达不完整或合并后恒定的基因。','We used '+d.panel.genes.length+' genes from CellAge Build 3 [2], reconciled historical HGNC symbols and excluded ambiguous mappings, incomplete measurements and invariant genes.')+
     (d.assay==='voom'?t('同一基因的计数相加。分型和模型使用 log₂(CPM + 1)，差异分析在总计数至少为 10 的基因上使用 limma–voom 和文库大小校正。',' We summed counts by symbol and used log₂(CPM + 1) for clustering and modeling. Limma–voom used library sizes and genes with at least 10 total counts.'):
-     t('同一基因的多个探针在输入对数尺度取平均。',' We averaged multiple probes per symbol on the input log scale.'));
+     (d.converted?t('线性归一化表达值先转换为 log₂(x + 1)。',' We transformed normalized linear expression as log₂(x + 1).'):'')+
+     t('同一基因的多个探针在对数尺度取平均。',' We averaged multiple probes per symbol on the log scale.'));
   const cluster=t('按基因标准化后，ConsensusClusterPlus 对 80% 的样本进行 100 次重采样，使用欧氏距离和 K 均值聚类。候选 K 为 2 至 '+Math.min(9,Math.floor(d.n/5))+'。排除最小亚型少于 3 例的解，以平均轮廓系数最大为准，并列时优先选择模糊聚类比例（PAC，0.1–0.9）较小的解。','ConsensusClusterPlus used gene-wise standardization, 100 subsamples of 80% of specimens, Euclidean distance and k-means for K from 2 to '+Math.min(9,Math.floor(d.n/5))+'. Solutions needed at least three members per subtype. We maximized mean silhouette and broke ties by the lower proportion of ambiguous consensus values (PAC, 0.1–0.9).');
   const network=d.networkReady?t('对方差最高的 '+d.networkN+' 个基因构建有符号共表达网络。软阈值取'+(d.fallback?'预设备用值 6，因无候选值达到拟合要求':'首次达到拟合 R² ≥ 0.85 的 '+d.beta)+'。使用 1 减拓扑重叠矩阵聚类，按平均连接法与动态剪切得到模块，最小模块为 30 个基因。以 C1 为 0、其余亚型为 1，选择特征向量与分组 Pearson 相关系数绝对值最大的模块，统计与 CellAge 的重叠。','We built a signed weighted network from the '+d.networkN+' most variable genes. '+(d.fallback?'No power reached R² ≥ 0.85, so we used the prespecified fallback of 6.':'The first power attaining a signed fit R² ≥ 0.85 was '+d.beta+'.')+' Average-linkage clustering used one minus the topological overlap matrix, with dynamic tree cutting and a minimum of 30 genes. We ranked modules by absolute Pearson correlation of their eigengenes with subtype (C1 = 0, all others = 1) and intersected the leading module with CellAge.'):'';
-  const survival=m?t('以死亡事件分层，外层 '+m.outer+' 折、内层 '+m.inner+' 折。训练折按单基因 Cox 得分统计量绝对值排序，保留死亡数除以 4 向下取整后限制在 3–30 个之间的可用基因，按训练均值和标准差标准化。并列事件采用 Breslow 法。内层以可比样本对数加权的 Harrell C 选择岭回归、Lasso、弹性网、梯度提升或监督主成分 Cox 模型及其参数。岭回归 λ 取 4、1 或 0.25，Lasso 和弹性网分别取 α = 1 和 0.5，λ 取最大值的 75%、45% 或 20%。提升步长为 0.1，迭代 10、30 或 80 次。监督主成分模型使用排名前 3、10 或 30 个可用基因，岭参数为 0.1。'+(clinical?'相同折次比较仅临床和临床联合表达的岭 Cox 模型，纳入 '+clinicalNames+'。':'')+'各测试样本以训练折线性预测值的中位数划分风险，训练分布标准化后汇总折外 C 指数。Kaplan–Meier 曲线与对数秩检验用于描述风险组。使用训练折基线累积风险估计死亡概率，以逆删失概率加权计算时间依赖性 AUC、Brier 分数和决策曲线。按预测风险分位比较预测与观察死亡率。最后重新调参并在全队列拟合，线性预测值为各基因标准化表达与系数乘积之和。',m.methods+(clinical?' Complete clinical predictors were '+clinicalNames+'.':'')):'';
+  const survival=m?t(
+    '按生存结局分层，设外层 '+m.outer+' 折、内层 '+m.inner+' 折，随机种子为 '+m.seed+'。在每个训练集内按单基因 Cox 得分统计量绝对值排序，保留至多 min(30, max(3, floor(死亡数/4))) 个可用基因，按训练集均值和标准差标准化。并列死亡时间采用 Breslow 法。'+
+    '按 Xu 等补充数据 6 [1]，使用 JavaScript 在单队列中实现 117 种组合，其中 20 种直接建模，97 种增加特征筛选。逐步 Cox 按 AIC 前进、后退或双向搜索。岭回归 λ 取 4、1 或 0.25。弹性网 α 从 0.1 至 0.9，步长 0.1。弹性网和 Lasso 的 λ 取最大值的 75%、45% 或 20%，部分似然损失按死亡数取均值。'+
+    'CoxBoost 最多更新 100 次，惩罚为死亡数的 9 倍。SuperPC 取 Cox 得分绝对值排名前半基因的第一主成分，偏最小二乘 Cox 最多取两个成分。随机生存森林使用 64 棵自助抽样树和对数秩分裂，梯度提升 Cox 使用 60 棵深度为 2 的树，学习率 0.05。线性生存支持向量机采用成对平方合页损失和 L2 正则化（C = 1）。'+
+    '两阶段组合先取逐步 Cox、Lasso（最大 λ 的 45%）或 CoxBoost 的非零系数特征，或按森林分裂重要性保留正值且排名前半的特征。内层按可比样本对数加权的 Harrell C 选择组合和参数。记录拟合失败原因，只有折外预测完整的组合才计算汇总 C。'+
+    (clinical?'相同折次独立比较临床和临床联合基因的岭 Cox 模型，临床变量为 '+clinicalNames+'。':'')+
+    '以训练集评分中位数为高低风险分界，按训练分布标准化后汇总折外预测。Kaplan–Meier 曲线与对数秩检验用于描述风险组。森林及支持向量机评分在训练集内通过岭 Cox 校准（λ = 0.1）。用训练集 Breslow 基线风险估计死亡概率，以逆删失概率加权计算时间依赖性 AUC、Brier 分数和决策曲线。按预测风险分位比较预测与观察死亡率。最后在全队列重新调参和拟合，全队列单基因筛选采用 BH 校正。折外表现评价整个筛选流程。',
+    m.methods+(clinical?' Complete clinical predictors were '+clinicalNames+'.':'')):'';
   const methods=[heading('研究设计与纳入标准','Design and eligibility'),[selection,endpoint.slice(0,-1)].join(t('',' '))+cite('workflow')+t('。','.'),mapping,
     heading('分型与共表达分析','Subtyping and co-expression'),cluster,network];
   if(!d.networkReady)methods.push(t('网络分析需要至少 20 个独立样本、100 个可变基因和可用分型。本次未获得满足条件的网络。','The network step required at least 20 independent samples, 100 variable genes and an eligible partition. No network was available for this analysis.'));
@@ -257,7 +311,10 @@ function senManuscript(d,figures,zh){
   if(m){
     const choices=m.candidates.filter(c=>c.selected).map(c=>c.name+' ('+c.selected+'/'+m.outer+')');
     results.push(heading('生存预测与风险分层','Survival prediction and risk stratification'),
-      t('各外层训练集选择的模型及入选折数为 ','The outer training sets selected ')+join(choices)+t('。折外 C 指数为 '+n(m.cIndex)+'，共 '+m.pairs+' 个可比样本对。全队列重拟合选择了 '+m.model+'，有 '+sig.length+' 个非零系数', '. Across '+m.pairs+' comparable pairs, the pooled out-of-fold C index was '+n(m.cIndex)+'. The final '+m.model+' refit retained '+sig.length+' nonzero coefficients')+
+      t('在 117 种预设组合中，'+m.completed+' 种有完整折外预测。各外层训练集选择的模型及入选折数为 ',
+        'Complete held-out scores were available for '+m.completed+' of 117 specifications. Outer training sets selected ')+join(choices)+
+      t('。筛选流程折外 C 指数为 '+n(m.cIndex)+'，共 '+m.pairs+' 个可比样本对。全队列重拟合选择了 '+m.model+'，有 '+sig.length+(m.featureImportance?' 个特征的重要性大于零':' 个非零系数'),
+        '. Across '+m.pairs+' comparable pairs, the pooled C index was '+n(m.cIndex)+'. The final '+m.model+' refit yielded '+sig.length+(m.featureImportance?' positive feature importance estimates':' nonzero coefficients'))+
         (sig.length?t('，包括 ',' for ')+join(sig):'')+cite('weights')+t('。','.'),
       t('按各训练折中位数划分，低风险组 '+d.counts[0]+' 人，高风险组 '+d.counts[1]+' 人。','The training-fold medians assigned '+d.counts[0]+' patients to low risk and '+d.counts[1]+' to high risk. ')+
         (Number.isFinite(m.logrank.p)?t('两组的探索性对数秩检验 ','The exploratory log-rank test gave ')+p(m.logrank.p)+cite('survival')+t('。','. '):'')+
@@ -321,7 +378,11 @@ function senManuscript(d,figures,zh){
     m?t('本研究将“转录状态是否相似”和“这些状态能否预测随访结局”分开检验。前者基于全部样本的表达相似性，后者以患者为验证单位。'+(clinical?'临床变量提供了衡量基因表达增量信息的参照。联合模型与临床模型的差异需要结合样本量和事件数解释。':'本队列缺少完整的可用临床协变量，因而无法评估基因评分带来的额外信息。'),
       'The analysis separated transcriptional similarity from the ability to rank survival outcomes. Clusters summarize expression in the whole cohort, whereas the survival comparison holds out individual patients. '+(clinical?'The clinical model provided a benchmark for assessing the extra information in expression. The difference between the combined and clinical models must be interpreted in relation to the number of events.':'The lack of complete clinical predictors prevented assessment of incremental information.')):
       t('在缺少完整随访时，基因表达的共变模式有助于描述同一研究中的分子异质性。未来可将这些分型与纵向记录对齐，检验各亚型的自然病程。','With limited outcome data, patterns of co-expression help describe heterogeneity within the cohort. Linking these subtypes to longitudinal records would allow a study of their natural history.'),
-    refit?t('外层各折中，'+refit.selected+' 折选择了全队列重拟合使用的 '+refit.name+'。若固定使用该类算法、仅在内层调参，其折外 C 指数为 '+n(refit.cIndex)+'。将其与整个筛选流程的 C 指数区分，有助于判断算法选择对结果的影响。最终基因组合仍需锁定权重后在独立样本上评估。','The full-cohort algorithm, '+refit.name+', was selected in '+refit.selected+' of '+m.outer+' outer training sets. Restricting the search to that algorithm and tuning its parameters within the inner folds gave an out-of-fold C index of '+n(refit.cIndex)+'. This comparison distinguishes performance of an algorithm family from that of the selection procedure. Evaluation of the fixed gene panel requires independent samples.'):'',
+    refit?t('全队列重拟合所用的 '+refit.name+' 在 '+m.outer+' 个外层训练集中入选 '+refit.selected+' 次。',
+      'The full-cohort algorithm, '+refit.name+', was selected in '+refit.selected+' of '+m.outer+' outer training sets.')+
+      (Number.isFinite(refit.cIndex)?t('固定这一组合时的折外 C 指数为 '+n(refit.cIndex)+'。该指标仅用于描述单个组合的表现。',
+        ' Holding this specification fixed gave a descriptive out-of-fold C index of '+n(refit.cIndex)+'.'):
+        t('该组合未能在所有外层折完成预测，故省略其单独的汇总 C 指数。',' Incomplete outer predictions precluded a pooled C estimate for that specification.')):'',
     topSet?t(topSet.name+' 在'+direction+'富集，提示该组的转录差异涉及协调变化的基因集合。'+(concordant?'按样本计算的通路活性也指向相同方向，两种汇总方式对这一信号的描述一致。':''),topSet.name+' enrichment in '+direction+' points to a coordinated shift in the genes that define this program. '+(concordant?'Per-sample pathway scores shifted in the same direction, showing agreement between two summaries of the expression data.':'')):'',
     topImmune?t(topImmune.name+' 的相对比例随分组而变。由于各类比例总和固定，同一现象既可能来自该类细胞本身的变化，也可能来自其他细胞的扩增或减少。可在独立样本中通过组织定位和细胞计数区分这些解释。','The estimated relative contribution of '+topImmune.name+' varied across groups. Because the fractions sum to one, changes in other cell populations could also produce this pattern. Tissue localization and cell counts in independent samples could distinguish these explanations.'):'',
     heading('局限性','Limitations'),

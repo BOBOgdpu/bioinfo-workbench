@@ -160,7 +160,7 @@ function senFigures(d) {
     const left = 276, right = width-left;
     for (const [x,color,title,value] of [
       [left,blue,'Consensus clustering',d.k ? d.k+' subtypes' : 'No subtype assigned'],
-      [right,red,'Survival modeling',model ? model.outer+' outer folds' : 'Model unavailable']
+      [right,red,'Survival modeling',model ? model.candidates.length+' models · '+model.outer+' folds' : 'Model unavailable']
     ]) {
       link(center,214,x,279,color);
       text(title,x,327,28,color,'center',true,455);
@@ -355,17 +355,19 @@ function senFigures(d) {
   }
 
   // Keep the scale fixed across the candidate and clinical comparisons.
-  function performanceTable(rows,headers,step) {
-    const top = 178, left = 336;
+  function performanceTable(rows,headers,step,matrix=false) {
+    const top = 178, left = matrix ? 245 : 336;
     const cell = (1038-left)/headers.length;
     const x = j => left+cell*(j+.5);
-    text('Model',48,top-23,24,ink,'left',true);
+    text(matrix?'Fit / Filter':'Model',48,top-23,24,ink,'left',true);
     headers.forEach((h,j)=>text(h,x(j),top-23,23,ink,'center',true,cell-10));
-    rows.forEach(({label,values,selected},i)=>{
+    rows.forEach(({label,values,selected,chosen},i)=>{
       const y = top+step*i;
       if (selected) rect(32,y+2,300,step-4,'#DCEEEA');
-      text(label,48,y+step/2+8,24,selected ? teal : ink,'left',selected,272);
+      text(label,48,y+step/2+8,24,selected ? teal : ink,'left',selected,left-60);
       values.forEach((value,j)=>{
+        if(matrix && value===undefined)return;
+        if(j===chosen)rect(left+cell*j-1,y-1,cell+2,step+2,ink);
         const color = value>=.5 ? teal : red;
         const intensity = Math.min(1,Math.abs(value-.5)*2);
         rect(left+cell*j+2,y+2,cell-4,step-4,'#F1F4F6');
@@ -374,8 +376,8 @@ function senFigures(d) {
           rect(left+cell*j+2,y+2,cell-4,step-4,color);
           ctx.globalAlpha = 1;
         }
-        text(metric(value),x(j),y+step/2+8,23,valid(value) && intensity>.76 ? white : ink,
-          'center',selected,cell-13);
+        text(matrix&&!valid(value)?'×':metric(value),x(j),y+step/2+8,23,valid(value) && intensity>.76 ? white : ink,
+          'center',selected||j===chosen,cell-13);
       });
     });
     const end = top+rows.length*step;
@@ -385,54 +387,64 @@ function senFigures(d) {
     gradient.addColorStop(1,teal);
     rect(360,end+37,360,16,gradient);
     [0,.5,1].forEach(t=>text(unitLabel(t),360+360*t,end+85,22,muted));
+    if(matrix){
+      text('Harrell’s C',318,end+55,24,ink,'right',true);
+      text('Outline = refit',770,end+55,22,ink,'left');
+      text('×   Incomplete OOF      ·      Blank   Outside grid      ·      Step   F forward / B backward / FB both',center,end+133,21,muted);
+    }
   }
 
   function comparison(panels) {
-    const candidates = (model.candidates || []).filter(r=>valid(r.cIndex))
-      .sort((a,b)=>b.cIndex-a.cIndex);
-    if (!candidates.length) return;
-    const rows = candidates.map(m=>({
-      label:m.name,values:[...m.foldC,m.cIndex],selected:m.name===model.model
-    }));
-    rows.unshift({label:'Nested selection',values:[...model.foldC,model.cIndex]});
-    const step = Math.min(90,Math.max(46,Math.floor(460/rows.length)));
-    panel(panels,'models',310+step*rows.length,'预后模型比较','Model concordance',
-      '首行为嵌套模型筛选流程的 C 指数，其余各行为候选模型在各外层测试折及汇总折外预测中的表现。底色标记全队列重拟合时所选的模型。',
-      'Harrell’s C is shown for the nested selection procedure and each candidate, by outer fold and pooled across held-out predictions. A shaded label identifies the full-cohort refit.',
-      'Harrell’s C    ·    '+model.outer+' outer folds');
-    const headers = Array.from({length:model.outer},(_,i)=>'Fold '+(i+1));
-    performanceTable(rows,[...headers,'Pooled'],step);
+    const kinds = [...new Set(model.candidates.map(c=>c.kind))];
+    const filters = [...new Set(model.candidates.map(c=>c.selector))];
+    const short = name => ({
+      '':'Direct','StepCox[forward]':'Step F','StepCox[backward]':'Step B','StepCox[both]':'Step FB'
+    })[name] ?? name;
+    const rows = kinds.map(kind=>{
+      const fits = filters.map(filter=>model.candidates.find(c=>c.kind===kind && c.selector===filter));
+      return {label:short(kind),values:fits.map(c=>c?.cIndex),chosen:fits.findIndex(c=>c?.name===model.model)};
+    });
+    const step = 40;
+    panel(panels,'models',342+step*rows.length,'117 种组合的折外预测表现','Out-of-fold concordance across 117 combinations',
+      '行为建模算法，列为预筛后追加的特征筛选方法。Direct 表示直接建模。单元格为汇总折外 C 指数，空白为清单外组合，× 为折外预测不完整。边框标记由全队列内层交叉验证选定的重拟合组合。',
+      'Rows denote learners and columns denote additional feature filters. Direct fits used the common screen alone. Cells show pooled out-of-fold C. Blanks lie outside the grid and crosses denote missing predictions. The outline marks the final refit selected by internal cross-validation on the full cohort.',
+      model.completed+' / '+model.candidates.length+' complete    ·    Nested selection C = '+metric(model.cIndex));
+    performanceTable(rows,filters.map(short),step,true);
   }
 
   function coefficients(panels) {
-    const rows = (model.weights || []).filter(r=>valid(r.beta) && r.beta!==0)
-      .sort((a,b)=>Math.abs(b.beta)-Math.abs(a.beta)).slice(0,12);
+    const importance = !!model.featureImportance;
+    const rows = model.weights.map(w=>({...w,value:importance?w.importance:w.beta}))
+      .filter(r=>valid(r.value) && r.value!==0)
+      .sort((a,b)=>Math.abs(b.value)-Math.abs(a.value)).slice(0,12);
     if (!rows.length) return;
     const step = Math.min(81,Math.max(44,Math.floor(457/rows.length)));
     const bottom = 175+step*rows.length;
-    panel(panels,'weights',bottom+117,'模型系数与入选频率','Signature coefficients',
+    panel(panels,'weights',bottom+117,importance?'相对重要性与入选频率':'模型系数与入选频率',
+      importance?'Relative feature importance':'Signature coefficients',
+      importance?'展示全队列模型中相对重要性最高的特征，树模型按分裂贡献、支持向量机按权重绝对值归一化。右列为外层训练集入选折数。':
       '展示全队列重拟合后标准化系数绝对值最大的 '+rows.length+' 个基因。右列为各基因在外层训练集中被选中的折数。',
-      'Genes are ranked by absolute standardized coefficient in the full-cohort refit. The right column counts outer training folds retaining each gene.',
+      importance?'Normalized split contributions for trees or absolute weights for survival-SVM, with outer training-fold selection counts at right.':'Genes are ranked by absolute standardized coefficient in the full-cohort refit. The right column counts outer training folds retaining each gene.',
       model.model+'    ·    Full-cohort refit');
-    const maximum = Math.max(...rows.map(r=>Math.abs(r.beta)));
-    const x = v => 506+224*v/maximum;
+    const maximum = Math.max(...rows.map(r=>Math.abs(r.value)));
+    const x = v => importance ? 282+448*v/maximum : 506+224*v/maximum;
     text('Gene',52,147,24,ink,'left',true);
-    text('β',875,147,24,ink,'right',true);
+    text(importance?'Share':'β',875,147,24,ink,'right',true);
     text('Folds',1025,147,24,ink,'right',true);
-    for (const t of [-1,-.5,0,.5,1]) {
+    for (const t of (importance?units:[-1,-.5,0,.5,1])) {
       const v = t*maximum;
       line(x(v),175,x(v),bottom,t===0 ? muted : grid,2);
       text(number(v),x(v),bottom+34,22,muted,'center',false,95);
     }
     rows.forEach((r,i)=>{
-      const y = 175+step*(i+.5), color = r.beta>=0 ? red : blue;
+      const y = 175+step*(i+.5), color = importance ? teal : r.value>=0 ? red : blue;
       const folds = model.folds.filter(f=>f.genes.includes(r.gene)).length;
       text(r.gene,52,y+8,24,ink,'left',true,191);
-      rect(x(0),y-10,x(r.beta)-x(0),20,color);
-      text(number(r.beta),875,y+8,23,color,'right',true,116);
+      rect(x(0),y-10,x(r.value)-x(0),20,color);
+      text(number(r.value),875,y+8,23,color,'right',true,116);
       text(folds+' / '+model.outer,1025,y+8,23,ink,'right');
     });
-    text('Coefficient per SD',x(0),bottom+80,26);
+    text(importance?'Relative importance':'Coefficient per SD',506,bottom+80,26);
   }
 
   function followUp(panels) {

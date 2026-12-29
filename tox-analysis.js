@@ -122,6 +122,8 @@ async function toxEvidence(scope){
 function toxOverlap(d,genes,degs,r,evidence,outputs){
   const test=upperOverlapTest(genes.length);
   const nominal=genes.filter(x=>x.fc!==0&&Math.abs(x.fc)>=r.effect&&x.p<r.alpha);
+  // Use one measured background across the primary and secondary screens.
+  d.screens=[];
   const rows=[['scope','screen','source_symbols','tested_symbols','measured_targets','DEG','shared','expected','upper_tail_P','primary','genes']];
   for(const [scope,map] of Object.entries(evidence.scopes)){
     const measured=genes.filter(x=>map.has(x.gene)).length;
@@ -133,8 +135,7 @@ function toxOverlap(d,genes,degs,r,evidence,outputs){
       rows.push([scope,screen,map.size,genes.length,measured,hits.length,shared.length,expected,p??'NA',primary,shared.map(x=>x.gene).join(';')]);
       if(primary)Object.assign(d,{targetCount:measured,overlap:shared,expected,p,sourceCount:map.size});
       if(scope===d.scope&&screen==='nominal')d.nominal=shared.length;
-      if(scope==='retained'&&screen==='BH')d.retained=shared.length;
-      if(scope==='human'&&screen==='BH')d.human=shared.length;
+      if(scope!=='multiple')d.screens.push({scope,screen,measured,hits:hits.length,shared:shared.length,p,primary});
     }
   }
   outputs.tsv('overlap-analysis',rows);
@@ -309,8 +310,8 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   d.degCount=hits.length;
   if(!universe.length)throw Error(lng('当前队列与参考集没有共同受检基因，请检查 ID 和物种。','No shared tested symbols. Check IDs and species.'));
   toxOverlap(d,universe,hits,r,evidence,outputs);
-  mark('Chemical gene overlap',d.targetCount?'completed':'empty',d.background,'BH < '+r.alpha+' · |log₂FC| ≥ '+r.effect,d.origin,
-    d.overlap.length+' shared, '+d.targetCount+' measured targets, P '+reportP(d.p),'Primary');
+  mark('Chemical gene overlap',d.p==null?'empty':'completed',d.background,'BH < '+r.alpha+' · |log₂FC| ≥ '+r.effect,d.origin,
+    d.overlap.length+' shared, '+d.targetCount+' measured targets, '+(d.p==null?'enrichment not estimable':'P '+reportP(d.p)),'Primary');
   if(!d.targetCount)throw Error(lng('基因集与矩阵没有可比符号，请检查物种、平台和 ID。','No gene-set symbols matched. Check species, platform and identifiers.'));
   if(d.overlap.length&&d.background>=MIN_ORA_BACKGROUND){
     const shared=new Set(d.overlap.map(g=>g.gene));
@@ -364,7 +365,8 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     await step('Hub–pollutant docking',d.hubs.length,'Human receptors · PubChem CID','AutoDock Vina 1.2.7','Exploratory',()=>toxScreenHubs(d,outputs));
   }else mark('Hub–pollutant docking','empty',d.hubs.length,'Human receptors','AutoDock Vina 1.2.7',d.profile.docking?'No prioritized hubs':'Disabled by user','Exploratory');
   if($('toxDock').files.length)await step('Imported TF docking',d.tf.length,'Matched TF only','Imported scores','Exploratory',()=>toxDocking(d,outputs));
-  d.missing=audit.filter(row=>['partial','unavailable'].includes(row[1])).map(row=>row[0]);
+  d.missing=audit.filter(row=>row[1]==='unavailable').map(row=>row[0]);
+  const partial=audit.filter(row=>row[1]==='partial').map(row=>row[0]);
   const titles={
     workflow:['研究流程','Workflow'],overlap:['化学物关联基因交集','Gene overlap'],enrichment:['交集基因功能富集','Overlap enrichment'],
     network:['互作网络与枢纽基因','Network and hubs'],immune:['免疫组成差异','Immune contrasts'],
@@ -397,9 +399,10 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   const session=installPlanGallery(previews,async(changes,revision)=>{
     for(const {canvas,name} of changes)await savePlot(canvas,name);
     message('researchRunStatus',lng('正在核对中英文手稿和图件…','Checking both manuscripts and figures…'));
-    const settings={workflow:'bulk-2.19',release:new URLSearchParams(releaseQuery).get('v'),protocol:'toxicology',source:d.source,profile:d.profile,reference:r.ref,comparison:r.test,
+    const release=new URLSearchParams(releaseQuery).get('v');
+    const settings={workflow:release,release,protocol:'toxicology',design:'single cohort',source:d.source,profile:d.profile,reference:r.ref,comparison:r.test,
       method:r.method,version:r.version,runtime:r.runtime,design:r.fitInfo,cuts:d.cuts,alpha:r.alpha,effect:r.effect,
-      origin:d.origin,chemical:d.chemical,chemicalId:d.chemicalId,reportDate:d.reportDate,ellipse:$('ellipseMode').value,cleanFigures:state.cleanFigures,
+      origin:d.origin,chemical:d.chemical,chemicalId:d.chemicalId,reportDate:d.reportDate,overlapScreens:d.screens,ellipse:$('ellipseMode').value,cleanFigures:state.cleanFigures,
       plots:Object.fromEntries(previews.map(({canvas,name})=>[name,plotOptions(canvas.id||canvas.dataset.figureKey)]))};
     const composites=await toxCompositeFigures(d,previews);
     settings.figurePanels=composites.map(x=>x.keys);
@@ -458,6 +461,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     showDownload($('researchDownload'),new File([content],datasetFilename(stem+'.zip'),{type:'application/zip'}),lng,
       {manual:true,label:lng('下载全部图表与手稿','Download complete results')});
     message('researchRunStatus',lng('已生成 '+composites.length+' 张组合图（'+previews.length+' 个面板）、'+tables.size+' 张表和中英文手稿。','Generated '+composites.length+' figures ('+previews.length+' panels), '+tables.size+' tables and both manuscripts.')+
+      (partial.length?lng(' 部分完成 · ',' Partially completed · ')+partial.join(', '):'')+
       (d.missing.length?lng(' 未完成步骤 · ',' Unavailable · ')+d.missing.join(', '):''),!!d.missing.length);
   },'toxicology',d.cuts);
   await session.save();

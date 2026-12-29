@@ -6,7 +6,7 @@ const senProtocol={
     ['随访与基因覆盖','Follow-up and gene coverage','CellAge · OS'],
     ['共识分型','Consensus subtyping','ConsensusClusterPlus · PAC · silhouette'],
     ['共表达网络','Co-expression modules','Signed TOM · dynamicTreeCut'],
-    ['预后模型比较','Survival model comparison','Nested CV · Harrell C'],
+    ['117 种预后模型组合','117 survival specifications','Nested CV · Harrell C'],
     ['风险分层与临床增益','Risk and clinical comparison','KM · AUC(t) · Brier · DCA'],
     ['表达与通路','Expression and pathways','limma · GO BP · KEGG · Hallmark GSEA'],
     ['免疫微环境与治疗应答','Immune context and response','LM22 · checkpoints · ICI response']
@@ -48,7 +48,7 @@ function drawSenOptions(selected,busy){
   $('senLabel').textContent=lng('人类 Bulk 数据集','Human bulk cohort');
   $('senGSE').placeholder=state.matrix?state.source:lng('输入 GSE 编号','GSE accession');
   $('senDemo').textContent=lng('示例 GSE43378','Try GSE43378');
-  $('senHint').textContent=lng('自动读取总生存时间及结局。至少 20 例有效随访、8 例死亡时建立预后模型。','Automatic overall survival extraction. Modeling requires ≥20 patients with valid follow-up and ≥8 deaths.');
+  $('senHint').textContent=lng('单个队列即可运行。自动读取总生存时间和结局。至少 20 例有效随访、8 例死亡时，比较 117 种组合（20 种直接建模，97 种先筛选再建模）。','One cohort. We read overall survival and vital status automatically. With ≥20 patients and ≥8 deaths we evaluate 117 combinations (20 direct, 97 two-stage).');
   $('senOptTitle').textContent=lng('补充随访与治疗应答（可选）','Follow-up and treatment response (optional)');
   $('senUploadLabel').textContent=lng('按样本 ID 匹配临床表 · TSV','Clinical TSV matched by sample ID');
   $('senFormat').textContent=lng('必填 sample、time（月）、event（死亡 1，删失 0）。可加 patient、age、sex、grade 和 ici_response（应答 1，未应答 0）。','Required: sample, time (months), event (death 1, censored 0). Optional: patient, age, sex, grade, ici_response (response 1, nonresponse 0).');

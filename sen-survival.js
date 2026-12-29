@@ -1,8 +1,8 @@
 'use strict';
 
-// Keep this function self-contained so a browser worker can run the same analysis.
+// Executed in the survival worker with the grid and learner implementations.
 // Rows are subjects, times are positive months and 1 denotes an observed death.
-function senSurvival(X, time, event, names, clinical = null) {
+function senSurvival(X, time, event, names, clinical = null, progress = () => {}) {
   const n = X.length;
   const p = names.length;
   const ids = Array.from({length: n}, (_, i) => i);
@@ -246,108 +246,148 @@ function senSurvival(X, time, event, names, clinical = null) {
     return {beta, lambda, converged: false};
   }
 
-  // Component-wise linear gradient boosting on the Cox partial likelihood.
-  function boosted(data, columns, steps) {
-    const loss = coxLoss(data, columns);
-    const beta = new Float64Array(columns.length), gradient = beta.slice();
-    for (let k = 0; k < steps; k++) {
-      const value = loss(beta, gradient);
-      let best = 0;
-      for (let j = 1; j < columns.length; j++) {
-        if (Math.abs(gradient[j]) > Math.abs(gradient[best])) best = j;
-      }
-      if (!columns.length || Math.abs(gradient[best]) < 1e-8) break;
-      const previous = beta[best];
-      let step = 0.1;
-      do {
-        beta[best] = previous - step * gradient[best];
-        step *= 0.5;
-      } while (loss(beta) > value && step > 1e-12);
-    }
-    return {beta, lambda: null, converged: true};
-  }
-
-  // Estimate the first PC on the screened training columns, then map its
-  // fitted Cox coefficient back to the original standardized features.
-  function supervisedPC(data, columns, size) {
-    const subset = columns.slice(0, size);
-    const loadings = Float64Array.from(subset, (_, j) => Math.cos(j + 1));
-    const pc = new Float64Array(data.order.length);
-    for (let iter = 0; iter < 80; iter++) {
-      linear(subset, loadings, pc);
-      const next = Float64Array.from(subset, col => dot(pc, col.x));
-      const norm = Math.sqrt(dot(next, next));
-      if (!norm) break;
-      let change = 0;
-      for (let j = 0; j < loadings.length; j++) {
-        change += squared(loadings[j] - next[j] / norm);
-        loadings[j] = next[j] / norm;
-      }
-      if (change < 1e-12) break;
-    }
-    linear(subset, loadings, pc);
-    const sd = Math.sqrt(dot(pc, pc) / (pc.length - 1)) || 1;
-    const fit = penalized(data, [{x: pc.map(x => x / sd)}], 0, 0.1);
-    const beta = new Float64Array(columns.length);
-    for (let j = 0; j < subset.length; j++) beta[j] = fit.beta[0] * loadings[j] / sd;
-    return {...fit, beta};
-  }
-
-  const ridgeGrid = [4, 1, 0.25];
-  const sparseGrid = [0.75, 0.45, 0.2];
-  const models = [
-    {name: 'Ridge Cox', grid: ridgeGrid, alpha: 0},
-    {name: 'Lasso Cox', grid: sparseGrid, alpha: 1},
-    {name: 'Elastic net Cox', grid: sparseGrid, alpha: 0.5},
-    {name: 'Cox boosting', grid: [10, 30, 80], fit: boosted},
-    {name: 'Supervised PC Cox', grid: [3, 10, 30], fit: supervisedPC}
-  ];
+  const models = senCombinations();
   const analyses = models.slice();
   if (covariates.length) {
-    analyses.push({name: 'Clinical Cox', grid: ridgeGrid, alpha: 0, inputs: 'clinical'},
-      {name: 'Combined Cox', grid: ridgeGrid, alpha: 0, inputs: 'combined'});
+    for (const inputs of ['clinical', 'combined']) {
+      analyses.push({name: inputs === 'clinical' ? 'Clinical Cox' : 'Combined Cox',
+        inputs, kind: 'Ridge', alpha: 0, grid: [4, 1, 0.25]});
+    }
   }
 
-  function fitModel(data, model, parameter) {
-    const columns = data[model.inputs || 'selected'];
-    const result = model.fit ? model.fit(data, columns, parameter)
-      : penalized(data, columns, model.alpha, parameter);
-    const weights = [];
-    columns.forEach(({gene, source, mean, sd, values}, j) => {
-      const beta = result.beta[j];
-      if (beta) weights.push({gene, source, beta, mean, sd, coefficient: beta / sd, values});
-    });
-    weights.sort((a, b) => Math.abs(b.beta) - Math.abs(a.beta));
-    const predict = i => weights.reduce((lp, col) => lp + (col.values[i] - col.mean) * col.coefficient, 0);
-    return {model: model.name, parameter, lambda: result.lambda, converged: result.converged,
-      predict, weights: weights.map(({values, ...weight}) => weight)};
+  // A cache lives for just one training split. Identical subsets recur when
+  // several selectors retain the same genes, especially in small cohorts.
+  function trainingSplit(subjects, splitSeed) {
+    const data = design(subjects);
+    const times = data.order.map(i => time[i]);
+    const statuses = data.order.map(i => event[i]);
+    const cache = new Map();
+    const subsets = new Map();
+    const toRows = columns => data.order.map((_, i) => columns.map(c => c.x[i]));
+
+    function train(kind, columns, alpha, parameter) {
+      const key = JSON.stringify([kind, parameter, columns.map(c => [c.source, c.gene])]);
+      if (!cache.has(key)) {
+        let fit;
+        try {
+          if (!columns.length) throw Error('Empty training subset');
+          if (alpha != null) {
+            fit = penalized(data, columns, alpha, parameter);
+          } else if (['RSF', 'GBM', 'survival-SVM'].includes(kind)) {
+            fit = senNonlinear(kind, toRows(columns), times, statuses, splitSeed);
+          } else {
+            fit = senSpecial(kind, toRows(columns), times, statuses);
+          }
+          if (!fit.converged) throw Error(kind + ' did not converge');
+          const coefficients = fit.beta || fit.importance;
+          if (coefficients.length !== columns.length || !coefficients.every(Number.isFinite)) {
+            throw Error(kind + ' returned invalid feature weights');
+          }
+          if (!coefficients.some(v => Math.abs(v) > 1e-12)) throw Error(kind + ' retained no informative predictors');
+        } catch (error) {
+          fit = {error: error.message};
+        }
+        cache.set(key, fit);
+      }
+      const result = cache.get(key);
+      if (result.error) throw Error(result.error);
+      return result;
+    }
+
+    function chooseColumns(model) {
+      if (model.inputs) return data[model.inputs];
+      const selector = model.selector;
+      if (!selector) return data.selected;
+      if (!subsets.has(selector)) {
+        const lasso = selector === 'Lasso';
+        const sel = train(selector, data.selected, lasso ? 1 : null, lasso ? 0.45 : null);
+        const scores = sel.beta || sel.importance;
+        const ranked = data.selected.map((c, i) => ({c, score: Math.abs(scores[i])}))
+          .filter(row => row.score > 1e-12);
+        if (selector === 'RSF') {
+          ranked.sort((a, b) => b.score - a.score);
+          ranked.splice(Math.ceil(data.selected.length / 2));
+        }
+        subsets.set(selector, ranked.map(row => row.c));
+      }
+      return subsets.get(selector);
+    }
+
+    function fitModel(model, parameter) {
+      const columns = chooseColumns(model);
+      const fit = train(model.kind, columns, model.alpha, parameter);
+      const metadata = columns.map(({gene, source, mean, sd}) => ({gene, source, mean, sd}));
+      const features = columns.map(c => c.gene);
+      const common = {model: model.name, parameter: fit.parameter ?? parameter,
+        lambda: fit.lambda ?? null, converged: fit.converged, features};
+      if (fit.beta) {
+        const weights = metadata.map((c, j) => ({...c, beta: fit.beta[j], coefficient: fit.beta[j] / c.sd}))
+          .filter(w => w.beta !== 0).sort((a, b) => Math.abs(b.beta) - Math.abs(a.beta));
+        const predict = i => columns.reduce((lp, c, j) => lp + fit.beta[j] * (c.values[i] - c.mean) / c.sd, 0);
+        return {...common, predict, weights};
+      }
+
+      // Tree mortality and SVM margins are not log hazards. Estimate the
+      // risk-score link and baseline hazard on training subjects alone.
+      const raw = i => fit.predict(columns.map(c => (c.values[i] - c.mean) / c.sd));
+      let predict = raw, link = null;
+      if (model.kind !== 'GBM') {
+        const scores = data.order.map(raw);
+        const center = sum(scores) / scores.length;
+        const scale = Math.sqrt(sum(scores.map(v => squared(v - center))) / (scores.length - 1));
+        if (!(scale > 1e-12)) throw Error('Constant or invalid training scores');
+        const x = scores.map(v => (v - center) / scale);
+        const cal = penalized(data, [{x}], 0, 0.1);
+        if (!cal.converged || !(cal.beta[0] > 0)) throw Error('Unstable Cox calibration of training scores');
+        const slope = cal.beta[0] / scale;
+        link = {center, slope};
+        predict = i => slope * (raw(i) - center);
+      }
+      const total = sum(fit.importance.map(Math.abs));
+      const weights = metadata.map((c, j) => ({
+        ...c, importance: Math.abs(fit.importance[j]) / total, beta: null, coefficient: null
+      })).filter(w => w.importance > 0).sort((a, b) => b.importance - a.importance);
+      return {...common, predict, weights, featureImportance: true, state: fit.state, transform: metadata, link};
+    }
+    return {data, fitModel};
   }
 
-  // Select all hyperparameters using only validation pairs within inner folds.
-  // The gene-only procedures compete separately from the clinical comparators.
+  // Every selector, screen, transformation and tuning choice is trained again
+  // inside the inner folds. A failed fold cannot improve a candidate's rank.
   function tune(subjects, state) {
     const options = analyses.map(model => model.grid.map(parameter =>
-      ({model, parameter, pairs: 0, credit: 0})));
-    for (const {train, test} of partitions(subjects, inner, state)) {
-      const data = design(train);
+      ({model, parameter, pairs: 0, credit: 0, errors: []})));
+    for (const [k, {train, test}] of partitions(subjects, inner, state).entries()) {
+      const split = trainingSplit(train, state * 10 + k);
       for (const family of options) {
         for (const option of family) {
-          const fit = fitModel(data, option.model, option.parameter);
-          const {pairs, credit} = concordance(test, test.map(fit.predict));
-          option.pairs += pairs;
-          option.credit += credit;
+          try {
+            const fit = split.fitModel(option.model, option.parameter);
+            const scores = test.map(fit.predict);
+            if (!scores.every(Number.isFinite)) throw Error('Nonfinite validation scores');
+            const {pairs, credit} = concordance(test, scores);
+            option.pairs += pairs;
+            option.credit += credit;
+          } catch (error) {
+            option.errors.push('inner ' + (k + 1) + ': ' + error.message);
+          }
         }
       }
     }
-    const choices = options.map(family => family.reduce((a, b) => b.credit > a.credit ? b : a));
-    const chosen = choices.slice(0, models.length).reduce((a, b) => b.credit > a.credit ? b : a);
-    if (!chosen.pairs) throw Error('Too few comparable event times for nested survival validation.');
-    return {choices, chosen};
+    return options.map(family => {
+      const valid = family.filter(o => !o.errors.length && o.pairs);
+      if (valid.length) return valid.reduce((a, b) => b.credit > a.credit ? b : a);
+      return {...family[0], invalid: [...new Set(family.flatMap(o => o.errors))].join('; ') || 'No comparable validation pairs'};
+    });
   }
 
-  function fitted(data, option) {
-    const fit = fitModel(data, option.model, option.parameter);
+  function fitted(split, option) {
+    if (option.invalid) throw Error(option.invalid);
+    const fit = split.fitModel(option.model, option.parameter);
+    const data = split.data;
     const eta = data.order.map(fit.predict);
+    if (!eta.every(v => Number.isFinite(v) && Math.abs(v) < 300)) throw Error('Unstable training predictors');
+
     const cutoff = median(eta);
     const mean = sum(eta) / eta.length;
     const sd = Math.sqrt(sum(eta.map(x => squared(x - mean))) / (eta.length - 1));
@@ -410,18 +450,18 @@ function senSurvival(X, time, event, names, clinical = null) {
   }
 
   function ledger() {
-    return {scores: Array(n), rawScores: Array(n), predictions: targets.map(() => Array(n)),
-      foldC: [], selected: 0};
+    return {scores: Array(n).fill(null), rawScores: Array(n).fill(null), predictions: targets.map(() => Array(n)),
+      foldC: Array(outer).fill(null), selected: 0};
   }
   const oof = ledger();
   const records = new Map(analyses.map(model => [model, ledger()]));
-  function predictFold(fit, test, record) {
+  function predictFold(fit, test, record, k) {
     const eta = test.map(fit.predict);
     test.forEach((i, j) => {
       record.rawScores[i] = eta[j];
       record.scores[i] = fit.sd ? (eta[j] - fit.mean) / fit.sd : 0;
     });
-    record.foldC.push(concordance(test, eta).cIndex);
+    record.foldC[k] = concordance(test, eta).cIndex;
     targets.forEach((target, k) => {
       let hazard = 0;
       for (const point of fit.baseline) {
@@ -434,16 +474,49 @@ function senSurvival(X, time, event, names, clinical = null) {
     });
   }
 
-  for (const [k, {train, test}] of splits.entries()) {
-    const {choices, chosen} = tune(train, seed + k + 1);
-    const data = design(train);
+  const attempts = [];
+  // Order candidates before evaluation. The held-out fold never breaks ties.
+  function trainCandidates(subjects, state, foldNumber) {
+    const choices = tune(subjects, state);
+    const split = trainingSplit(subjects, state);
+    const valid = [];
     for (const option of choices) {
-      const fit = fitted(data, option);
-      const record = records.get(option.model);
-      predictFold(fit, test, record);
-      if (option !== chosen) continue;
+      const row = {fold: foldNumber, algorithm: option.model.name, parameter: option.parameter,
+        innerC: option.invalid ? null : option.credit / option.pairs};
+      attempts.push(row);
+      try {
+        const fit = fitted(split, option);
+        if (!fit.sd) throw Error('Constant training predictor');
+        Object.assign(row, {parameter: fit.parameter, lambda: fit.lambda, features: fit.features,
+          genes: fit.weights.map(w => w.gene), status: 'fitted'});
+        valid.push({model:option.model, fit, row});
+      } catch (error) {
+        row.status = 'unavailable';
+        row.reason = error.message;
+      }
+    }
+    const ranking = valid.filter(v => !v.model.inputs).sort((a, b) => b.fit.innerC - a.fit.innerC);
+    if (!ranking.length) throw Error('No eligible survival combination in split ' + foldNumber + '. Check follow-up and variable genes.');
+    ranking[0].row.chosen = true;
+    return {valid, chosen: ranking[0].fit, data: split.data};
+  }
+
+  for (const [k, {train, test}] of splits.entries()) {
+    progress({step:k+1,total:outer+1});
+    const {valid, chosen, data} = trainCandidates(train, seed + k + 1, k + 1);
+    for (const {model, fit, row} of valid) {
+      const record = records.get(model);
+      if (test.some(i => !Number.isFinite(fit.predict(i)))) {
+        if (fit === chosen) throw Error('Nonfinite score from the selected survival model.');
+        row.status = 'unavailable';
+        row.reason = 'Nonfinite held-out score';
+        continue;
+      }
+      predictFold(fit, test, record, k);
+      row.testC = record.foldC[k];
+      if (fit !== chosen) continue;
       record.selected++;
-      oof.foldC.push(record.foldC[k]);
+      oof.foldC[k] = record.foldC[k];
       for (const i of test) {
         fold[i] = k + 1;
         high[i] = record.rawScores[i] > fit.cutoff;
@@ -559,25 +632,26 @@ function senSurvival(X, time, event, names, clinical = null) {
     return {cIndex, pairs, horizons, scores: record.scores, rawScores: record.rawScores,
       foldC: record.foldC};
   }
-  const candidates = models.map(model => {
-    const record = records.get(model);
-    const {cIndex} = concordance(ids, record.scores);
-    const auc = targets.map((target, k) => timeMetrics(target, record.predictions[k], false).auc);
-    return {name: model.name, cIndex, auc, foldC: record.foldC, selected: record.selected};
-  });
   const km = {high: kmCurve(ids.filter(i => high[i])), low: kmCurve(ids.filter(i => !high[i]))};
   const logrank = logRank();
 
-  // Refit only after collecting every out-of-fold prediction. Full-cohort
-  // weights, screening results and cutoffs are for subsequent application.
-  const finalTune = tune(ids, seed + outer + 1);
-  const full = design(ids);
-  if (!full.ranked.length) throw Error('No variable gene was found among the supplied predictors.');
-  function deployment(option) {
-    const {predict, ...model} = fitted(full, option);
-    return model;
-  }
-  const final = deployment(finalTune.chosen);
+  // Retune on all patients using new inner folds, without using outer test performance.
+  progress({step:outer+1,total:outer+1});
+  const refit = trainCandidates(ids, seed + outer + 1, 'refit');
+  const full = refit.data;
+  const {predict: unused, ...final} = refit.chosen;
+  const candidates = models.map(model => {
+    const record = records.get(model);
+    const complete = record.scores.every(Number.isFinite);
+    const cIndex = complete ? concordance(ids, record.scores).cIndex : null;
+    const history = attempts.filter(item => item.algorithm === model.name);
+    const failures = history.filter(item => item.reason).map(item => item.fold + ': ' + item.reason);
+    return {name:model.name, selector:model.selector, kind:model.kind,
+      cIndex, foldC:record.foldC, selected:record.selected, scores:record.scores,
+      innerC:history.at(-1).innerC, finalFit:history.at(-1).status,
+      status:complete ? 'complete OOF' : 'incomplete OOF', failures};
+  });
+  const completed = candidates.filter(c => Number.isFinite(c.cIndex)).length;
   const screen = full.ranked.map(({gene, z}) => ({gene, z, p: normalTail(z),
     selected: folds.filter(f => f.genes.includes(gene)).length}));
   let q = 1;
@@ -586,29 +660,33 @@ function senSurvival(X, time, event, names, clinical = null) {
     screen[j].q = q;
   }
   let comparisons = null;
-  if (covariates.length && full.clinical.length) {
-    comparisons = {};
-    for (const option of finalTune.choices.filter(o => o.model.inputs)) {
-      comparisons[option.model.inputs] = {...deployment(option), ...metrics(records.get(option.model))};
-    }
+  if (covariates.length) {
+    const clinicalFits = refit.valid.filter(v => v.model.inputs);
+    if (clinicalFits.length === 2 && clinicalFits.every(v => records.get(v.model).scores.every(Number.isFinite))) {
+      comparisons = {};
+      for (const {model, fit} of clinicalFits) {
+        const {predict, ...params} = fit;
+        comparisons[model.inputs] = {...params, ...metrics(records.get(model))};
+      }
+    } else warnings.push('Clinical comparison unavailable in at least one split.');
   }
   if (full.clinical.length < covariates.length) warnings.push('Constant clinical predictors were omitted.');
   if (events < 30) warnings.push('Few observed deaths make model selection and validation unstable.');
-  if (!final.converged || folds.some(f => !f.converged)) {
-    warnings.push('At least one selected penalized model reached the iteration limit.');
-  }
-  if (!final.sd || folds.some(f => !f.sd)) warnings.push('At least one selected model had constant training risk.');
+  if (completed < models.length) warnings.push('Incomplete candidates were excluded from pooled comparison. See the fit audit.');
   if (logrank.p === null) warnings.push('The risk groups did not support a log-rank test.');
   const methods = [
     'Nested event-stratified cross-validation used ' + outer + ' outer and ' + inner + ' inner folds (seed ' + seed + ').',
-    'Within each training split, variable genes were ranked by absolute univariate Cox score statistics with Breslow ties. The top min(30, max(3, floor(deaths/4))) available genes were standardized using training means and sample SDs.',
-    'Inner validation maximized comparable-pair-weighted Harrell C across ridge Cox (lambda 4, 1, 0.25), lasso and elastic net Cox (alpha 1 and 0.5, 75%, 45% and 20% of lambda-max), component-wise Cox gradient boosting (step 0.1, 10, 30 or 80 steps) and first-PC Cox (top 3, 10 or 30 available screened genes, ridge lambda 0.1). Partial likelihood loss was averaged per death.',
+    'Within each training split, genes were ranked by absolute univariate Cox score statistics with Breslow ties. Up to min(30, max(3, floor(deaths/4))) genes were standardized using training means and sample SDs.',
+    'We implemented the 117 specifications in Supplementary Data 6 of Xu et al. [1] in JavaScript for a single cohort. The grid contained 20 direct learners and 97 two-stage procedures. AIC stepwise Cox used forward, backward and bidirectional searches. Ridge penalties were 4, 1 and 0.25. Elastic net (alpha 0.1 to 0.9 in steps of 0.1) and lasso used 75%, 45% and 20% of lambda-max. The partial likelihood loss was averaged over deaths.',
+    'Componentwise CoxBoost used up to 100 updates with a penalty of nine times the death count. SuperPC used PC1 of the upper half by absolute Cox score. Cox-PLS used up to two components. Random survival forests (RSF) used 64 bootstrap trees and log-rank splitting. Cox gradient boosting used 60 depth-two trees at learning rate 0.05. Linear survival-SVM used pairwise squared hinge loss and L2 regularization (C = 1).',
+    'First-stage filters retained nonzero stepwise, lasso (45% of lambda-max) or CoxBoost coefficients, or up to half of genes by positive RSF split importance. Inner validation maximized comparable-pair-weighted Harrell C. Failed fits were logged and excluded, and pooled estimates required predictions for every patient.',
     comparisons ? 'Clinical-only and joint clinical plus screened-gene ridge Cox models were tuned separately on identical splits.' : '',
-    'Pooled outer-fold Harrell C used predictors standardized to their training distribution. High risk meant a predictor above the corresponding training median. Kaplan–Meier curves and the log-rank test on cross-fitted groups are exploratory.',
-    'Held-out event probabilities used training Breslow baseline hazards. Cumulative/dynamic ROC, Brier scores and decision curves used inverse censoring weights from marginal reverse Kaplan–Meier estimates. Calibration compares mean predicted risk with 1 minus Kaplan–Meier survival by risk quantile.',
-    'The final specification was retuned and fitted to the full cohort. Its score is the sum of beta × (value − mean)/SD. Full-data screening P values use Benjamini–Hochberg adjustment. Performance estimates describe internal validation of the selection procedure.'
+    'Pooled outer-fold concordance used scores standardized to the training distribution. High risk meant a score above the training median. Kaplan–Meier curves and log-rank comparisons are exploratory.',
+    'RSF and SVM scores used a training-only ridge Cox link (lambda 0.1 on standardized scores). Held-out event probabilities used training Breslow baseline hazards. Cumulative/dynamic AUC, Brier scores and decision curves used inverse censoring weights. Calibration compared predicted risk with one minus Kaplan–Meier survival by risk quantile.',
+    'We retuned and refitted the final specification on the full cohort. Full-data screening P values used Benjamini–Hochberg adjustment. Internal performance estimates describe the selection procedure.'
   ].filter(Boolean).join(' ');
   return {n, events, outer, inner, seed, method: 'Nested survival cross-validation',
-    ...final, ...metrics(oof), high, fold, km, logrank, candidates, screen, folds,
+    ...final, ...metrics(oof), high, fold, km, logrank, candidates, screen, folds, attempts, completed,
     clinical: comparisons, warnings, methods};
 }
+

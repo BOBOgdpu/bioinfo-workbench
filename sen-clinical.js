@@ -46,13 +46,20 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
     }
     if (durations.length > 1) return {reason: 'Multiple overall survival durations. Supply one time and event pair in a TSV.'};
     let duration = durations[0];
-    const event = field(/^(?:os|overall survival) (?:event|status|death)$|^(?:death|death event|death status|deceased|死亡状态)$/)
+    // An event column may describe relapse or progression. Accept generic
+    // events only when its label explicitly defines death as the positive code.
+    const codedDeath = /^(?:(?:os|overall survival) )?(?:events?|status) (?:(?:death|dead|deceased) *= *1|1 *= *(?:death|dead|deceased))$/;
+    const deathFields = fields.filter(f => codedDeath.test(f.key) ||
+      /^(?:os|overall survival) (?:event|status|death)$|^(?:death|death event|death status|deceased|死亡状态)$/.test(f.key));
+    if (deathFields.length > 1) return {reason: 'Multiple death status fields. Supply one time and event pair in a TSV.'};
+    const event = deathFields[0]
       || field(/^(?:vital status|survival status|status at last follow up|生存状态)$/)
       || field(/^(?:outcome|status|os)$/);
     if (!event) {
       return {reason: 'No unambiguous overall survival time and death status pair in the sample metadata.'};
     }
-    const binary = /^(?:(?:os|overall survival) (?:event|death)|death|death event|death status|deceased|死亡状态)$/.test(event.key);
+    const binary = codedDeath.test(event.key) ||
+      /^(?:(?:os|overall survival) (?:event|death)|death|death event|death status|deceased|死亡状态)$/.test(event.key);
     function status(input) {
       const text = clean(input).toLowerCase();
       if (/^(?:[01][ :]+)?(?:died|dead|death|deceased|死亡)$/.test(text)) return 1;
@@ -157,7 +164,7 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
   const endpoint = file ? await readTable() : geoEndpoint();
   const column = (label, pattern) => endpoint.column?.(label) || field(pattern)?.values || [];
   const patients = column('patient', /^(?:patient|subject|participant|donor)(?: id| number)?$/);
-  const ages = column('age', /^age(?: at diagnosis)?(?: in)?(?: years?| yrs?)?$/);
+  const ages = column('age', /^age(?: at diag(?:nosis)?)?(?: in)?(?: years?| yrs?)?$/);
   const grades = column('grade', /^(?:who |tumor |histologic |histological )?grade$/);
   const sexes = column('sex', /^(?:sex|gender)$/);
   const therapy = '(?:ici|icb|immune checkpoint (?:inhibitors?|blockade)|anti pd ?l?1|anti ctla ?4)';

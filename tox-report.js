@@ -14,6 +14,36 @@ function toxChemicalName(d,zh){
   return d.scope==='experiment'?'聚苯乙烯微塑料':d.chemicalZh||d.chemical;
 }
 
+function toxScopeName(scope,zh){
+  const names={
+    all:['全部可映射','All mapped'],
+    retained:['人源及同源','Human + orthologs'],
+    human:['仅人源','Human only']
+  };
+  return names[scope][zh?0:1];
+}
+
+function toxSensitivityTable(d,zh){
+  const header=zh?['证据与筛选规则','受检靶基因','交集 / 差异','单侧 P 值']:
+    ['Evidence and screen','Measured targets','Shared / DE','One-sided P'];
+  return [header,...d.screens.map(row=>{
+    const method=row.screen==='BH'?'BH':zh?'原始 P':'nominal P';
+    const label=toxScopeName(row.scope,zh)+' · '+method+(row.primary?' †':'');
+    return [label,String(row.measured),row.shared+' / '+row.hits,row.p===null?'—':reportP(row.p)];
+  })];
+}
+
+function toxSelectionText(s,zh){
+  if(!s)return '';
+  if(!zh)return s.result;
+  if(!s.estimated)return '互补选样的敏感性分析无法估计，差异基因仅作探索性解释。';
+  if(!s.total)return '主分析未检出差异基因，无法计算互补选样保留率。';
+  return '每人保留一份标本，互补选择 A 和 B 的参照组与比较组样本数分别为 '+
+    s.sizes.map(pair=>pair.join('/')).join(' 和 ')+'。两次与主分析同向且仍满足阈值的差异基因分别有 '+
+    s.first+' 和 '+s.swapped+' 个，共同保留 '+s.both+'/'+s.total+'（'+percent(s.both,s.total)+'）。'+
+    (s.exploratory?'共同保留率低于预设的 80%，该基因列表仅作探索性解释。':'');
+}
+
 function toxSummary(d){
   const node=$('toxResult');
   node.replaceChildren();
@@ -36,8 +66,17 @@ function toxSummary(d){
     'Among '+d.background+' comparable genes, '+d.degCount+' passed the expression cutoffs and '+d.targetCount+' had chemical evidence. The sets share '+d.overlap.length+' genes.'));
   if(d.p!=null)add(lng('随机期望 '+d.expected.toFixed(1)+' 个，单侧 P '+reportP(d.p)+'。'+(d.p<.05?'交集高于随机期望。':'未检出超出随机期望的富集，后续网络仅作探索。'),
     'Expected '+d.expected.toFixed(1)+' under random overlap. One-sided P '+reportP(d.p)+'. '+(d.p<.05?'The overlap exceeded chance expectation.':'Enrichment was not detected. Network findings are descriptive.')));
-  if(d.chemicalId)add(lng('仅使用人源证据时有 '+d.human+' 个交集基因，加入高置信一对一同源证据后为 '+d.retained+' 个。',
-    'Shared genes with human evidence alone: '+d.human+'. With high-confidence one-to-one orthologs included: '+d.retained+'.'));
+  else add(d.degCount?lng('受检背景太小，未做交集富集检验。','Background too small for an overlap test.'):
+    lng('没有基因达到主差异阈值，无法进行交集富集检验。','No genes passed the primary cutoffs, precluding an overlap test.'));
+  if(d.chemicalId){
+    add(lng('同一队列的交集数 · BH 校正 / 原始 P','Same-cohort overlap · BH / nominal P'),'strong');
+    const counts=d.screens.filter(row=>row.screen==='BH').map(row=>{
+      const nominal=d.screens.find(other=>other.scope===row.scope&&other.screen==='nominal');
+      return toxScopeName(row.scope,lng(true,false))+' '+row.shared+' / '+nominal.shared;
+    });
+    add(counts.join(' · '));
+    add(lng('后续分析使用所选证据范围下的 BH 交集。','Downstream analyses use the BH overlap in the chosen evidence scope.'),'small');
+  }
   if(d.hubs.length)add(lng('网络候选基因 · ','Network candidates · ')+d.hubs.map(x=>displaySymbols(x.gene)).join(', '));
   if(d.edges.length&&!d.hubs.length&&!d.missing.includes('STRING and hub selection')){
     add(lng('Degree 与 MCC 前 '+d.cuts.top+' 名没有共同基因，已跳过依赖枢纽基因的分析。','No shared genes in the top '+d.cuts.top+' for degree and MCC. Hub-dependent analyses were skipped.'));
@@ -46,7 +85,7 @@ function toxSummary(d){
   const {runs,skip,cid,failures}=d.structures;
   if(skip)add(lng('已跳过对接。','Docking skipped. ')+lng(...skip));
   if(runs.length){
-    add(lng('探索性对接 · ','Exploratory docking · ')+'PubChem CID '+cid,'strong');
+    add(lng('探索性对接 · ','Exploratory docking · ')+runs.length+'/'+d.hubs.length+' · PubChem CID '+cid,'strong');
     for(const {record:r,gene,best} of runs){
       const row=document.createElement('div'),score=document.createElement('b');
       row.className='tox-dock-row';
@@ -59,7 +98,8 @@ function toxSummary(d){
   }
   for(const item of failures)add(item.gene+' · '+item.reason);
   if(!failures.length&&d.missing.includes('Hub–pollutant docking'))add(lng('对接依赖加载失败，详见运行记录。','Docking resources unavailable. See the run log.'));
-  add(lng('建议在独立队列核对方向，并结合实际暴露数据进一步检验。','Check direction in an independent cohort with measured exposure.'));
+  if(d.degCount&&d.overlap.length<2)add(lng('交集不足 2 个基因，无法构建互作网络。','Fewer than two shared genes preclude a network.'));
+  add(lng('本次结果来自一个队列。基因重叠无法确定个体暴露。','The analysis used a single cohort. Gene overlap cannot establish individual exposure.'));
 }
 
 function toxManuscript(d,r,composites,zh){
@@ -82,43 +122,67 @@ function toxManuscript(d,r,composites,zh){
   const ranked=d.edges.length>0&&!networkIncomplete;
   const names=d.hubs.map(h=>displaySymbols(h.gene)).join(t('、',', '));
   const significant=d.p!=null&&d.p<.05;
-  const pText=x=>(x===0?'P ':'P = ')+reportP(x);
-  const result=d.p==null?t('受检背景或差异基因数量不足，未进行富集推断。','The available background or hit count precluded an enrichment test.'):
+  const pText=x=>{
+    if(x===0)return 'P '+reportP(x);
+    const formatted=reportP(x);
+    return x<.05&&formatted==='0.05'?'P < 0.05':'P = '+formatted;
+  };
+  const genes=count=>count===1?'1 gene':count+' genes';
+  const result=d.p==null?t(d.degCount?'受检背景不足，未进行富集检验。':'没有基因达到主差异阈值，未进行交集富集检验。',
+    d.degCount?'The measured background was too small for an enrichment test.':'No gene met the primary thresholds, precluding an overlap test.'):
     t('随机期望为 '+d.expected.toFixed(2)+' 个，单侧检验 '+pText(d.p)+'。','The expected overlap was '+d.expected.toFixed(2)+' genes (one-sided '+pText(d.p)+').');
-  const interpretation=significant?t('交集超过随机期望，为检验共同生物过程提供了候选基因。','The excess overlap identifies candidates for testing shared biological processes.'):
+  const interpretation=d.p==null?'':significant?t('交集超过随机期望，为检验共同生物过程提供了候选基因。','The excess overlap identifies candidates for testing shared biological processes.'):
     t('当前数据不足以支持该基因集在比较中的特异富集。','The comparison provided insufficient evidence of enrichment for this signature.');
+  const sensitivity=r.cohort.sensitivity;
+  const retention=sensitivity?.estimated&&sensitivity.total?
+    t('两种互补选样同向保留率为 '+percent(sensitivity.both,sensitivity.total)+'。','Both complementary selections retained '+percent(sensitivity.both,sensitivity.total)+' of differential genes in the same direction.'):'';
   const lm=d.immune.filter(x=>x.method==='LM22'),mcp=d.immune.filter(x=>x.method==='MCP-counter');
   const hits=rows=>rows.filter(x=>Number.isFinite(x.q)&&x.q<.05).sort((a,b)=>a.q-b.q);
   const lead=hits(lm)[0]||hits(mcp)[0],top=hits(d.terms)[0];
-  const effects=lead?t(lead.name+' 的'+(lead.method==='LM22'?'相对比例':'标记评分')+'在比较组'+(lead.effect>0?'较高':'较低')+'（秩二列相关系数 '+fmt(lead.effect)+'，BH 校正 '+pText(lead.q)+'）。',
-    'The '+lead.name+' '+(lead.method==='LM22'?'fraction':'marker score')+' was '+(lead.effect>0?'higher':'lower')+' in '+d.test+' (rank-biserial effect '+fmt(lead.effect)+', BH-adjusted '+pText(lead.q)+').'):'';
+  const pairedEffect=d.immuneTest==='Paired t'&&Number.isFinite(lead?.within);
+  const effect=pairedEffect?lead.within:lead?.effect;
+  const effectLabel=pairedEffect?t('配对均值差','paired mean difference'):t('秩二列相关系数','rank-biserial effect');
+  const effects=lead?t(lead.name+' 的'+(lead.method==='LM22'?'相对比例':'标记评分')+'在比较组'+(effect>0?'较高':'较低')+'（'+effectLabel+' '+fmt(effect)+'，BH 校正 '+pText(lead.q)+'）。',
+    'The '+lead.name+' '+(lead.method==='LM22'?'fraction':'marker score')+' was '+(effect>0?'higher':'lower')+' in '+d.test+' ('+effectLabel+' '+fmt(effect)+', BH-adjusted '+pText(lead.q)+').'):'';
   const ref=d.ref+' (n = '+r.nA+')',test=d.test+' (n = '+r.nB+')';
   const scope=toxScopeLabel(d.scope,zh);
   const title=t(d.source+' 中'+d.test+'与'+d.ref+'的表达差异及其与'+chem+'相关基因的重叠',
     'Overlap between genes associated with '+chem+' and genes differentially expressed in '+d.test+' versus '+d.ref+' in '+d.source);
   section(title);
-  section(t('摘要','Abstract'),t('本研究检验'+d.source+'两组表达差异与'+chem+'相关基因的重叠程度。以'+ref+'为参照，分析'+test+'，并将比较限制在可检验的基因范围内。'+d.degCount+' 个差异基因中有 '+n+' 个与参考集重叠。'+result+effects+interpretation+'基因重叠本身不能确定个体暴露。',
-    'We investigated whether transcriptional differences in '+d.source+' were enriched for genes associated with '+chem+'. We compared '+test+' with '+ref+' and evaluated overlap within the eligible gene universe. Of '+d.degCount+' differential genes in this universe, '+n+' belonged to the reference set. '+result+' '+effects+' '+interpretation+' Individual exposure cannot be inferred from gene overlap alone.'));
+  const overlapCount=d.degCount?t(d.degCount+' 个差异基因中有 '+n+' 个与参考集重叠。',
+    'We detected differential expression for '+genes(d.degCount)+' and found '+genes(n)+' in common with the reference set.'):'';
+  section(t('摘要','Abstract'),[
+    t('本研究在单个队列 '+d.source+' 中以 '+ref+' 为参照，检验 '+test+' 的差异基因与'+chem+'相关基因的重叠情况。',
+      'In a single-cohort analysis of '+d.source+', we compared '+test+' with '+ref+' to test enrichment of genes associated with '+chem+'.'),
+    overlapCount,result,retention,effects,interpretation,
+    t('基因重叠本身不能确定个体暴露。','Gene overlap alone cannot establish individual exposure.')
+  ].filter(Boolean).join(t('',' ')));
   section(t('引言','Introduction'),t('组织表达谱同时反映细胞组成和细胞内状态。将化学物相关基因与临床或实验分组的差异表达结果进行比较，可用于提出共同通路假设。由于热门基因的文献记录较多，单纯列出共有基因难以判断关联强度。','Tissue expression profiles reflect both cell composition and cell state. A comparison with chemical-associated genes can suggest shared processes, but extensively studied genes are more likely to have annotations. The length of a shared gene list alone is therefore difficult to interpret.'),
     t('借鉴 Zhang 等的网络毒理学研究设计，本研究检验'+chem+'相关基因与差异基因的交集是否超过随机期望。预设的次要分析包括共有基因的网络排序和样本免疫组成评估。','Adapting the network toxicology design of Zhang et al., we asked whether genes associated with '+chem+' overlapped the differential gene set more often than expected by chance. We prespecified network prioritization and immune profiling as secondary analyses.'));
   const model=r.method==='voom'?'limma–voom':r.method;
-  const pair=r.design.repeated?t('共有 '+r.design.paired+' 名参与者贡献两组样本。'+(r.method==='DESeq2'?'模型纳入参与者固定效应。':'limma 以参与者为区组估计组内相关性，保留单次及重复取样。'),r.fitInfo):
+  const fixed=r.method==='DESeq2'||/Fixed participant/i.test(r.fitInfo);
+  const pair=r.design.repeated?t('共有 '+r.design.paired+' 名参与者贡献两组样本。'+(fixed?'模型纳入参与者固定效应，以同一参与者内的组间差异估计对比。':'limma 以参与者为区组估计组内相关性，保留单次及重复取样。'),
+    fixed?'The model included participant fixed effects and estimated the contrast within participants.':r.fitInfo):
     t('按独立样本建模。'+(r.design.known?'':'缺少参与者编号，无法核查配对关系。'),'We modeled samples as independent.'+(r.design.known?'':' Participant identifiers were unavailable for checking repeated sampling.'));
   const preprocessing=r.method==='limma'?state.tcga?t('采用 log₂(TPM + 1) 表达值。','Expression was supplied as log₂(TPM + 1).'):geoMethodNote(state.geoImport,zh)||t('采用输入矩阵的对数表达值。','We analyzed the supplied log expression values.'):
     t('去除总计数小于 10 的特征。'+(r.method==='voom'?'以过滤前文库总量为基准，使用 voom 精度权重。':'使用 DESeq2 大小因子归一化。'),countProtocol(r));
   const reportVersion=d.reportDate||t('未标注日期','undated');
-  const source=ctd?t('以化学物编号精确匹配比较毒理基因组数据库（CTD）中'+chem+'的条目（'+d.chemical+'，'+d.chemicalId+'）。数据来自'+(d.automatic?'自动载入的 CTD 化学物与基因互作索引':'用户提供的 CTD 化学物与基因互作表')+'，源表版本为 '+reportVersion+'。按 NCBI Gene ID 映射至 HGNC 批准符号。主分析纳入'+scope+'。另比较仅限人源记录及纳入高置信一对一同源证据时的交集，后者涵盖小鼠、大鼠、斑马鱼和鸡（Ensembl 116）。',
-    'We matched the exact identifier for '+chem+' ('+d.chemicalId+') in the Comparative Toxicogenomics Database (CTD). We used '+(d.automatic?'an automatically retrieved index derived from the CTD chemical–gene interaction report':'a supplied CTD chemical–gene interaction report')+' (report version '+reportVersion+'). We mapped NCBI Gene IDs to approved HGNC symbols. The primary analysis used '+scope+'. We compared overlap under a human-only restriction and after adding high-confidence one-to-one orthologs from mouse, rat, zebrafish and chicken (Ensembl 116).'):
+  const source=ctd?t('以化学物编号精确匹配比较毒理基因组数据库（CTD）中'+chem+'的条目（'+d.chemical+'，'+d.chemicalId+'）。数据来自'+(d.automatic?'自动载入的 CTD 化学物与基因互作索引':'用户提供的 CTD 化学物与基因互作表')+'，源表版本为 '+reportVersion+'。按 NCBI Gene ID 映射至 HGNC 批准符号。主分析纳入'+scope+'。高置信一对一同源映射涵盖小鼠、大鼠、斑马鱼和鸡（Ensembl 116）。',
+    'We matched the exact identifier for '+chem+' ('+d.chemicalId+') in the Comparative Toxicogenomics Database (CTD). We used '+(d.automatic?'an automatically retrieved index derived from the CTD chemical–gene interaction report':'a supplied CTD chemical–gene interaction report')+' (report version '+reportVersion+'). We mapped NCBI Gene IDs to approved HGNC symbols. The primary analysis used '+scope+'. High-confidence one-to-one orthologs covered mouse, rat, zebrafish and chicken (Ensembl 116).'):
     experiment?t('独立参考来自 GSE307179 中聚苯乙烯微塑料处理 48 小时与未处理的 A549 细胞培养样本，每组 3 份。对蛋白编码基因使用 edgeR 表达过滤与 TMM 归一化、limma–voom 和经验贝叶斯检验，以 BH 校正 P < 0.05 定义应答。背景取两个实验受检符号的交集。','The independent reference comprised three polystyrene microplastic-treated and three untreated A549 cultures (48 h, GSE307179). We used edgeR expression filtering and TMM normalization, followed by limma–voom with empirical Bayes moderation. Reference genes passed BH-adjusted P < 0.05. The universe was restricted to symbols tested in both experiments.'):
     t('用户指定的化学物基因集来自 '+d.origin+'。合并重复的人类基因符号。','The prespecified chemical gene list was supplied from '+d.origin+'. Duplicate human symbols were collapsed.');
-  const immuneMethods=d.immune.length?t((lm.length?'将 '+d.matched+' 个匹配标记以线性尺度输入 LM22 ν-SVR，分别以 ν 为 0.25、0.50、0.75 拟合，选用归一化后误差最小的非负系数估计相对组成。':'')+(mcp.length?'对至少覆盖 5 个标记且覆盖率达到 20% 的 MCP-counter 集合计算平均表达。':'')+'组间检验采用 '+({'Wilcoxon rank sum':'Wilcoxon 秩和检验','Participant CR2':'参与者聚类稳健检验（CR2）','Paired t':'配对 t 检验'}[d.immuneTest]||d.immuneTest)+'，每种方法单独做 BH 校正。秩二列相关系数表示差异方向和大小。'+(d.quality?'另用外部 CIBERSORT 置换 P < 0.05 的样本复算 LM22 对比。':''),
-    (lm.length?'A CIBERSORT-style linear ν-SVR used '+d.matched+' matched LM22 genes on the linear scale. We retained the lowest-error normalized nonnegative estimate across ν values of 0.25, 0.50 and 0.75. ':'')+(mcp.length?'We averaged expression for MCP-counter signatures with at least five measured markers and 20% coverage. ':'')+'We used '+d.immuneTest+' tests with separate BH adjustment by method and report rank-biserial effects.'+(d.quality?' We repeated LM22 contrasts in samples with externally supplied CIBERSORT permutation P < 0.05.':'')):'';
+  const immuneMethods=d.immune.length?t((lm.length?'将 '+d.matched+' 个匹配标记以线性尺度输入 LM22 ν-SVR，分别以 ν 为 0.25、0.50、0.75 拟合，选用归一化后误差最小的非负系数估计相对组成。':'')+(mcp.length?'对至少覆盖 5 个标记且覆盖率达到 20% 的 MCP-counter 集合计算平均表达。':'')+'组间检验采用 '+({'Wilcoxon rank sum':'Wilcoxon 秩和检验','Participant CR2':'参与者聚类稳健检验（CR2）','Paired t':'配对 t 检验'}[d.immuneTest]||d.immuneTest)+'，每种方法单独做 BH 校正。'+(pairedEffect?'配对均值差为同一参与者比较组与参照组的差值均值，另列秩二列相关系数。':'秩二列相关系数表示差异方向和大小。')+(d.quality?'另用外部 CIBERSORT 置换 P < 0.05 的样本复算 LM22 对比。':''),
+    (lm.length?'A CIBERSORT-style linear ν-SVR used '+d.matched+' matched LM22 genes on the linear scale. We retained the lowest-error normalized nonnegative estimate across ν values of 0.25, 0.50 and 0.75. ':'')+(mcp.length?'We averaged expression for MCP-counter signatures with at least five measured markers and 20% coverage. ':'')+'We used '+d.immuneTest+' tests with separate BH adjustment by method.'+(pairedEffect?' We report mean within-participant differences and tabulate rank-biserial effects.':' We report rank-biserial effects.')+(d.quality?' We repeated LM22 contrasts in samples with externally supplied CIBERSORT permutation P < 0.05.':'')):'';
   section(t('方法','Methods'),
     t('从 '+d.source+' 的 '+r.cohort.sourceN+' 份输入样本中纳入 '+r.indices.length+' 份，比较 '+test+' 与 '+ref+'。较小组占 '+r.cohort.minorityPercentage+'。'+preprocessing+pair+'采用 '+model+' '+r.version+' 进行差异分析。','We included '+r.indices.length+' of '+r.cohort.sourceN+' input specimens from '+d.source+' and compared '+test+' with '+ref+'. The smaller group accounted for '+r.cohort.minorityPercentage+'. '+preprocessing+' '+pair+' We fitted differential expression models using '+model+' '+r.version+'.'),
+    sensitivity?t('互补选样分析每次每人保留一份标本，第二次切换配对组织或组内重复样本。以两次均达阈值且方向与主分析一致的基因比例评价稳健性，预设阈值为 80%。',
+      'Two complementary sensitivity analyses retained one specimen per participant, switching paired tissues or same-group replicates between selections. We prespecified 80% retention in both analyses with concordant directions as a stability criterion.'):'',
     d.profile.grouping?.startsWith('GEO · ')?t('根据 GEO 的“'+d.profile.grouping.slice(6)+'”字段自动识别两组，对照样本作为参照。','Groups were identified from the GEO field “'+d.profile.grouping.slice(6)+'”, with controls as the reference.'):
       d.profile.grouping==='Bundled primary vs normal contrast'?t('按预设比较原发黑色素瘤和正常皮肤，排除转移灶。','The preset contrast compared primary melanoma with normal skin and excluded metastases.'):'',
     t('在受检特征中使用 Benjamini–Hochberg（BH）校正。去除无符号及多义映射，每个基因以原始 P 值最小的特征代表。以 BH 校正 P < '+r.alpha+' 且 |log₂FC| ≥ '+r.effect+' 筛选表达变化，另列原始 P 值筛选结果。','We controlled multiplicity across tested features using the Benjamini–Hochberg (BH) procedure. We excluded ambiguous and unmapped features and represented each gene with the feature having the smallest nominal P value. The primary screen required BH-adjusted P < '+r.alpha+' and |log₂FC| ≥ '+r.effect+'. A sensitivity analysis used nominal P at the same cutoff.'),
     source+' '+(d.p==null?t('本次比较可评估 '+d.background+' 个唯一基因。','The eligible universe comprised '+d.background+' unique genes.'):t('以 '+d.background+' 个唯一基因为背景，采用单侧超几何检验。','We used a one-sided hypergeometric test against '+d.background+' unique eligible symbols.')),
+    ctd?t('在同一受检背景内，分别按全部可映射、人源及高置信同源、仅人源三种证据范围，交叉比较 BH 和原始 P 值筛选结果。仅主分析的交集用于下游筛选。其余单侧检验用于描述结果对筛选条件的敏感性。',
+      'Within the same cohort and measured universe, we compared BH and nominal screens for all mapped records, human plus high-confidence orthologous records, and human records alone. Only the primary intersection entered downstream selection. Additional one-sided tests were descriptive sensitivity analyses.'):'',
     d.terms.length?t('在同一背景中检验交集基因的 GO（2023 年）与 KEGG（2021 年）过度代表性，各库分别做 BH 校正。','We tested shared genes for overrepresentation in GO (2023) and KEGG (2021) using the same universe and adjusted P values separately within each library.'):'',
     d.networkSource?t('采用 '+d.networkSource+'，保留联合评分 ≥ '+d.cuts.score+' 的边。','We retained links with combined score ≥ '+d.cuts.score+' in '+d.networkSource+'.'):'',
     ranked?t('取度和最大团中心性（MCC）各前 '+d.cuts.top+' 名的交集，同分按基因符号排序。按名次和、度排名依次优选至多 8 个候选基因，便于展示。','We intersected the top '+d.cuts.top+' genes by degree and maximal clique centrality (MCC), breaking metric ties alphabetically. We prioritized up to eight by rank sum and then degree rank for display.'):'',
@@ -133,7 +197,6 @@ function toxManuscript(d,r,composites,zh){
       'For structures lacking a suitable co-crystallized ligand, the blind search box extended 6 Å beyond each side of the retained coordinates. We repeated the search with seed 4319 and flagged shifts above 5 Å between the two top-pose heavy-atom centroids for review. The first seed defined the primary score.'):'',
     pockets.length?t('有合适共晶配体时，以其重原子质心为搜索中心，在同一框中重对接共晶配体，按受体坐标系中的重原子 RMSD 评价一致性。','For eligible co-complexes, we centered the box on the native ligand heavy-atom centroid and redocked that ligand to determine heavy-atom RMSD in the receptor frame.'):'',
     d.dock.length?t('根据转录因子符号匹配外部对接结果，每个转录因子和配体保留一个代表构象。','We matched supplied docking results to linked factors by gene symbol, using one representative pose per factor and ligand.'):'' );
-  const sensitivity=r.cohort.sensitivity;
   const groups=[];
   for(const key of new Set(d.terms.map(x=>x.library))){
     const terms=d.terms.filter(x=>x.library===key);
@@ -146,17 +209,25 @@ function toxManuscript(d,r,composites,zh){
     'We retained all '+flagCount+' samples flagged by principal component analysis.';
   section(t('结果','Results'),
     t('从 '+r.rows.length+' 个受检特征得到 '+advancedGenes(r).length+' 个唯一基因符号，其中 '+r.mapping.up+' 个上调、'+r.mapping.down+' 个下调。'+(flagCount?'PCA 标记 '+flagCount+' 份需复核的样本，主分析保留了这些样本。':'PCA 未标记离群样本。'),
-      'The '+r.rows.length+' tested features mapped to '+advancedGenes(r).length+' unique symbols. Expression increased for '+r.mapping.up+' and decreased for '+r.mapping.down+' genes. '+flagNote),
-    sensitivity?.estimated?t('交换配对组织后，'+sensitivity.swapped+'/'+sensitivity.total+' 个差异基因仍满足阈值且方向一致。',sensitivity.result):'',
-    t('在参考集的 '+d.sourceCount+' 个基因中，'+d.targetCount+' 个可在本次比较中检验。与 '+d.degCount+' 个符合条件的差异基因取交集得到 '+n+' 个，其中 '+d.overlap.filter(x=>x.fc>0).length+' 个在比较组表达较高。'+result+'以原始 P 值筛选时，交集为 '+d.nominal+' 个。','Of '+d.sourceCount+' reference genes, '+d.targetCount+' were measurable in this analysis. Of '+d.degCount+' eligible differential genes, '+n+' overlapped, including '+d.overlap.filter(x=>x.fc>0).length+' with higher expression in the comparison group. '+result+' Using nominal P yielded '+d.nominal+' shared genes.'),
-    ctd?t('仅纳入人源记录时交集为 '+d.human+' 个，加入符合条件的同源证据后为 '+d.retained+' 个。','The human-only analysis yielded '+d.human+' shared genes. Including qualifying orthology evidence yielded '+d.retained+'.'):'',
+      'The '+r.rows.length+' tested features mapped to '+advancedGenes(r).length+' unique symbols. Expression increased for '+genes(r.mapping.up)+' and decreased for '+genes(r.mapping.down)+'. '+flagNote),
+    toxSelectionText(sensitivity,zh),
+    t('参考集中的 '+d.targetCount+'/'+d.sourceCount+' 个基因可在本次比较中检验。'+overlapCount+(n>1?'其中 '+d.overlap.filter(x=>x.fc>0).length+' 个在比较组表达较高。':'')+result,
+      'We measured '+d.targetCount+' of '+d.sourceCount+' reference genes. '+overlapCount+(n>1?' Higher expression in the comparison group accounted for '+d.overlap.filter(x=>x.fc>0).length+' of these overlaps.':'')+' '+result),
+    n===1?t('唯一的交集基因为 ','The sole shared gene was ')+displaySymbols(d.overlap[0].gene)+' (log₂FC = '+fmt(d.overlap[0].fc)+t('，BH 校正 ',', BH-adjusted ')+pText(d.overlap[0].q)+t(')。',').'):'',
+    ctd?'':t('以原始 P 值筛选时交集为 '+d.nominal+' 个。','The nominal screen yielded an overlap of '+genes(d.nominal)+'.'));
+  if(ctd)section(t('单队列敏感性分析','Single-cohort sensitivity analyses'),
+    {table:toxSensitivityTable(d,zh)},
+    t('† 为预设主分析。分母为达到该行表达筛选阈值的基因数。横线表示无法检验。',
+      '† Prespecified primary screen. The denominator counts genes passing each expression threshold. A dash denotes an inestimable test.'));
+  section(t('下游分析','Downstream analyses'),
     experiment&&n?t('其中 '+d.concordant+'/'+n+' 个交集基因在本次对比与体外处理相对对照的变化方向相同。',d.concordant+' of '+n+' shared genes changed in the same direction as in the treated versus untreated cultures.'):'',
     groups.length?t('各库达到显著性阈值的条目数与检验总数分别为 '+groups.join('、')+'。'+(top?'校正 P 值最小的条目为 '+top.term+'（'+top.count+' 个交集基因，BH 校正 '+pText(top.q)+'）。':'未检出符合预设阈值的条目。'),
-      'Counts of terms meeting the adjusted threshold relative to terms tested were '+groups.join(', ')+'. '+(top?'The leading term was '+top.term+' ('+top.count+' shared genes, BH-adjusted '+pText(top.q)+').':'No term met the adjusted threshold.')):'',
+      'Counts of terms meeting the adjusted threshold relative to terms tested were '+groups.join(', ')+'. '+(top?'The leading term was '+top.term+' ('+genes(top.count)+' in common, BH-adjusted '+pText(top.q)+').':'No term met the adjusted threshold.')):'',
+    n<2?t('主交集不足 2 个基因，未构建互作网络。','The primary intersection contained fewer than two genes, precluding a network analysis.'):
     networkIncomplete?t('网络优选未完成，无法判断两种中心性排名的交集。','Network prioritization was incomplete, so the intersection of the two centrality rankings could not be assessed.'):
     d.networkSource&&!d.edges.length?t('在设定的 STRING 评分阈值下未检出符合条件的关联。','No STRING associations met the selected score cutoff.'):
     ranked?t('网络中有 '+d.edges.length+' 条关联，两个排名共有 '+d.candidates.length+' 个候选。'+(names?'优选基因为 '+names+'。':'未选出共同枢纽。')+(d.candidates.length>8?'其余基因因展示上限而列入完整排名表。':''),
-      'The network contained '+d.edges.length+' links. The two rankings shared '+d.candidates.length+' genes. '+(names?'We prioritized '+names+'.':'No shared hub was selected.')+(d.candidates.length>8?' Additional genes exceeding the display cap are retained in the complete ranking table.':'')):'',
+      'The network contained '+d.edges.length+' links. The two rankings shared '+genes(d.candidates.length)+'. '+(names?'We prioritized '+names+'.':'No shared hub was selected.')+(d.candidates.length>8?' Additional genes exceeding the display cap are retained in the complete ranking table.':'')):'',
     d.immune.length?t('免疫组间差异通过校正的数量为 '+[lm.length?'LM22 '+hits(lm).length+'/'+lm.length:'',mcp.length?'MCP-counter '+hits(mcp).length+'/'+mcp.length:''].filter(Boolean).join('、')+'。'+effects,
       'Immune differences meeting the adjusted threshold comprised '+[lm.length?hits(lm).length+' of '+lm.length+' LM22 fractions':'',mcp.length?hits(mcp).length+' of '+mcp.length+' MCP-counter signatures':''].filter(Boolean).join(' and ')+'. '+effects):'',
     d.quality?t('在通过外部质控的 '+d.quality.n+' 份样本中，'+d.quality.count+' 类细胞仍达到显著性阈值。','In the '+d.quality.n+' samples passing external quality control, '+d.quality.count+' cell types met the significance criterion.'):'',
@@ -179,23 +250,37 @@ function toxManuscript(d,r,composites,zh){
       ...runs.filter(x=>x.record.warning||x.record.repeatError||x.validation.rmsd[0]>2).map(x=>x.gene+' · '+toxDockReview(x.record,zh)));
   }
   if(dock.skip)section(t('结构适用性','Structural eligibility'),t('已跳过自动对接。','We omitted automated docking. ')+t(...dock.skip));
-  section(t('讨论','Discussion'),(top?t('交集中的 '+top.term+' 注释提示，后续可在独立样本中检验这一过程的表达方向和细胞来源。','The annotation of shared genes to '+top.term+' motivates testing the direction and cellular origin of this signal in an independent cohort.'):t('后续研究应在有暴露测量的独立队列中检验方向一致性。','An independent cohort with measured exposure would allow assessment of directional consistency.')),
+  const human=d.screens.find(row=>row.scope==='human'&&row.screen==='BH');
+  const all=d.screens.find(row=>row.scope==='all'&&row.screen==='BH');
+  section(t('讨论','Discussion'),
+    !d.degCount?t('校正后未检出差异基因。样本量和效应阈值限制了检出能力，原始 P 值筛选结果仅供探索。',
+      'No genes passed the adjusted screen. Sample size and the effect threshold limit detection. The nominal screen serves only to explore threshold sensitivity.'):
+    d.p==null?t('受检基因范围限制了对背景重叠程度的判断。','Limited gene coverage precluded inference about enrichment.'):
+    t('化学物注释覆盖可比背景的 '+percent(d.targetCount,d.background)+'。交集为随机期望的 '+(n/d.expected).toFixed(2)+' 倍。'+
+      (significant?'这一信号提示两类基因可能涉及共同过程。':'尚未检出显著富集，次要分析仅用于提出假设。'),
+      'Chemical annotations covered '+percent(d.targetCount,d.background)+' of the measured universe. The overlap was '+(n/d.expected).toFixed(2)+' times its expectation. '+
+      (significant?'This excess suggests shared processes.':'Evidence of enrichment was limited, so secondary analyses are exploratory.')),
+    human&&all&&human.shared<all.shared?t('全部映射记录中的 '+(all.shared-human.shared)+' 个交集基因缺少直接人源注释，跨物种证据影响了候选范围。',
+      'Direct human evidence was absent for '+(all.shared-human.shared)+' of the '+all.shared+' shared genes in the all-species BH screen. Species coverage therefore affected the candidate set.'):'',
+    top?t('交集基因中的 '+top.term+' 注释提示可进一步核对该过程的表达方向与细胞来源。','The annotation of shared genes to '+top.term+' motivates evaluation of the direction and cellular origin of this signal.'):'',
     names?t('网络优选的 '+names+' 在相互关联的基因中居于相对中心位置。研究较多的蛋白往往连接更多，因而应结合组织特异表达和实验数据评价这一排序。','The network prioritization of '+names+' reflects connectivity among proteins in the overlap. Well-studied proteins tend to have more annotated interactions, making tissue-specific expression and experimental evidence important for interpreting these rankings.'):'',
     lead?t(lead.name+' 的变化提示样本的细胞组成可能影响整体表达信号。可在分选细胞或单细胞参考中检验对应基因是否仍有差异。','The difference involving '+lead.name+' suggests that sample composition may contribute to the bulk expression signal. Cell-resolved measurements could distinguish changes in cell abundance from changes within a cell type.'):'');
   section(t('局限性','Limitations'),
-    t('本次比较来自单一队列。基因集重叠无法确定个体暴露、直接结合或疾病因果关系。网络优选及表达展示使用同一批样本，结果依赖注释覆盖率与筛选阈值。','This single-cohort analysis cannot determine individual exposure, direct binding or disease causation. Selection and expression summaries used the same cohort, and results depend on annotation coverage and thresholds.'),
+    t('本次比较来自单一队列。基因集重叠无法确定个体暴露、直接结合或疾病因果关系。结果依赖注释覆盖率与筛选阈值。','This single-cohort analysis cannot determine individual exposure, direct binding or disease causation. Results depend on annotation coverage and thresholds.'),
     d.source===toxDemo?t('该队列的正常肝组织与病例活检来自不同渠道，样本来源可能与疾病状态混杂。','Control liver tissue and case biopsies came from different sources, so procurement may be confounded with disease status.'):'',
     ctd?t('CTD 注释可涉及不同实验模型、共同暴露和剂量。'+chem+'相关基因的记录未必反映目标组织在特定剂量下的应答，文献覆盖差异也会影响交集。','CTD annotations may span different experimental models, co-exposures and doses. Associations for '+chem+' may not transfer to the tissue and exposure conditions of interest. Uneven literature coverage can also influence the overlap.'):'',
     experiment?t('参考选自具有可检出应答的公开实验。A549 细胞系的体外应答及处理条件限制了向其他组织的外推。','We selected an experiment with a detectable response among public studies. Transferability is limited by the A549 cell model and exposure conditions.'):'',
     lm.length?t('LM22 为相对组成估计，采用独立 ν-SVR 实现。'+(d.quality?'质控来自另行提供的文件。':'缺少外部置换检验质控子集。'),'LM22 estimates are relative and use an independent ν-SVR implementation. '+(d.quality?'Quality scores were supplied separately.':'No external permutation-filtered subset was available.')):'',
     runs.length?t('对接评分用于提出结构假设，无法据此确定实验亲和力、受体特异性或毒性。结构仅代表所选链的已解析区域，未建模的残基和构象变化会影响结果。','Docking scores generate structural hypotheses. They cannot establish measured affinity, selectivity or toxicity. The models cover only resolved regions of selected chains and omit receptor flexibility.'):'',
     blind.length?t('盲搜覆盖较大的空间，采样可能不充分。'+blind.map(x=>x.gene).join('、')+' 缺少合适的共晶配体，未做重对接验证。','Large blind search boxes may be undersampled. No redocking validation was available for '+blind.map(x=>x.gene).join(', ')+' because the structures lacked a suitable native ligand.'):'',
-    dock.failures.length?t('以下蛋白未获得可用对接结果。','Docking was unavailable for ')+dock.failures.map(x=>x.gene).join(', ')+'.':'',
+    dock.failures.length?dock.failures.map(x=>x.gene).join(t('、',', '))+t(' 未获得可用的对接构象。',' yielded no usable docking pose.'):'',
     d.dock.length?t('对接分数为外部计算结果，仅用于提出结构假设。','Externally supplied docking scores support structural hypotheses only.'):'',
     d.background<MIN_ORA_BACKGROUND?t('可比背景小于 '+MIN_ORA_BACKGROUND+' 个基因，省略交集显著性与通路富集检验。','The eligible universe was smaller than '+MIN_ORA_BACKGROUND+' genes. We omitted overlap and pathway tests.'):'',
     d.missing.length?t('缺少可解释输出的步骤包括 ','Unavailable analyses included ')+d.missing.join(', ')+'.':'');
-  section(t('结论','Conclusion'),t(d.source+' 中有 '+n+' 个差异基因与'+chem+'参考集重叠。'+interpretation+(names?'可优先在独立研究中评估 '+names+'。':''),
-    'In '+d.source+', '+n+' differential genes overlapped the '+chem+' reference set. '+interpretation+(names?' The prioritized genes for independent evaluation were '+names+'.':'')));
+  section(t('结论','Conclusion'),d.p==null?
+    t('在预设条件下，'+d.source+' 中的'+chem+'相关基因富集问题仍待回答。','Enrichment of '+chem+' annotations in '+d.source+' remains unresolved under the prespecified criteria.'):
+    t(d.source+' 中有 '+n+' 个差异基因与'+chem+'参考集重叠。'+interpretation+(names?'网络分析优先筛出 '+names+'。':''),
+      'In '+d.source+', '+genes(n)+' overlapped the '+chem+' reference set after differential screening. '+interpretation+(names?' Network screening prioritized '+names+'.':'')));
   const ctdAttribution=ctd?t('CTD 化学物与基因互作数据来自美国缅因州索尔兹伯里湾 MDI 生物实验室及北卡罗来纳州罗利市北卡罗来纳州立大学。','Curated chemical–gene interactions came from the Comparative Toxicogenomics Database (CTD), MDI Biological Laboratory, Salisbury Cove, Maine, and NC State University, Raleigh, North Carolina. ')+
     'https://ctdbase.org/ '+t('本地分析日期为 ','Local analysis date: ')+new Date().toLocaleDateString(zh?'zh-CN':'en-GB',{year:'numeric',month:'long',day:'numeric'})+t('。','. '):'';
   section(t('数据与代码','Data and code'),/^GSE\d+$/.test(d.source)?geoUrl(d.source):d.source,

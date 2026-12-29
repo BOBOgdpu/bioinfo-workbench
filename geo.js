@@ -99,7 +99,36 @@ function seriesMetadata(raw){
   const end=lines.findIndex(l=>l==='!series_matrix_table_end');
   const supplements=lines.filter(l=>l.startsWith('!Series_supplementary_file\t'))
     .flatMap(geoFields).map(url=>url.replace(/^ftp:/,'https:'));
-  return {ids,titles,metadata,supplements,aliases,crosswalk,samplePlatforms:fields('!Sample_platform_id'),platforms:[...new Set(fields('!Sample_platform_id').length?fields('!Sample_platform_id'):fields('!Series_platform_id'))],organism:[...new Set(fields('!Sample_organism_ch1'))].join(', '),title:fields('!Series_title')[0]||'',types:lines.filter(l=>l.startsWith('!Series_type\t')).flatMap(geoFields),strategies:fields('!Sample_library_strategy'),matrix:end>start+2&&start>=0?lines.slice(start+1,end).join('\n'):''};
+  const processing=[...new Set(lines.filter(l=>l.startsWith('!Sample_data_processing\t')).flatMap(geoFields))];
+  return {ids,titles,metadata,supplements,aliases,crosswalk,processing,samplePlatforms:fields('!Sample_platform_id'),platforms:[...new Set(fields('!Sample_platform_id').length?fields('!Sample_platform_id'):fields('!Series_platform_id'))],organism:[...new Set(fields('!Sample_organism_ch1'))].join(', '),title:fields('!Series_title')[0]||'',types:lines.filter(l=>l.startsWith('!Series_type\t')).flatMap(geoFields),strategies:fields('!Sample_library_strategy'),matrix:end>start+2&&start>=0?lines.slice(start+1,end).join('\n'):''};
+}
+
+// Only Series Matrix files from expression arrays are eligible. Require
+// broad high intensities in every sample, not a few extreme probe values.
+function geoSeriesScale(series,matrix){
+  if(!series.types.length || !series.types.every(type=>/^expression profiling by array$/i.test(type)) ||
+     series.strategies.some(s=>/seq/i.test(s)))return 'unknown';
+  const observed=new Uint32Array(matrix.ids.length);
+  const high=new Uint32Array(matrix.ids.length);
+  let minimum=Infinity,maximum=-Infinity;
+  for(const {values} of matrix.rows){
+    for(let i=0;i<values.length;i++){
+      const value=values[i];
+      if(!Number.isFinite(value))continue;
+      minimum=Math.min(minimum,value);
+      maximum=Math.max(maximum,value);
+      observed[i]++;
+      if(value>100)high[i]++;
+    }
+  }
+  const logged=series.processing.some(s=>/\blog(?:\s*[-_]?\s*2|₂|arithm(?:ic)?)?\b/i.test(s));
+  if(logged)return maximum<50 && minimum>-50?'log':'unknown';
+  if(minimum<0 || series.processing.some(s=>/\bratios?\b/i.test(s)))return 'unknown';
+  if(!observed.every((count,i)=>count>=100 && high[i]>count*.01))return 'unknown';
+  for(const {values} of matrix.rows){
+    for(let i=0;i<values.length;i++)values[i]=Math.log2(values[i]+1);
+  }
+  return 'normalized';
 }
 
 let spreadsheetLoader;
@@ -427,7 +456,7 @@ async function importGeo(id){
     try{
       const matrix=parseMatrix(series.matrix);
       if(matrix.ids.length===metadata.ids.length && matrix.ids.every(x=>metadata.local.has(x))){
-        await mountGeoMatrix(id,metadata,matrix,'unknown',null,[url]);
+        await mountGeoMatrix(id,metadata,matrix,geoSeriesScale(series,matrix),null,[url]);
         return;
       }
     }catch(error){failures.set(url,error.message);}
@@ -495,7 +524,8 @@ async function importGeo(id){
         if(series && rejectGeoAssay(id,series))return;
         const scope=series?GeoMatrix.combine([series]):metadata;
         if(series?.matrix){
-          await mountGeoMatrix(id,scope,parseMatrix(series.matrix),'unknown',null,[url]);
+          const matrix=parseMatrix(series.matrix);
+          await mountGeoMatrix(id,scope,matrix,geoSeriesScale(series,matrix),null,[url]);
         }else{
           const matches=[];
           for(const candidate of series?candidates:[url]){
