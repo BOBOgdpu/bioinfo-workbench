@@ -585,7 +585,7 @@ function toxDockFigures(d){
     draw(pose,true);
     text('Closest residues',995,241,38,ink,true,402);
     text('Min. distance (Å)',995,294,32,muted);
-    for(const [j,[id,dist]] of contacts.slice(0,5).entries()){
+    for(const [j,[id,dist]] of near.slice(0,5).entries()){
       const y=388+80*j;
       text(id,793,y,33,ink,true,252,'left');
       text(dist.toFixed(2),1186,y,34,teal,true,130,'right');
@@ -595,7 +595,8 @@ function toxDockFigures(d){
     text('Ligand carbon',155,873,33,ink,false,273,'left');
     dot(468,861,14,'#74A9AE');
     text('Receptor carbon',500,873,33,ink,false,285,'left');
-    text('Residues within 5 Å',995,873,30,muted,false,423);
+    if(!near.length)text('None within 5 Å',995,388,32,muted);
+    text('Residues < 5 Å',995,873,30,muted,false,423);
   }
   return figures;
 }
