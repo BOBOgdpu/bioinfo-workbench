@@ -55,10 +55,20 @@ function senSummary(d){
     line.append(b);
   };
   const m=d.model;
-  add('strong',d.source+' · '+(m?lng('预后分析 · 内部验证','Survival · internal validation'):lng('表达分型','Expression subtypes')));
+  add('strong',d.source+' · '+(m?lng('预后分析 · 内部验证','Survival · internal validation'):lng('表达聚类 · 未拟合预后模型','Expression clusters · no survival model')));
   stat(lng('纳入样本','Samples'),d.n+' / '+d.input);
   stat(lng('可用衰老基因','Variable CellAge genes'),d.matched+' / '+d.panel.genes.length);
-  if(d.k)stat(lng('共识分型','Subtypes'),'K = '+d.k);
+  if(d.k){
+    const metric=d.pac.find(x=>x.k===d.k);
+    stat(lng('共识聚类','Consensus clusters'),'K = '+d.k);
+    stat(lng('轮廓系数 · 共识距离 / 表达距离','Silhouette · consensus / expression'),fmt(metric.silhouette)+' / '+fmt(metric.expression));
+    if(d.specimenGroups.length){
+      add('small',lng('各输入组在表达簇中的样本数，依次为 ','Specimens per input label in ')+Array.from({length:d.k},(_,i)=>'C'+(i+1)).join(' / '));
+      for(const row of d.specimenGroups)stat(row.label,row.counts.join(' / '));
+      add('small',lng('表达簇可能反映取材来源或样本组成。请结合图 2 和分组交叉表解读。','Clusters may reflect specimen composition. See Figure 2 and the source-by-cluster table.'));
+    }
+  }
+  if(d.retainedWithId<d.n)add('small',lng((d.n-d.retainedWithId)+' 份样本缺少可核实的受试者编号，无法确认彼此独立。',(d.n-d.retainedWithId)+' specimens lack participant IDs. Sample independence is uncertain.'));
   if(d.selected)stat(lng('相关性最强模块','Leading module'),d.selected+' · r = '+fmt(d.modules[0].r));
   if(m){
     stat(lng('死亡 / 删失','Deaths / censored'),m.events+' / '+(d.n-m.events));
@@ -71,7 +81,20 @@ function senSummary(d){
     const chosen=m.candidates.find(c=>c.name===m.model);
     add('small',lng('折外 C 指数评价整个筛选流程。'+m.outer+' 个外层训练集中有 '+chosen.selected+' 个选择了 '+m.model+'。最终权重需独立验证。','The out-of-fold C index evaluates the selection procedure. '+chosen.selected+' of '+m.outer+' outer training sets selected '+m.model+'. The final weights require independent testing.'));
     if(m.warnings.length)add('small',m.warnings.join(' '));
-  }else add('small',lng(/time unit/.test(d.reason)?'请展开随访设置，核对生存时间单位。':'缺少有效的生存时间、结局或事件数不足。可补充随访表后重跑。',d.reason));
+  }else{
+    add('small',lng(/time unit/.test(d.reason)?'请展开随访设置，核对生存时间单位。':d.endpointResolved?
+      '有效随访 '+d.usableEndpoints+' 份，死亡 '+d.observedDeaths+' 例，未达到建模门槛。':'本次输入未识别出可用的总生存时间和死亡状态配对字段。',d.reason));
+    add('small',lng('未运行 117 种预后模型。可按样本编号补充真实随访表后重跑。','The 117 models were skipped. Supply a sample-matched survival table to run them.'));
+    if(d.sensitivity){
+      const {label,arms,scores,de}=d.sensitivity;
+      add('small',lng('敏感性分析 · 保持原簇标签，仅比较 ','Sensitivity · original clusters within ')+label+' ('+arms.join(' / ')+')');
+      if(de?.comparable)stat(lng('仍达标且同向的差异基因','Same-direction DE retained'),de.consistent+' / '+de.comparable);
+      for(const {family,rows} of scores){
+        const title=family==='Checkpoint'?lng('免疫检查点','Checkpoint'):family;
+        stat(title+' · BH < 0.05',rows.filter(x=>x.q<.05).length+' / '+rows.length);
+      }
+    }
+  }
   if(d.response)stat(lng('应答率','Response rates'),[d.response.a,d.response.b].map(x=>(100*x.hits/x.n).toFixed(1)+'%').join(' / '));
   else add('small',lng('免疫治疗结局不足。免疫基因表达仅用于描述微环境。','Insufficient ICI outcomes. Gene expression describes the immune environment.'));
   if(d.unavailable.length)add('small',lng('未完成 · ','Unavailable · ')+d.unavailable.join(', '));
@@ -105,10 +128,11 @@ function senFigureGroups(d){
   if(d.immune.length)panel('sen-lm22',$('lm22All'),'免疫组成','Immune composition','22 类细胞相对比例。星号对应 Wilcoxon 秩和检验的 BH 校正 P 值，* < 0.05，** < 0.01，*** < 0.001。',lm22Legend('Wilcoxon rank sum'));
   panel('sen-estimate',d.plots.estimate,'基质与免疫评分','Stromal and immune scores','ESTIMATE 评分。星号按三项检验的 BH 校正 P 值标注。','ESTIMATE scores. Stars indicate BH-adjusted P across the three contrasts.');
   panel('sen-mcp',d.mcp,'细胞标志物评分','MCP-counter marker scores','MCP-counter 标志基因平均表达量，按行标准化。','Mean MCP-counter marker expression standardized within each row.');
-  panel('sen-xcell',d.plots['immune-xCell'],'细胞富集差异','xCell enrichment','xCell 分数的组间均值差，星号表示 BH 校正 P < 0.05。','Differences in mean xCell scores. Stars mark BH-adjusted P < 0.05.');
+  const contrast=d.labels[1]+' − '+d.labels[0];
+  panel('sen-xcell',d.plots['immune-xCell'],'细胞富集差异','xCell enrichment','按 P 值排序前 14 项 xCell 细胞或综合评分的均值差（'+contrast+'）。星号表示 BH 校正 P < 0.05。','Mean differences ('+contrast+') for the 14 xCell signatures or composite scores with the lowest P values. Stars mark BH-adjusted P < 0.05.');
   page('研究设计','Study design','sen-workflow');
-  page('细胞衰老相关基因共识分型','Consensus subtyping of senescence-related expression','sen-consensus','sen-pac','sen-cdf');
-  page('共表达模块与分型','Co-expression modules and subtypes','sen-power','sen-tree','sen-modules');
+  page('衰老相关基因的共识聚类','Consensus clustering of senescence-related expression','sen-consensus','sen-pac','sen-cdf','sen-specimens');
+  page('共表达模块与表达簇','Co-expression modules and expression clusters','sen-power','sen-tree','sen-modules');
   page('预后算法比较与特征权重','Model comparison and signature weights','sen-models','sen-weights');
   page('风险分层和总生存','Risk stratification and overall survival','sen-risk','sen-survival');
   page('折外预测性能','Out-of-fold performance','sen-roc','sen-calibration','sen-clinical','sen-decision');
@@ -169,10 +193,11 @@ async function senExport(d,groups,outputs,audit,tables,session,revision){
       index.push(['Panel',label,path+'.png']);
     }
   }
-  const main=['cohort-characteristics','samples-and-OOF','consensus-diagnostics','module-subtype','candidate-models','OS-validation','final-coefficients','risk-or-subtype-expression','Hallmark-GSEA','LM22-groups','checkpoint-expression','ICI-response'];
+  const main=['cohort-characteristics','samples-and-OOF','source-by-cluster','consensus-diagnostics','module-subtype','candidate-models','OS-validation','final-coefficients','risk-or-subtype-expression','Hallmark-GSEA','LM22-groups','checkpoint-expression','ICI-response'];
   const write=(key,data,isMain,number)=>{
     const label=(isMain?'':'S')+String(number).padStart(2,'0');
-    const path=(isMain?'02_Tables/':'03_Supplement/')+'Table-'+label+'-'+key+'.tsv';
+    const fileKey=!d.model&&key==='samples-and-OOF'?'sample-clusters':key;
+    const path=(isMain?'02_Tables/':'03_Supplement/')+'Table-'+label+'-'+fileKey+'.tsv';
     folder.file(path,'\uFEFF'+data);
     index.push([isMain?'Table':'Supplement',label,path]);
   };
@@ -187,7 +212,10 @@ async function senExport(d,groups,outputs,audit,tables,session,revision){
       transform,estimator,link,seed,timeUnit:'months',scale:d.scale},null,2));
   }
   folder.file('04_Audit/settings.json',JSON.stringify({protocol:'senescence',source:d.source,endpoint:d.endpoint,unit:d.unit,release:releaseQuery,packages:d.versions,
-    design:'single cohort',log2Converted:d.converted,attempted:d.model?.candidates.length,completeOOF:d.model?.completed,
+    design:'single cohort',log2Converted:d.converted,attempted:d.model?.candidates.length??0,completeOOF:d.model?.completed??0,
+    identifiedInInput:d.identified,retainedWithId:d.retainedWithId,duplicatesRemoved:d.duplicates,
+    usableEndpoints:d.usableEndpoints,survivalExclusion:d.reason,LM22:d.lmEstimator,
+    specimenGroups:d.specimenGroups,sensitivity:d.sensitivity&&{label:d.sensitivity.label,arms:d.sensitivity.arms,selection:'Largest labeled stratum with at least 5 specimens per arm. Full-cohort labels and scores fixed.'},
     model:d.model?.methods,warnings:d.model?.warnings,logrank:d.model?.logrank,subtypeK:d.k,subsampling:.8,reps:100,clusteringSeed:2026,
     networkPower:d.beta,networkFallback:d.fallback,groupOrder:d.labels,panels:composites.map(x=>x.keys)},null,2));
   const stem=d.model?'CellAge-ML-survival':'CellAge-subtypes';
@@ -226,48 +254,91 @@ function senManuscript(d,figures,zh){
   const labels=zh&&m?['低风险组','高风险组']:d.labels;
   const [a,b]=zh?labels:labels.map(x=>m?'the '+x.toLowerCase().replace(' ','-')+' group':x);
   const cls=d.k===2?'C2':'C2+';
-  const risk=m?t('折外风险组','cross-fitted risk groups'):t('表达亚型','expression subtypes');
+  const risk=m?t('折外风险组','cross-fitted risk groups'):t('表达簇','expression clusters');
   const hits=rows=>(rows||[]).filter(x=>x.q<.05).sort((a,b)=>a.q-b.q);
   const topImmune=hits(d.immune)[0],topSet=hits(d.gsea)[0];
   const sig=m?.weights.map(w=>displaySymbols(w.gene))||[];
   const clinical=m?.clinical;
   const delta=clinical?clinical.combined.cIndex-clinical.clinical.cIndex:null;
   const clinicalNames=clinical?join(clinical.clinical.weights.map(x=>t(({age:'年龄',grade:'分级',sex:'性别'})[x.gene]||x.gene,x.gene))):'';
-  const methodGuide=t('在训练折内完成单基因筛选、标准化和调参，以折外预测评估整个流程。','We screened genes, standardized features and tuned models within training folds, then evaluated the selection procedure on held-out patients.');
-  const subtype=d.k?t('共识聚类得到 '+d.k+' 个亚型','Consensus clustering identified '+d.k+' subtypes'):'';
-  const immuneCount=t('LM22 的 '+d.immune.length+' 类细胞中，'+hits(d.immune).length+' 类的相对比例存在组间差异','Relative fractions differed between groups for '+hits(d.immune).length+' of '+d.immune.length+' LM22 cell types');
+  const methodGuide=t('在训练折内完成单基因筛选、标准化和调参，以折外预测评估整个流程。','We screened genes, standardized features and tuned models within training folds, then evaluated the selection procedure on held-out samples.');
+  const subtype=d.k?t('共识聚类得到 '+d.k+' 个表达簇','Consensus clustering yielded '+d.k+' expression clusters'):'';
+  const immuneCount=t('LM22 估计的 '+d.immune.length+' 类细胞相对比例中，'+hits(d.immune).length+' 项组间比较达到 BH 校正 P < 0.05','Estimated relative fractions met the BH-adjusted P < 0.05 threshold for '+hits(d.immune).length+' of '+d.immune.length+' LM22 cell types');
+  const label=x=>zh?(d.study?.labelsZh?.[x]||x):x;
+  const metric=d.pac.find(x=>x.k===d.k);
+  const strata=d.specimenGroups;
+  const sens=d.sensitivity;
+  const scores=family=>sens?.scores.find(x=>x.family===family)?.rows;
+  const withinImmune=scores('LM22');
+  const withinGSVA=scores('GSVA');
+  const withinMarkers=scores('Checkpoint');
+  const strongestGap=!m&&strata.length?strata.reduce((best,row)=>{
+    const gap=Math.abs(row.arms[0]/d.counts[0]-row.arms[1]/d.counts[1]);
+    return gap>best.gap?{row,gap}:best;
+  },{gap:0}):null;
+  const mainLabel=strongestGap?.row;
+  const example=mainLabel?t(
+    label(mainLabel.label)+'在 '+a+' 和 '+b+' 中分别占 '+mainLabel.arms[0]+'/'+d.counts[0]+' 和 '+mainLabel.arms[1]+'/'+d.counts[1]+'。',
+    'Samples labeled “'+mainLabel.label+'” accounted for '+mainLabel.arms[0]+' of '+d.counts[0]+' in '+a+' and '+mainLabel.arms[1]+' of '+d.counts[1]+' in '+b+'.'):'';
+  const scope=sens?t('仅纳入'+label(sens.label)+'后','Within the “'+label(sens.label)+'” group'):'';
+  const sensitivitySummary=sens&&withinImmune?t(
+    scope+'，保留原簇标签，'+hits(withinImmune).length+'/'+withinImmune.length+' 项 LM22 比较达到同一阈值。',
+    scope+', '+hits(withinImmune).length+' of '+withinImmune.length+' LM22 comparisons met the same threshold with cluster labels held fixed.'):'';
+  const mixedConclusion=mainLabel?t('解释表达簇之间的差异时，需要考虑输入样本的构成。','The distribution of input groups across clusters complicates the interpretation of these contrasts.'):
+    t('这些表达簇描述了本研究标本中衰老相关基因的共变模式。','The clusters describe covariation among senescence-related transcripts in these samples.');
   const conclusion=clinical?t('临床模型加入基因表达后，折外 C 指数'+(Math.abs(delta)<.0005?'基本相同':(delta>0?'增加':'降低')+'了 '+n(Math.abs(delta)))+'。','Adding expression to clinical predictors '+(Math.abs(delta)<.0005?'left the out-of-fold C index essentially unchanged.':(delta>0?'increased':'decreased')+' the out-of-fold C index by '+n(Math.abs(delta))+'.')):
     m?t('衰老相关表达模型的内部验证 C 指数为 '+n(m.cIndex)+'。','The internally evaluated senescence model achieved a C index of '+n(m.cIndex)+'.'):
-    t('本队列的表达分型为后续随访研究提供了分层依据。','The expression subtypes provide strata for a future study with follow-up.');
+    mixedConclusion;
   const title=m?t(d.source+' 中细胞衰老相关表达特征、总生存与免疫微环境的关联',
     'Senescence-associated transcription, overall survival and the immune microenvironment in '+d.source):
-    t(d.source+' 中细胞衰老相关表达分型及其免疫特征','Senescence-associated expression subtypes and immune profiles in '+d.source);
+    t(d.source+' 中衰老相关基因的表达聚类'+(strata.length?'、样本构成与':'与')+'免疫特征',
+      'CellAge expression clusters'+(strata.length?', specimen composition':'')+' and immune profiles in '+d.source);
   section(title);
   section(t('摘要','Abstract'),[
-    t('为研究衰老相关基因能否区分样本的转录状态'+(m?'并提供预后信息':'')+'，我们分析了 '+d.source+' 的 '+d.n+' 份独立样本，共匹配 '+d.matched+' 个可变表达的 CellAge 基因。','We investigated whether senescence-associated genes distinguish transcriptional states'+(m?' and inform prognosis':'')+' in '+d.source+'. We analyzed '+d.matched+' variable CellAge genes in '+d.n+' independent samples.'),
-    m?methodGuide:t('共识聚类用于定义亚型，再比较各组转录谱和免疫特征。','We defined subtypes by consensus clustering and compared their expression and immune profiles.'),
+    t('我们在 '+d.source+' 的 '+d.n+' 份标本中分析了 '+d.matched+' 个具有表达变异的 CellAge 基因。','We examined '+d.matched+' variable CellAge genes in '+d.n+' specimens from '+d.source+'.'),
+    m?methodGuide:t('我们比较各表达簇的转录谱和推断的免疫组成。','We compared transcriptional programs and inferred immune composition across expression clusters.'),
     subtype?subtype+t('。','.'):'',
     m?t('死亡 '+m.events+' 例。117 种组合中，'+m.completed+' 种获得完整折外预测。嵌套筛选流程的折外 C 指数为 '+n(m.cIndex)+'。','We observed '+m.events+' deaths. Of 117 specifications, '+m.completed+' yielded complete out-of-fold predictions. The nested selection procedure achieved a pooled C index of '+n(m.cIndex)+'.'):'',
+    example,
     d.immune.length?immuneCount+t('。','.'):'',
+    sensitivitySummary,
+    !m&&withinGSVA?t((withinImmune?'该组内':scope+'，')+hits(withinGSVA).length+'/'+withinGSVA.length+' 项 Hallmark GSVA 比较通过 BH 校正。',(withinImmune?'In that subset':scope)+', '+hits(withinGSVA).length+' of '+withinGSVA.length+' Hallmark GSVA comparisons passed BH correction.'):'',
     clinical?conclusion:'',
     m?t('上述结果来自单队列内部验证，临床应用前需在独立队列复核。','Independent evaluation is needed before clinical use.'):
-      t('本次随访资料不足以估计生存风险。','The available follow-up was insufficient to estimate survival risk.')
+      mixedConclusion+t('本次输入的生存资料不足以拟合预后模型。',' The supplied records did not support survival modeling.')
   ].filter(Boolean).join(t('',' ')));
   section(t('引言','Introduction'),
     t('衰老细胞的增殖状态、分泌谱和局部免疫环境彼此关联。在混合组织中，同一转录信号也可能源于不同细胞类型的比例变化。因此，在同一队列中考察表达分型、共表达网络和免疫组成，有助于提出更具体的细胞来源假设。',
       'Cellular senescence links altered proliferative capacity to secretory and immune programs. In bulk tissue, a shift in the abundance of a cell population can also change the apparent activity of these programs. Examining co-expression, transcriptional subtypes and immune composition in the same samples helps identify which signals warrant cellular localization.'),
     t('Xu 等在胶质瘤多队列中研究了衰老基因、预后和免疫治疗之间的联系 [1]。本研究将其思路应用于 '+d.source+'，'+(lead?'首先检验衰老基因的表达结构是否与更广泛的共表达模块相关。':'考察衰老相关转录模式的个体差异。'),'Xu and colleagues related senescence genes to prognosis and immunotherapy in multiple glioma cohorts [1]. We adapted this design to '+d.source+(lead?' and first asked whether structure in the senescence gene set coincided with broader co-expression modules.':' to characterize variation in senescence-associated expression across samples.'))+
       (m?t('随后独立评估衰老相关表达对生存排序的预测能力，避免把全队列分型信息带入模型选择。',' We separately assessed the ability of these transcripts to rank survival outcomes, keeping full-cohort subtyping outside model selection.'):''));
-  const selection=t('输入 '+d.input+' 份表达谱。按可识别的患者编号保留首份具备有效随访的标本，无有效随访者保留首份标本，去除 '+d.duplicates+' 份重复记录。未提供患者编号时以样本为单位。',
-    'Of '+d.input+' profiles, '+d.duplicates+(d.duplicates===1?' was a repeat specimen.':' were repeat specimens.')+' For each identified participant we retained the first specimen with usable follow-up, or the first available specimen if none had follow-up. We treated samples without participant identifiers as independent observations.');
-  const endpoint=m?t('总生存时间统一换算为月，死亡编码为 1，删失编码为 0。另排除 '+d.invalid+' 位未提供有效时间或结局的个体。','We converted overall survival to months, coded death as 1 and censoring as 0, and excluded '+d.invalid+(d.invalid===1?' individual':' individuals')+' with incomplete endpoints.')+t('随访字段为 ',' Endpoint source: ')+d.endpoint+t('。','.'):
-    t('总生存分析要求至少 20 人有可识别的随访时间和结局，其中至少 8 人发生死亡事件。未满足这一条件时保留去重样本进行分型。','We required valid follow-up for at least 20 subjects and at least eight deaths for survival modeling. Otherwise the subtype analysis retained all unique samples.');
-  const mapping=t('使用 CellAge 第 3 版的 '+d.panel.genes.length+' 个基因 [2]，按 HGNC 历史符号表统一名称，去除映射不唯一、表达不完整或合并后恒定的基因。','We used '+d.panel.genes.length+' genes from CellAge Build 3 [2], reconciled historical HGNC symbols and excluded ambiguous mappings, incomplete measurements and invariant genes.')+
-    (d.assay==='voom'?t('同一基因的计数相加。分型和模型使用 log₂(CPM + 1)，差异分析在总计数至少为 10 的基因上使用 limma–voom 和文库大小校正。',' We summed counts by symbol and used log₂(CPM + 1) for clustering and modeling. Limma–voom used library sizes and genes with at least 10 total counts.'):
-     (d.converted?t('线性归一化表达值先转换为 log₂(x + 1)。',' We transformed normalized linear expression as log₂(x + 1).'):'')+
-     t('同一基因的多个探针在对数尺度取平均。',' We averaged multiple probes per symbol on the log scale.'));
-  const cluster=t('按基因标准化后，ConsensusClusterPlus 对 80% 的样本进行 100 次重采样，使用欧氏距离和 K 均值聚类。候选 K 为 2 至 '+Math.min(9,Math.floor(d.n/5))+'。排除最小亚型少于 3 例的解，以平均轮廓系数最大为准，并列时优先选择模糊聚类比例（PAC，0.1–0.9）较小的解。','ConsensusClusterPlus used gene-wise standardization, 100 subsamples of 80% of specimens, Euclidean distance and k-means for K from 2 to '+Math.min(9,Math.floor(d.n/5))+'. Solutions needed at least three members per subtype. We maximized mean silhouette and broke ties by the lower proportion of ambiguous consensus values (PAC, 0.1–0.9).');
-  const network=d.networkReady?t('对方差最高的 '+d.networkN+' 个基因构建有符号共表达网络。软阈值取'+(d.fallback?'预设备用值 6，因无候选值达到拟合要求':'首次达到拟合 R² ≥ 0.85 的 '+d.beta)+'。使用 1 减拓扑重叠矩阵聚类，按平均连接法与动态剪切得到模块，最小模块为 30 个基因。以 C1 为 0、其余亚型为 1，选择特征向量与分组 Pearson 相关系数绝对值最大的模块，统计与 CellAge 的重叠。','We built a signed weighted network from the '+d.networkN+' most variable genes. '+(d.fallback?'No power reached R² ≥ 0.85, so we used the prespecified fallback of 6.':'The first power attaining a signed fit R² ≥ 0.85 was '+d.beta+'.')+' Average-linkage clustering used one minus the topological overlap matrix, with dynamic tree cutting and a minimum of 30 genes. We ranked modules by absolute Pearson correlation of their eigengenes with subtype (C1 = 0, all others = 1) and intersected the leading module with CellAge.'):'';
+  const sourceInfo=d.study?t(
+    '表达谱来自 '+d.study.platform+'。'+d.study.description.zh,
+    'Expression was measured on the '+d.study.platform+' array. '+d.study.description.en):'';
+  const selection=t('输入 '+d.input+' 份标本、'+d.features+' 个表达特征。','The input contained '+d.input+' specimens and '+d.features+' expression features. ')+
+    (d.identified?t('在 '+d.identified+' 份有受试者编号的标本中，每人保留首份具备有效随访的标本，无有效随访者保留首份标本，去除 '+d.duplicates+' 份重复记录。',
+      'Among '+d.identified+' specimens with participant IDs, we retained the first with usable follow-up per participant, or the first available specimen otherwise. This removed '+d.duplicates+' repeat records. '):'')+
+    (d.retainedWithId<d.n?t('分析中有 '+(d.n-d.retainedWithId)+' 份标本缺乏明确的受试者编号，按标本计算，无法核实个体独立性。',
+      'For '+(d.n-d.retainedWithId)+' analyzed specimens without explicit participant IDs, we used specimens as observations. Independence across donors could not be verified. '):'');
+  const endpoint=m?t('总生存时间统一换算为月，死亡编码为 1，删失编码为 0。另排除 '+d.invalid+' 份缺少有效时间或结局的记录。随访来源为 ',
+    'We converted overall survival to months, coded death as 1 and censoring as 0, and excluded '+d.invalid+' records with incomplete endpoints. Outcome fields were ')+d.endpoint:
+    (d.endpointResolved?t('本次输入中有 '+d.usableEndpoints+' 份有效随访，记录到 '+d.observedDeaths+' 例死亡。未达到至少 20 份有效随访且至少 8 例死亡的预设门槛。',
+      'There were '+d.usableEndpoints+' usable records with '+d.observedDeaths+' deaths, below the required 20 records and eight deaths. '):
+      t('本次导入的记录中，无法确定每份标本对应的总生存时间、单位及死亡状态。','The imported records did not provide an unambiguous combination of overall survival time, units and vital status at the specimen level. '))+
+    t('因此本次仅研究表达聚类及其相关特征，未拟合生存模型','We therefore restricted the analysis to expression clusters and their correlates');
+  const mapping=t('使用 Xu 等补充数据 1 中的 CellAge '+d.panel.version+' 基因集（'+d.panel.genes.length+' 个基因）[1, 2]。按 HGNC 历史符号表统一名称，去除映射不唯一、表达不完整或合并后恒定的基因。',
+      'We used the '+d.panel.genes.length+' genes in the CellAge '+d.panel.version+' panel listed in Supplementary Data 1 of Xu et al. [1, 2]. We reconciled historical HGNC symbols and excluded ambiguous mappings, incomplete measurements and invariant genes.')+
+    (d.assay==='voom'?t('同一基因的计数相加，表达评分使用 log₂(CPM + 1)。组间差异分析对总计数至少为 10 的基因按文库大小校正，使用 voom 精度权重。',
+      ' We summed counts by symbol and used log₂(CPM + 1) for expression profiles. For differential testing, we retained genes with at least 10 total counts and used library sizes and voom precision weights.'):
+      (d.converted?t('线性归一化表达值先转换为 log₂(x + 1)。',' We transformed normalized linear expression as log₂(x + 1).'):'')+
+      t('同一基因的多个特征在对数尺度取平均。',' We averaged multiple features per symbol on the log scale.'))+
+    t('最终保留 '+d.total+' 个具有表达变异的基因，其中 '+d.matched+' 个属于该基因集。',
+      ' This left '+d.total+' variable genes, including '+d.matched+' panel members.');
+  const cluster=t('按基因标准化后，ConsensusClusterPlus 进行 100 次重采样，每次抽取 80% 的标本做欧氏距离 K 均值聚类。采用 Ward.D2 对共识距离（1 减共聚类频率）进行最终聚类。候选 K 为 2 至 '+Math.min(9,Math.floor(d.n/5))+'，每簇至少 3 份标本。选择共识距离平均轮廓系数最大的解，并列时依次选模糊配对比例（PAC，共识值在 0.1 和 0.9 之间）较低者和较小的 K。另用标准化表达谱的欧氏距离描述簇间分离程度。',
+    'After standardizing each gene, we ran ConsensusClusterPlus with Euclidean k-means on 100 subsamples of 80% of specimens. Ward.D2 linkage on one minus the co-clustering frequency defined the final partitions. We examined K from 2 to '+Math.min(9,Math.floor(d.n/5))+' and required at least three specimens per cluster. We maximized mean silhouette on consensus distances, breaking ties by lower PAC (the proportion of sample pairs with consensus strictly between 0.1 and 0.9) and then smaller K. A second silhouette on Euclidean distances between standardized expression profiles described separation in expression space.');
+  const network=d.networkReady?t(
+    '用方差最高的 '+d.networkN+' 个基因构建有符号共表达网络。'+(d.fallback?'无候选软阈值达到 R² ≥ 0.85，使用备用值 6 和 deepSplit = 2，省略合并步骤。':'首个达到有符号拟合 R² ≥ 0.85 的软阈值为 '+d.beta+'，采用 deepSplit = 3，按特征向量相关距离在高度 0.25 迭代合并模块。')+'以 1 减拓扑重叠矩阵为距离，按平均连接法聚类、动态剪切，最小模块为 30 个基因。将 C1 编码为 0，其余表达簇编码为 1，按模块第一主成分与此指示变量的 Pearson 相关系数绝对值排序，统计首位模块与 CellAge 的重叠。',
+    'We built a signed co-expression network from the '+d.networkN+' most variable genes. '+(d.fallback?'No power reached R² ≥ 0.85. We used the fallback power of 6, deepSplit = 2 and no module merging.':'The first power attaining a signed fit R² ≥ 0.85 was '+d.beta+'. We used deepSplit = 3 and iteratively merged modules at a height of 0.25 on eigengene correlation distance.')+' Average-linkage clustering on one minus topological overlap and dynamic tree cutting required at least 30 genes per module. We ranked modules by absolute Pearson correlation between the first principal component and cluster indicator (C1 = 0, all others = 1) and counted CellAge genes in the leading module.'):'';
   const survival=m?t(
     '按生存结局分层，设外层 '+m.outer+' 折、内层 '+m.inner+' 折，随机种子为 '+m.seed+'。在每个训练集内按单基因 Cox 得分统计量绝对值排序，保留至多 min(30, max(3, floor(死亡数/4))) 个可用基因，按训练集均值和标准差标准化。并列死亡时间采用 Breslow 法。'+
     '按 Xu 等补充数据 6 [1]，使用 JavaScript 在单队列中实现 117 种组合，其中 20 种直接建模，97 种增加特征筛选。逐步 Cox 按 AIC 前进、后退或双向搜索。岭回归 λ 取 4、1 或 0.25。弹性网 α 从 0.1 至 0.9，步长 0.1。弹性网和 Lasso 的 λ 取最大值的 75%、45% 或 20%，部分似然损失按死亡数取均值。'+
@@ -276,38 +347,51 @@ function senManuscript(d,figures,zh){
     (clinical?'相同折次独立比较临床和临床联合基因的岭 Cox 模型，临床变量为 '+clinicalNames+'。':'')+
     '以训练集评分中位数为高低风险分界，按训练分布标准化后汇总折外预测。Kaplan–Meier 曲线与对数秩检验用于描述风险组。森林及支持向量机评分在训练集内通过岭 Cox 校准（λ = 0.1）。用训练集 Breslow 基线风险估计死亡概率，以逆删失概率加权计算时间依赖性 AUC、Brier 分数和决策曲线。按预测风险分位比较预测与观察死亡率。最后在全队列重新调参和拟合，全队列单基因筛选采用 BH 校正。折外表现评价整个筛选流程。',
     m.methods+(clinical?' Complete clinical predictors were '+clinicalNames+'.':'')):'';
-  const methods=[heading('研究设计与纳入标准','Design and eligibility'),[selection,endpoint.slice(0,-1)].join(t('',' '))+cite('workflow')+t('。','.'),mapping,
-    heading('分型与共表达分析','Subtyping and co-expression'),cluster,network];
-  if(!d.networkReady)methods.push(t('网络分析需要至少 20 个独立样本、100 个可变基因和可用分型。本次未获得满足条件的网络。','The network step required at least 20 independent samples, 100 variable genes and an eligible partition. No network was available for this analysis.'));
+  const methods=[heading('数据来源与分析单位','Specimens and study design'),sourceInfo,
+    selection+endpoint+cite('workflow')+t('。','.'),mapping,
+    heading('聚类与共表达分析','Clustering and co-expression'),cluster,network];
+  if(!d.networkReady)methods.push(t('网络分析需要至少 20 份样本、100 个可变基因和可用分型。本次未获得满足条件的网络。','The network step required at least 20 samples, 100 variable genes and an eligible partition. No network was available for this analysis.'));
   if(m)methods.push(heading('预后建模与验证','Prognostic modeling and validation'),survival,
     t('优先评估 12、36 和 60 个月。要求各时间点至少有 5 例死亡和 5 例随访超过该时间的样本，删失生存概率至少为 0.05，且处于各训练折随访范围内。若均不满足，尝试最接近死亡时间中位数的可评估时点。','We assessed 12, 36 and 60 months within the follow-up range of all training folds, requiring at least five deaths, five subjects followed beyond each horizon and censoring survival ≥0.05. If none qualified, we sought the supported event time nearest the median death time.'));
   methods.push(heading('次要分析与多重检验','Secondary comparisons and multiplicity'),
     (!m&&d.k>2?t('为进行预设二分类比较，将 C2 至 C'+d.k+' 合并记为 C2+。','For the binary contrast, we pooled C2 through C'+d.k+' as C2+. '):'')+
-    t('以'+a+'为参照，比较'+b+'的表达与免疫特征。','We compared '+b+' with '+a+' as the reference group. ')+
+    t('以 '+a+' 为参照，比较 '+b+' 的表达与免疫特征。','We compared '+b+' with '+a+' as the reference group. ')+
     (de?t('差异分析使用 '+d.assay+'，阈值为 |log₂FC| ≥ 1 且 BH 校正 P < 0.05。','Differential expression used '+d.assay+' with |log₂FC| ≥ 1 and BH-adjusted P < 0.05. '):'')+
     (d.terms.length?t('以实际检验基因为背景，对差异基因做 GO 生物过程和 KEGG 单侧超几何检验。','We tested GO biological processes and KEGG pathways by one-sided hypergeometric tests against the genes tested for differential expression. '):'')+
-    (d.gsea?t('Hallmark GSEA 以带方向的 −log₁₀ P 排序，每个集合大小随机抽样 999 次。','Hallmark GSEA ranked genes by signed −log₁₀ P and used 999 random sets per set size. '):'')+
+    (d.gsea?t('Hallmark GSEA 按带方向的 −log₁₀ P 排序，纳入 15–500 个基因的集合。各集合大小随机抽样 999 次，正负富集分别标准化。','Hallmark GSEA ranked genes by signed −log₁₀ P and tested sets of 15–500 genes using 999 size-matched random gene sets and sign-specific normalization. '):'')+
     (d.gsva?t('GSVA 使用经验累积分布函数，纳入匹配 10–500 个基因的 Hallmark 集合。','GSVA used empirical cumulative distributions for Hallmark sets with 10–500 mapped genes.'):''),
-    (d.immune.length?t('将表达数据还原至线性尺度后，用 '+d.lmGenes+' 个 LM22 标志基因和 ν 支持向量回归估计免疫相对组成。','We estimated relative immune composition by a CIBERSORT-style ν-support vector regression on '+d.lmGenes+' LM22 markers at linear scale. '):'')+
+    (d.immune.length?t('在原始线性尺度上对同一基因的特征取平均，使用 '+d.lmGenes+' 个 LM22 标志基因，按 CIBERSORT 思路拟合线性 ν 支持向量回归（ν = 0.25、0.50、0.75）。负权重置零并归一化，选择均方根误差最小者。该步骤未额外进行分位数标准化或反卷积置换检验。','We estimated relative immune composition by a CIBERSORT-style ν-support vector regression on '+d.lmGenes+' LM22 markers after averaging features on the linear scale. We fitted linear models at ν = 0.25, 0.50 and 0.75, clipped negative weights, normalized to unit sum and retained the lowest root mean squared error. This step omitted additional quantile normalization and deconvolution permutation testing. '):'')+
     (d.mcp?t('MCP-counter 标志基因取平均表达。','We averaged MCP-counter marker expression. '):'')+
     (d.plots.estimate?t('ESTIMATE 通过样本内加权排序计算免疫及基质评分。','ESTIMATE used within-sample weighted ranks for immune and stromal signatures. '):'')+
     (d.plots['immune-xCell']?t('按 xCell 参考集计算富集，经过平台校准和非负溢出补偿。','We calibrated xCell reference enrichment by assay and applied nonnegative spillover compensation. '):'')+
     t('免疫评分、检查点与 GSVA 使用双侧 Wilcoxon 秩和检验。分别在基因、模块、每个通路库和各免疫方法内采用 Benjamini–Hochberg（BH）校正。','We used two-sided Wilcoxon rank-sum tests for immune scores, checkpoints and GSVA. Benjamini–Hochberg (BH) adjustment was separate for genes, modules, each pathway library and each immune assay.')+
     (d.response?t('有免疫治疗记录者按组比较客观应答率，采用双侧 Fisher 精确检验。',' We compared recorded objective responses by two-sided Fisher exact test.'):''),
+    sens?t('为检验样本构成的影响，选择两侧均有至少 5 份标本且总数最大的输入组。保留全队列的表达簇标签及样本评分，在该组内重新拟合可用的差异表达模型，并对可用的 LM22、Hallmark GSVA 与检查点表达分别重复秩和检验。各类检验在子集内重新进行 BH 校正。该比较与主分析共享样本。',
+      'To assess sensitivity to sample composition, we used the largest input group with at least five specimens on each side. We held the original cluster assignments and per-sample scores fixed, repeated the available expression and rank tests within this group and reapplied BH correction separately for genes, LM22 fractions, Hallmark GSVA scores and checkpoint transcripts. This subset overlaps the primary analysis.'):'',
     heading('软件和复现','Software and reproducibility'),
-    [de?.runtime,d.versions,t('聚类随机种子 2026','Clustering seed 2026'),m&&t('建模种子 ','Model seed ')+m.seed,releaseQuery.slice(3)].filter(Boolean).join(' · '));
+    [de?.runtime,d.versions,d.k&&t('聚类随机种子 2026','Clustering seed 2026'),
+      (d.gsea||d.gsva)&&libraries.hallmark[0],d.gsea&&'GSEA seed 2026',
+      d.terms.some(x=>x.library==='GO BP')&&libraries.bp[0],d.terms.some(x=>x.library==='KEGG')&&libraries.kegg[0],
+      m&&t('建模种子 ','Model seed ')+m.seed,releaseQuery.slice(3)].filter(Boolean).join(' · '));
   section(t('方法','Methods'),...methods);
 
   const results=[];
   if(d.k){
-    const metric=d.pac.find(x=>x.k===d.k);
     const sizes=Array.from({length:d.k},(_,i)=>'C'+(i+1)+' (n = '+d.cluster.filter(k=>k===i+1).length+')');
-    results.push(heading('衰老相关表达的异质性','Heterogeneity of senescence-related expression'),
-      subtype+t('，分别为 ',': ')+join(sizes)+t('。平均轮廓系数为 '+n(metric.silhouette)+'，PAC 为 '+n(metric.pac)+'。分型反映了样本间衰老相关转录模式的相似程度','.'+' The mean silhouette was '+n(metric.silhouette)+' and PAC was '+n(metric.pac)+'. The partition summarizes how closely the samples resembled each other across senescence-related transcripts')+cite('consensus')+t('。','.'));
+    results.push(heading('表达聚类与样本来源','Expression clusters and sample composition'),
+      subtype+t('，分别为 ', ' comprising ')+join(sizes)+
+      t('。按共识距离计算的平均轮廓系数为 '+n(metric.silhouette)+'，PAC 为 '+n(metric.pac)+'。按标准化表达谱欧氏距离计算，轮廓系数为 '+n(metric.expression),
+        '. The mean silhouette was '+n(metric.silhouette)+' on consensus distances (PAC '+n(metric.pac)+') and '+n(metric.expression)+' on Euclidean distances in standardized expression space')+cite('consensus')+t('。','.'));
+    if(strata.length){
+      const distribution=strata.map(x=>label(x.label)+' ('+x.total+')').join(t('、',', '));
+      results.push(t('标本来源包括'+distribution+'。','The cohort comprised '+distribution+'. ')+
+        example+(!m&&d.k===2?t('各簇样本构成见表 1。',' Table 1 gives counts and within-cluster percentages.'):''));
+    }
   }
-  if(lead)results.push(t('共识别 '+d.modules.length+' 个共表达模块。与 '+cls+' 相对 C1 关联最强的是 '+lead.name+'（r = '+n(lead.r)+'，'+bh(lead.q)+'）。该模块的 '+lead.size+' 个基因中有 '+d.shared.length+' 个属于 CellAge',
-    'We identified '+d.modules.length+' co-expression modules. '+lead.name+' had the largest absolute correlation with '+cls+' versus C1 (r = '+n(lead.r)+', '+bh(lead.q)+'). Of its '+lead.size+' genes, '+d.shared.length+' were in CellAge')+cite('modules')+
-    t('。这一交集描述了衰老基因参与共表达的范围，入模基因另由训练折决定。','. The overlap describes co-expression within the senescence panel. Feature selection took place separately in training folds.'));
+  if(lead)results.push(heading('共表达模块与表达簇的关联','Co-expression modules associated with cluster membership'),
+    t('在 '+d.modules.length+' 个共表达模块中，'+lead.name+' 与 '+cls+' 相对 C1 的分组指标相关系数绝对值最大（r = '+n(lead.r)+'，'+bh(lead.q)+'）。该模块的 '+lead.size+' 个基因中有 '+d.shared.length+' 个属于 CellAge',
+      'Among '+d.modules.length+' co-expression modules, '+lead.name+' showed the largest absolute correlation with '+cls+' versus C1 (r = '+n(lead.r)+', '+bh(lead.q)+'). Of its '+lead.size+' genes, '+d.shared.length+' belonged to CellAge')+cite('modules')+t('。','.')+
+    (m?t('生存模型的特征由各训练折单独筛选。',' Survival features were selected separately within each training fold.'):''));
   if(m){
     const choices=m.candidates.filter(c=>c.selected).map(c=>c.name+' ('+c.selected+'/'+m.outer+')');
     results.push(heading('生存预测与风险分层','Survival prediction and risk stratification'),
@@ -324,17 +408,22 @@ function senManuscript(d,figures,zh){
       conclusion);
   }
   if(de){
-    results.push(heading(m?'风险相关的转录程序':'亚型相关的转录程序','Transcriptional programs across '+risk),
+    results.push(heading(m?'风险相关的转录程序':'表达簇之间的转录差异','Transcriptional programs across '+risk),
       t('在 '+de.rows.length+' 个受检基因中，'+b+'相对'+a+'有 '+de.up+' 个表达较高、'+de.down+' 个表达较低','Of '+de.rows.length+' tested genes, '+de.up+' showed higher and '+de.down+' lower expression in '+b+' compared with '+a)+cite('volcano')+t('。','. ')+
+      (!m&&de.up+de.down?t('这 '+(de.up+de.down)+' 个基因中有 '+de.overlap+' 个也参与了聚类。','Of these '+(de.up+de.down)+' genes, '+de.overlap+' also contributed to the clustering itself. '):'')+
       (d.oraSkipped?t('差异基因或受检背景不足，省略过度富集检验。','We omitted overrepresentation tests because the hit list or measured background was insufficient.'):
         [...new Set(d.terms.map(x=>x.library))].map(library=>{
           const terms=d.terms.filter(x=>x.library===library),passed=hits(terms);
+          const first=passed[0];
           return t(library+' 中 '+passed.length+'/'+terms.length+' 项通过校正',passed.length+' of '+terms.length+' '+library+' terms passed correction')+
-            (passed.length?t('，其中包括 ', ', including ')+passed[0].name+' ('+bh(passed[0].q)+')':'')+t('。','. ');
+            (first?t('，其中包括 ', ', including ')+first.name+' ('+bh(first.q)+')'+
+              t('，其中 '+first.up+' 个重叠基因在'+b+'表达较高、'+first.down+' 个较低',
+                ' with '+first.up+' overlapping genes higher and '+first.down+' lower in '+b):'')+t('。','. ');
         }).join('')));
     if(d.gsea||d.gsva)results.push([d.gsea?t('Hallmark GSEA 中有 '+hits(d.gsea).length+'/'+d.gsea.length+' 个基因集达到显著性标准。',hits(d.gsea).length+' of '+d.gsea.length+' Hallmark sets met the GSEA criterion.'):'',
       topSet?t(topSet.name+' 的信号偏向'+(topSet.nes>0?b:a)+'（NES = '+n(topSet.nes)+'，'+bh(topSet.q)+'）。',topSet.name+' was enriched toward '+(topSet.nes>0?b:a)+' (NES = '+n(topSet.nes)+', '+bh(topSet.q)+').'):'',
-      d.gsva?t('GSVA 在 '+hits(d.gsva).length+'/'+d.gsva.length+' 个通路中检出组间差异','GSVA detected group differences in '+hits(d.gsva).length+' of '+d.gsva.length+' pathways')+cite('gsva')+t('。','.'):'' ].filter(Boolean).join(t('',' ')));
+      d.gsva?t('GSVA 在 '+hits(d.gsva).length+'/'+d.gsva.length+' 个通路中检出组间差异','GSVA detected group differences in '+hits(d.gsva).length+' of '+d.gsva.length+' pathways'):''
+    ].filter(Boolean).join(t('',' ')).replace(/[.。]$/,'')+(cite('gsva')||cite('gsea'))+t('。','.'));
   }
   if(d.immune.length||d.markers.length||d.response){
     results.push(heading('免疫组成与检查点','Immune composition and checkpoints'));
@@ -345,10 +434,35 @@ function senManuscript(d,figures,zh){
   }
   if(d.mcpStats||d.xcell||d.combined){
     const comparisons=[['MCP-counter',d.mcpStats],['xCell',d.xcell]].filter(([,x])=>x);
-    results.push(comparisons.map(([label,x])=>t(label+' 的 '+x.passed+'/'+x.tested+' 项评分达到校正阈值。',x.passed+' of '+x.tested+' '+label+' scores met the adjusted threshold. ')).join('')+
-      (d.combined?t(a+'和'+b+'的平均 ESTIMATE 综合评分分别为 ','Mean composite ESTIMATE scores in '+a+' and '+b+' were ')+
+    results.push(comparisons.map(([name,x])=>t(name+' 的 '+x.passed+'/'+x.tested+' 项评分达到校正阈值。',x.passed+' of '+x.tested+' '+name+' scores met the adjusted threshold. ')+
+      (x.composite?t('后者包括 '+(x.tested-x.composite)+' 项细胞特征和 '+x.composite+' 项综合评分。','The xCell family comprised '+(x.tested-x.composite)+' cell signatures and '+x.composite+' composite scores. '):'')).join('').trimEnd().replace(/[.。]$/,'')+
+      (d.combined?t('。'+a+'和'+b+'的平均 ESTIMATE 综合评分分别为 ','. Mean composite ESTIMATE scores in '+a+' and '+b+' were ')+
         d.combined.low.toFixed(1)+t(' 和 ',' and ')+d.combined.high.toFixed(1)+' ('+bh(d.combined.q)+')':'')+
       (cite('estimate')||cite('mcp')||cite('xcell'))+t('。','.'));
+  }
+  const subsetPathway=withinGSVA?.find(x=>x.name===topSet?.name);
+  const subsetCell=withinImmune?.find(x=>x.name===topImmune?.name);
+  if(sens){
+    const subset=sens.de;
+    results.push(heading('同一输入组内的敏感性分析','Sensitivity to specimen composition'),
+      t('限定为'+label(sens.label)+'后，原 '+a+' 和 '+b+' 分别有 '+sens.arms[0]+' 和 '+sens.arms[1]+' 份标本。',
+        'Restricting the comparison to “'+sens.label+'” left '+sens.arms[0]+' specimens in '+a+' and '+sens.arms[1]+' in '+b+'. ')+
+      (subset?t('重新拟合后，'+subset.tested+' 个受检基因中 '+subset.hits+' 个达到差异表达阈值。',
+        'Refitting the expression model identified '+subset.hits+' of '+subset.tested+' genes at the same thresholds. '):'')+
+      (subset?.comparable?t('主分析中可复核的 '+subset.comparable+' 个差异基因中，'+subset.consistent+' 个仍达标且方向一致（'+(100*subset.consistent/subset.comparable).toFixed(1)+'%）。',
+        'Of the '+subset.comparable+' full-cohort differences that could be retested, '+subset.consistent+' ('+(100*subset.consistent/subset.comparable).toFixed(1)+'%) retained both their direction and threshold status.'):''));
+    if(withinGSVA)results.push(t('在 '+withinGSVA.length+' 项 Hallmark GSVA 组间比较中，'+hits(withinGSVA).length+' 项通过 BH 校正。','Of '+withinGSVA.length+' Hallmark GSVA comparisons, '+hits(withinGSVA).length+' passed BH correction. ')+
+      (subsetPathway?t(subsetPathway.name+' 的组间评分均值差为 '+n(subsetPathway.delta)+'（'+b+' 减 '+a+'，'+bh(subsetPathway.q)+'）。',
+        'For '+subsetPathway.name+', the mean score difference ('+b+' minus '+a+') was '+n(subsetPathway.delta)+' ('+bh(subsetPathway.q)+').'):''));
+    if(withinImmune)results.push(t('LM22 组间比较有 '+hits(withinImmune).length+'/'+withinImmune.length+' 项达到校正阈值。',
+      'For LM22, '+hits(withinImmune).length+' of '+withinImmune.length+' comparisons met the adjusted threshold. ')+
+      (subsetCell?t(subsetCell.name+' 的平均相对比例在 '+a+' 和 '+b+' 中分别为 '+(100*subsetCell.reference).toFixed(2)+'% 和 '+(100*subsetCell.comparison).toFixed(2)+'%（'+bh(subsetCell.q)+'）。',
+        'For '+subsetCell.name+', the estimated fractions averaged '+(100*subsetCell.reference).toFixed(2)+'% in '+a+' and '+(100*subsetCell.comparison).toFixed(2)+'% in '+b+' ('+bh(subsetCell.q)+').'):''));
+    if(withinMarkers){
+      const markers=hits(withinMarkers);
+      results.push(t('检查点相关基因中 '+markers.length+'/'+withinMarkers.length+' 个达到校正阈值','Among checkpoint transcripts, '+markers.length+' of '+withinMarkers.length+' met the threshold')+
+        (markers.length?t('，包括 ', ', including ')+join(markers.map(x=>x.name+' (Δlog₂ = '+n(x.delta)+', '+bh(x.q)+')')):'')+t('。','.'));
+    }
   }
   if(m){
     results.push(heading('风险组的临床特征','Clinical characteristics across risk groups'),
@@ -370,31 +484,58 @@ function senManuscript(d,figures,zh){
   if(m){
     const table=senCohortTable(d,zh);
     section(t('表 1　折外风险组的队列特征','Table 1. Cohort characteristics by out-of-fold risk'),{table});
+  }else if(d.k===2&&strata.length){
+    const table=[[t('输入组别','Input group'),'C1 (n = '+d.counts[0]+')','C2 (n = '+d.counts[1]+')',t('总计','Total')],
+      ...strata.map(x=>[label(x.label),...x.arms.map((v,i)=>v+' ('+(100*v/d.counts[i]).toFixed(1)+'%)'),String(x.total)])];
+    section(t('表 1　各表达簇的标本构成（列百分比）','Table 1. Specimen counts and column percentages by cluster'),{table});
   }
   const refit=m?.candidates.find(x=>x.name===m.model);
-  const direction=topSet?.nes>0?b:a;
-  const concordant=topSet&&hits(d.gsva).some(x=>x.name===topSet.name&&x.effect*topSet.nes>0);
+  const concordant=hits(d.gsea).filter(set=>hits(d.gsva).some(x=>x.name===set.name&&x.effect*set.nes>0));
+  const attenuated=withinImmune&&hits(withinImmune).length<hits(d.immune).length;
+  const pathwayRetained=subsetPathway?.q<.05&&subsetPathway.delta*topSet.nes>0;
+  const separation=metric&&Number.isFinite(metric.expression)&&metric.expression<metric.silhouette;
+  const pathwayConclusion=pathwayRetained?t(
+    '在'+label(sens.label)+'中，'+topSet.name+' 的 GSVA 评分以 '+(topSet.nes>0?b:a)+' 较高，方向与全队列 GSEA 一致。',
+    'Within “'+sens.label+'”, '+topSet.name+' GSVA scores were higher in '+(topSet.nes>0?b:a)+', consistent with the direction of full-cohort enrichment.'):
+    topSet?t('全队列中 '+topSet.name+' 富集于 '+(topSet.nes>0?b:a)+'。',topSet.name+' was enriched toward '+(topSet.nes>0?b:a)+' in the full cohort.'):'';
+  const compositionDiscussion=mainLabel?t(
+    '两个比较组中，'+label(mainLabel.label)+'所占比例相差 '+(100*strongestGap.gap).toFixed(1)+' 个百分点。转录差异可能部分来自标本构成差异。仅凭这些结果无法将表达簇解释为疾病内在亚型。',
+    'The proportion of samples labeled “'+mainLabel.label+'” differed by '+(100*strongestGap.gap).toFixed(1)+' percentage points between the two comparison groups. Differences in sample composition could therefore contribute to the transcriptional contrast. The clusters cannot be interpreted as intrinsic disease subtypes on this evidence alone.'):'';
   section(t('讨论','Discussion'),
     m?t('本研究将“转录状态是否相似”和“这些状态能否预测随访结局”分开检验。前者基于全部样本的表达相似性，后者以患者为验证单位。'+(clinical?'临床变量提供了衡量基因表达增量信息的参照。联合模型与临床模型的差异需要结合样本量和事件数解释。':'本队列缺少完整的可用临床协变量，因而无法评估基因评分带来的额外信息。'),
       'The analysis separated transcriptional similarity from the ability to rank survival outcomes. Clusters summarize expression in the whole cohort, whereas the survival comparison holds out individual patients. '+(clinical?'The clinical model provided a benchmark for assessing the extra information in expression. The difference between the combined and clinical models must be interpreted in relation to the number of events.':'The lack of complete clinical predictors prevented assessment of incremental information.')):
-      t('在缺少完整随访时，基因表达的共变模式有助于描述同一研究中的分子异质性。未来可将这些分型与纵向记录对齐，检验各亚型的自然病程。','With limited outcome data, patterns of co-expression help describe heterogeneity within the cohort. Linking these subtypes to longitudinal records would allow a study of their natural history.'),
+      compositionDiscussion||t('表达谱聚类在本批标本中概括了衰老相关转录本的共同变化。需要结合独立的标本来源信息评估分组构成的影响。',
+        'Clustering summarizes the joint variation of senescence-related transcripts. Additional specimen annotations would help assess how sampling influenced the partition.'),
+    separation?t('在共识距离下，轮廓系数高于表达空间中的数值。重采样时倾向于同簇的标本，在原始标准化表达空间中仍可彼此接近或与其他簇重叠。',
+      'The silhouette was higher for consensus distances than for expression distances. Repeated assignment to the same cluster can coexist with considerable overlap between expression profiles.'):'',
     refit?t('全队列重拟合所用的 '+refit.name+' 在 '+m.outer+' 个外层训练集中入选 '+refit.selected+' 次。',
       'The full-cohort algorithm, '+refit.name+', was selected in '+refit.selected+' of '+m.outer+' outer training sets.')+
       (Number.isFinite(refit.cIndex)?t('固定这一组合时的折外 C 指数为 '+n(refit.cIndex)+'。该指标仅用于描述单个组合的表现。',
         ' Holding this specification fixed gave a descriptive out-of-fold C index of '+n(refit.cIndex)+'.'):
         t('该组合未能在所有外层折完成预测，故省略其单独的汇总 C 指数。',' Incomplete outer predictions precluded a pooled C estimate for that specification.')):'',
-    topSet?t(topSet.name+' 在'+direction+'富集，提示该组的转录差异涉及协调变化的基因集合。'+(concordant?'按样本计算的通路活性也指向相同方向，两种汇总方式对这一信号的描述一致。':''),topSet.name+' enrichment in '+direction+' points to a coordinated shift in the genes that define this program. '+(concordant?'Per-sample pathway scores shifted in the same direction, showing agreement between two summaries of the expression data.':'')):'',
-    topImmune?t(topImmune.name+' 的相对比例随分组而变。由于各类比例总和固定，同一现象既可能来自该类细胞本身的变化，也可能来自其他细胞的扩增或减少。可在独立样本中通过组织定位和细胞计数区分这些解释。','The estimated relative contribution of '+topImmune.name+' varied across groups. Because the fractions sum to one, changes in other cell populations could also produce this pattern. Tissue localization and cell counts in independent samples could distinguish these explanations.'):'',
+    concordant.length?t('在全队列中，'+concordant.length+' 项 Hallmark 基因集同时通过 GSEA 与 GSVA 的校正阈值且方向一致，包括 '+join(concordant.slice(0,3).map(x=>x.name))+'。两种分析使用同一表达矩阵，反映同一信号在基因排序与样本评分中的表现。',
+      'In the full cohort, GSEA and GSVA agreed in direction and met their respective thresholds for '+concordant.length+' Hallmark sets, including '+join(concordant.slice(0,3).map(x=>x.name))+'. These results link the gene-level ranking to per-sample scores derived from the same measurements.'):'',
+    d.terms.some(x=>x.library==='KEGG'&&x.q<.05)?t('KEGG 通路名称反映数据库对重叠基因的归类，不能据此诊断感染或其他疾病。',
+      'KEGG terms describe shared gene annotations. A disease name in this analysis provides no diagnostic evidence for that condition.'):'',
+    attenuated?t('限定输入组别后，达到阈值的 LM22 项目减少。标本构成发生变化、样本量下降以及组间效应变化都可能影响检验结果。各类细胞的相对比例之和固定，判定绝对数量变化还需组织学计数。',
+      'Fewer LM22 comparisons met the threshold in the restricted analysis. The change could reflect different specimen composition, smaller sample size or a change in effect size. The fractions sum to one, so absolute changes in cell abundance require direct measurement.'):
+      topImmune?t('LM22 各类细胞的相对比例之和固定，'+topImmune.name+' 的相对比例变化也可能由其他细胞的变化引起。','Because LM22 fractions sum to one, changes in other cell populations can affect the estimated share of '+topImmune.name+'.'):'',
     heading('局限性','Limitations'),
-    t('分型、共表达、通路和免疫估计均来自同一表达矩阵，组间检验具有探索性质。整体组织的信号可受细胞组成影响，衰老相关转录本丰度无法直接量化衰老细胞数。','Subtypes, modules, pathways and immune estimates share an expression matrix. Group contrasts are exploratory and cell composition may influence them. Transcript levels alone cannot quantify the number of senescent cells.')+
+    t('表达簇、共表达模块和组间检验使用了同一批表达数据。BH 校正仅处理各检验家族内的多重比较，无法消除先聚类再检验带来的选择偏差。衰老相关转录本丰度不能直接量化衰老细胞数。',
+      'The same expression profiles informed clustering, network construction and testing. BH adjustment addresses multiplicity within each family but leaves selection from data-derived grouping uncorrected. The contrasts are descriptive. Transcript levels alone cannot quantify senescent cells.')+
+      (sens?t('子集沿用全队列簇标签，仍需在独立样本中重新聚类并检验。',' The restricted analysis reused full-cohort labels. Independent specimens would be needed to assess whether the partition recurs.'):'')+
+      (d.retainedWithId<d.n?t('未标识的重复取样可能使统计不确定性被低估。',' Unidentified repeat sampling could lead to underestimated uncertainty.'):'')+
       (m?t('单队列内部交叉验证无法替代独立人群验证。折外风险组共享训练信息，对数秩检验仅用于描述。',' Internal cross-validation leaves transportability to independent populations untested. Overlapping training sets make the log-rank comparison descriptive.'):'')+
       (d.response?t('免疫治疗应答的观察性比较仍受治疗选择和临床混杂影响。',' Observational response comparisons remain subject to treatment selection and clinical confounding.'):t('缺少充分的免疫治疗结局，因而无法判断治疗获益。',' The available data did not support an assessment of benefit from checkpoint blockade.')),
     m?.warnings.length?t('模型诊断见随附的参数记录。','Model diagnostics: '+m.warnings.join(' ')):'',
     d.unavailable.length?t('未取得有效结果的分析为 ','Unavailable analyses included ')+join(d.unavailable)+t('。','. '):'');
-  section(t('结论','Conclusion'),conclusion+
-    (lead?t(lead.name+' 与衰老相关亚型的相关系数为 '+n(lead.r)+'。',' '+lead.name+' correlated with the expression subtype at r = '+n(lead.r)+'.'):'')+
-    (topSet?t('可优先在独立样本中检验 '+topSet.name+' 信号与细胞组成的关系。',' The relationship between '+topSet.name+' and cell composition merits testing in independent samples.'):''));
-  section(t('数据与代码','Data and code availability'),state.geoTitle||'',/^GSE\d+$/.test(d.source)?geoUrl(d.source):d.source,
+  const immuneConclusion=attenuated?t(
+    '限定为'+label(sens.label)+'后，达到 BH 校正 P < 0.05 的 LM22 细胞类型由 '+hits(d.immune).length+' 类减少至 '+hits(withinImmune).length+' 类，免疫组成差异对分析样本的选择较敏感。',
+    'Restriction to “'+sens.label+'” reduced the number of LM22 comparisons meeting BH-adjusted P < 0.05 from '+hits(d.immune).length+' to '+hits(withinImmune).length+', suggesting sensitivity to specimen selection.'):'';
+  section(t('结论','Conclusion'),[conclusion,pathwayConclusion,immuneConclusion,
+    !topSet&&lead?t(lead.name+' 与表达簇的相关系数为 '+n(lead.r)+'。',lead.name+' correlated with cluster membership at r = '+n(lead.r)+'.'):''
+  ].filter(Boolean).join(t('',' ')));
+  section(t('数据与代码','Data and code availability'),d.geoTitle||'',/^GSE\d+$/.test(d.source)?geoUrl(d.source):d.source,
     'CellAge · '+d.panel.version+' · '+d.panel.attribution+' · '+d.panel.license+' · '+d.panel.url+' · '+d.panel.licenseUrl,
     'https://github.com/BOBOgdpu/bioinfo-workbench/tree/pages-v63');
   section(t('图注','Figure legends'),...figures.map((f,i)=>t('图 '+(i+1)+'。'+f.zh,'Figure '+(i+1)+'. '+f.en)));
@@ -402,13 +543,18 @@ function senManuscript(d,figures,zh){
     'Avelar RA, Ortega JG, Tacutu R, et al. A multidimensional systems biology analysis of cellular senescence in aging and disease. Genome Biol. 2020;21:91. doi:10.1186/s13059-020-01990-9.',
     ...[/^GSE/.test(d.source)&&'geo','consensus',d.networkReady&&'wgcna',d.networkReady&&'dynamicTree',m&&'cox',m&&'prediction',de&&'limma',d.assay==='voom'&&'voom','bh',d.terms.length&&'go',d.terms.length&&'kegg',d.gsea&&'gsea',d.gsva&&'gsva',d.immune.length&&'cibersort',d.mcp&&'immune',d.plots.estimate&&'estimate',d.plots['immune-xCell']&&'xcell'].map(key=>papers[key]).filter(Boolean)];
   const references={};
+  if(d.study?.reference){
+    const position=refs.indexOf(papers.geo)+1;
+    refs.splice(position||2,0,d.study.reference);
+    references.sourcePaper=refs.indexOf(d.study.reference)+1;
+  }
   for(const [key,value] of Object.entries(papers)){
     const pos=refs.indexOf(value);
     if(pos>=0)references[key]=pos+1;
   }
   // Numbers follow the actual methods retained in this run.
   const matchers=[
-    [selection,['geo']],
+    [sourceInfo||selection,['geo','sourcePaper']],
     [cluster,['consensus']],
     [network,['wgcna','dynamicTree']],
     [survival,['cox','prediction']],

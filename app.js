@@ -205,7 +205,7 @@ function setData(matrix,samples,source,annotation=null,metadata=[]) {
   resetResults();
   $('confirmGroups').checked=false;
   attachClinicalFields(samples,metadata);
-  Object.assign(state,{matrix,samples,source,annotation,metadata,gdcEligible:null,geoCounts:false,geoImport:null,geoTechnology:'unknown',tcga:false,bundledTcga:false,bundledGeo:false,geoFiles:[],geoTitle:'',organism:source==='GSE15605'?'Homo sapiens':''});
+  Object.assign(state,{matrix,samples,source,annotation,metadata,gdcEligible:null,geoCounts:false,geoImport:null,geoTechnology:'unknown',tcga:false,bundledTcga:false,bundledGeo:false,bundledStudy:null,geoFiles:[],geoTitle:'',organism:source==='GSE15605'?'Homo sapiens':''});
   const publicId=/^(?:GSE\d+|TCGA-[A-Z0-9]+)$/i.test(source);
   $('exportFolderLabel').hidden=publicId;
   $('exportFolder').placeholder=safeFolderName(source.replace(/\.(?:tsv|txt|csv)(?:\.gz)?$/i,''))||'Transcriptome';
@@ -259,6 +259,16 @@ async function demo() {
   ]);
   setData(parseMatrix(raw),samples,'GSE15605',annotation);
   state.bundledGeo=true;
+  // Provenance of this bundled Series Matrix. Never infer patient IDs from title suffixes.
+  state.bundledStudy={
+    platform:'Affymetrix Human Genome U133 Plus 2.0 (GPL570)',
+    labelsZh:{'Normal skin':'正常皮肤','Primary melanoma':'原发性黑色素瘤','Melanoma metastasis':'黑色素瘤转移灶'},
+    reference:'Raskin L, Fullen DR, Giordano TJ, et al. Transcriptome profiling identifies HMGA2 as a biomarker of melanoma progression and prognosis. J Invest Dermatol. 2013;133:2585–2592. doi:10.1038/jid.2013.197.',
+    description:{
+      en:'The original study collected primary melanomas, metastases and normal skin, including adjacent samples. The investigators reported follow-up for primary melanomas. The deposited expression matrix contains quantile-normalized, log₂-transformed signals after probe filtering.',
+      zh:'原研究采集了原发性黑色素瘤、转移灶和正常皮肤，部分正常皮肤取自病灶邻近部位。原研究报告了原发瘤随访结果。公开表达矩阵已进行分位数标准化、log₂ 转换和探针过滤。'
+    }
+  };
   message('geoStatus',lng('GSE15605 已导入。请核对分组与比较方向。','GSE15605 loaded. Confirm groups and contrast direction.'));
 }
 $('demo').onclick=()=>action('demo','geoStatus',demo);

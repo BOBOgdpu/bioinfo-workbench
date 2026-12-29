@@ -435,7 +435,7 @@ export async function planCox(tsv,timePoint,minHubs=2){
   }finally{await r.evalRVoid(`unlink(file.path("/tmp", c(${names.map(n=>JSON.stringify(n)).join(',')})))`);}
 }
 
-export async function planConsensus(tsv,repeats=100,maxGroups=6,algorithm='hc') {
+export async function planConsensus(tsv,repeats=100,maxGroups=6,algorithm='hc',checkExpression=false) {
   if(!['km','hc'].includes(algorithm))throw Error('Invalid consensus clustering algorithm.');
   if(!Number.isInteger(repeats)||repeats<50||repeats>1000||!Number.isInteger(maxGroups)||maxGroups<2||maxGroups>9)throw Error('Invalid consensus parameters.');
   const r=await ready();
@@ -464,6 +464,15 @@ export async function planConsensus(tsv,repeats=100,maxGroups=6,algorithm='hc') 
       if(!nrow(eligible))stop("No candidate clustering had at least three members per subtype")
       k <- eligible$k[order(-eligible$silhouette,eligible$PAC,eligible$k)[1]]
       g <- result[[k]]$consensusClass
+      # This independent distance metric describes separation, not the criterion for selecting K.
+      if (${checkExpression?'TRUE':'FALSE'}) {
+        expression_dist <- stats::dist(t(x))
+        stats$expression_silhouette <- vapply(ks, function(candidate) {
+          ids <- result[[candidate]]$consensusClass
+          if (length(unique(ids)) != candidate || min(table(ids)) < 3L) return(NA_real_)
+          mean(cluster::silhouette(ids, expression_dist)[,3])
+        }, numeric(1))
+      }
       writeLines(apply(result[[k]]$consensusMatrix,1L,function(x)paste(round(x,6),collapse="\\t")),"/tmp/plan-consensus-matrix.tsv")
       writeLines(as.character(result[[k]]$consensusTree$order),"/tmp/plan-consensus-order.tsv")
       delta <- apply(x,1,function(y)diff(range(tapply(y,g,mean))))

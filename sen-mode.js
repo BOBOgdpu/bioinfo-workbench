@@ -4,7 +4,7 @@ const senProtocol={
   stars:0,name:['细胞衰老 + ML 预后','Senescence + ML survival'],
   steps:[
     ['随访与基因覆盖','Follow-up and gene coverage','CellAge · OS'],
-    ['共识分型','Consensus subtyping','ConsensusClusterPlus · PAC · silhouette'],
+    ['共识聚类与样本来源','Consensus clusters and sample composition','ConsensusClusterPlus · PAC · silhouette'],
     ['共表达网络','Co-expression modules','Signed TOM · dynamicTreeCut'],
     ['117 种预后模型组合','117 survival specifications','Nested CV · Harrell C'],
     ['风险分层与临床增益','Risk and clinical comparison','KM · AUC(t) · Brier · DCA'],
@@ -56,5 +56,5 @@ function drawSenOptions(selected,busy){
   options('senUnit',[['auto',lng('自动识别 · 自定义表默认月','Auto · TSV defaults to months')],['days',lng('天','Days')],['months',lng('月','Months')],['years',lng('年','Years')]],$('senUnit').value||'auto');
   $('senArticle').textContent=lng('方案原文 · Xu 等 ↗','Xu et al. ↗');
   $('rpRecommendation').classList.remove('needs-data');
-  $('rpRecommendation').textContent=lng('随访不足时仅分析分型与免疫特征。只有明确记录免疫治疗结局时才比较应答率。','Insufficient follow-up yields a subtype and immune analysis. Response rates require documented immunotherapy outcomes.');
+  $('rpRecommendation').textContent=lng('随访不足时跳过预后建模，以全部可用样本进行表达聚类，核对原始分组构成，并在样本量允许时做组内敏感性分析。免疫治疗应答率仅依据实际结局计算。','With insufficient follow-up, all eligible samples enter expression clustering. We check the input groups and repeat contrasts within a group when supported. Response rates require documented immunotherapy outcomes.');
 }

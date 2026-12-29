@@ -127,24 +127,27 @@ function senFigures(d) {
   function workflow(panels) {
     const genes = n => count(n)+(n===1 ? ' gene' : ' genes');
     const extras = [];
-    if (d.terms?.length) {
-      const hits = d.terms.filter(t=>valid(t.q) && t.q<.05).length;
-      extras.push(['Functional enrichment',count(hits)+' of '+count(d.terms.length)+' terms at FDR < 0.05']);
-    }
-    if (d.immune?.length || d.markers?.length) {
-      const details = [];
-      if (d.immune?.length) details.push(count(d.immune.length)+' cell types');
-      if (d.markers?.length) details.push(count(d.markers.length)+' checkpoints');
-      extras.push(['Immune profiling',details.join('    ·    ')]);
-    }
+    const join = parts => parts.filter(Boolean).join('     ·     ');
+    const hits = (label,rows) => rows?.length
+      ? label+' '+count(rows.filter(t=>valid(t.q) && t.q<.05).length)+'/'+count(rows.length)
+      : '';
+    const ora = join(['GO BP','KEGG'].map(lib=>hits(lib,d.terms?.filter(t=>t.library===lib))));
+    const pathways = join([hits('GSEA',d.gsea),hits('GSVA',d.gsva)]);
+    if (ora || pathways) extras.push(['Pathways at BH-adjusted P < 0.05',ora,pathways && 'Hallmark    '+pathways]);
+    const cells = join([d.immune?.length && count(d.immune.length)+' LM22 cell types',
+      d.markers?.length && count(d.markers.length)+' checkpoint genes']);
+    const scores = join([d.mcpStats && 'MCP-counter',d.xcell && 'xCell',d.combined && 'ESTIMATE']);
+    if (cells || scores) extras.push(['Immune and stromal profiles',cells,scores]);
     const source = /^[\x20-\x7E]{1,70}$/.test(d.source || '') ? d.source+'    ·    ' : '';
-    const end = model || d.modules?.length ? 611 : 414;
-    panel(panels,'workflow',end+(extras.length ? 126 : 0),'研究流程','Study design',
-      '共纳入 '+count(d.n)+' 份样本，匹配 '+count(d.matched)+' 个 CellAge 基因。'+
-      (model ? '以全部匹配基因为候选变量，在嵌套交叉验证的训练折内筛选预后特征。' : '本次分析未拟合生存模型。'),
-      'The analysis included '+count(d.n)+' samples and '+count(d.matched)+' measured CellAge genes. '+
-      (model ? 'Prognostic screening used the full set of matched genes within training folds of nested cross-validation.' : 'No survival model was fitted.'),
-      source+'Bulk expression    ·    '+count(d.n)+' samples    ·    '+genes(d.total));
+    const end = model || d.modules?.length || d.de ? 611 : 414;
+    panel(panels,'workflow',end+(extras.length ? 156 : 0),'研究流程','Study design',
+      (model ? '在嵌套交叉验证的训练折内从可变 CellAge 基因中筛选预后特征。' : '基于可变 CellAge 基因进行表达聚类。')+
+        (!model && d.k>2 && d.de ? 'C2+ 表示合并 C2 至 C'+d.k+'。' : '')+
+        (ora || pathways ? '通路数字为各检验家族中 BH 校正 P < 0.05 的条目数与检验总数。' : ''),
+      (model ? 'Prognostic screening used variable CellAge genes within training folds of nested cross-validation.' : 'Consensus clustering used variable CellAge genes.')+
+        (!model && d.k>2 && d.de ? ' C2+ pools clusters C2 through C'+d.k+'.' : '')+
+        (ora || pathways ? ' Pathway counts show terms with BH-adjusted P < 0.05 over all tests within each family.' : ''),
+      source+'Bulk expression    ·    '+count(d.n)+' samples    ·    '+count(d.total)+' variable genes');
     function link(x1,y1,x2,y2,color) {
       const y = (y1+y2)/2;
       ctx.beginPath();
@@ -157,33 +160,39 @@ function senFigures(d) {
     }
     rect(center-265,132,530,82,'#EAF4F4');
     text('CellAge    ·    '+genes(d.matched),center,184,32,teal,'center',true);
-    const left = 276, right = width-left;
-    for (const [x,color,title,value] of [
-      [left,blue,'Consensus clustering',d.k ? d.k+' subtypes' : 'No subtype assigned'],
-      [right,red,'Survival modeling',model ? model.candidates.length+' models · '+model.outer+' folds' : 'Model unavailable']
-    ]) {
+    const left = 276, right = width-left, clusterX = model ? left : center;
+    const branches = [[clusterX,blue,'Consensus clustering',d.k ? d.k+' expression clusters' : 'No cluster assigned']];
+    if (model) branches.push([right,red,'Survival modeling',model.candidates.length+' models · '+model.outer+' folds']);
+    for (const [x,color,title,value] of branches) {
       link(center,214,x,279,color);
       text(title,x,327,28,color,'center',true,455);
       text(value,x,374,34,ink,'center',true,460);
     }
     if (d.modules?.length) {
-      link(left,399,left,447,blue);
-      text('Co-expression network',left,495,27,blue,'center',true);
+      const x = model || d.de ? left : center;
+      link(clusterX,399,x,447,blue);
+      text('Co-expression network',x,495,27,blue,'center',true);
       text(count(d.modules.length)+(d.modules.length===1 ? ' module' : ' modules')+(d.selected ? '    ·    '+d.selected+' selected' : ''),
-        left,535,25,ink,'center',false,465);
-      if (d.selected) text('CellAge overlap    ·    '+genes(d.shared?.length || 0),left,576,24,muted);
+        x,535,25,ink,'center',false,465);
+      if (d.selected) text('CellAge overlap    ·    '+genes(d.shared?.length || 0),x,576,24,muted);
     }
     if (model) {
       link(right,399,right,447,red);
       text('Held-out predictions',right,495,27,red,'center',true);
       text(count(model.events)+' deaths    ·    C-index '+metric(model.cIndex),right,535,25);
       text(groups,right,576,24,muted,'center',false,463);
+    } else if (d.de) {
+      const x = d.modules?.length ? right : center;
+      link(clusterX,399,x,447,red);
+      text('Expression in '+labels[1]+' vs '+labels[0],x,495,27,red,'center',true);
+      text(groups,x,535,25,ink,'center',false,465);
+      text(count(d.de.up)+' higher    ·    '+count(d.de.down)+' lower',x,576,24,muted);
     }
     if (extras.length) line(60,end+2,width-60,end+2);
-    extras.forEach(([title,detail],i)=>{
+    extras.forEach(([title,...details],i)=>{
       const slot = width/extras.length, x = slot*(i+.5);
       text(title,x,end+48,26,teal,'center',true,slot-56);
-      text(detail,x,end+91,24,ink,'center',false,slot-56);
+      details.filter(Boolean).forEach((detail,j)=>text(detail,x,end+89+j*37,24,ink,'center',false,slot-56));
     });
   }
 
@@ -203,10 +212,10 @@ function senFigures(d) {
       } else last.end++;
     }
     panel(panels,'consensus',793,'样本共识矩阵','Consensus matrix',
-      '行和列按相同的亚型顺序排列。颜色表示样本对的共聚类频率，色带表示亚型。'+
-        (stride>1 ? '大矩阵按亚型内相邻样本分块取均值，每组最多 '+stride+' 份样本。' : ''),
-      'Rows and columns follow the same sample order. The matrix shows pairwise co-clustering frequencies and the strips mark subtypes.'+
-        (stride>1 ? ' Adjacent samples within each subtype were averaged in blocks of up to '+stride+'.' : ''),
+      '行和列按相同的样本顺序排列。颜色表示样本对的共聚类频率，色带表示表达簇。'+
+        (stride>1 ? '按簇内相邻样本分块取均值，每组最多 '+stride+' 份样本。' : ''),
+      'Rows and columns follow the same sample order. The matrix shows pairwise co-clustering frequencies and the strips mark expression clusters.'+
+        (stride>1 ? ' Adjacent samples within each cluster were averaged in blocks of up to '+stride+'.' : ''),
       'k = '+d.k+'    ·    '+count(n)+' samples');
     const pos = i => size*i/n;
     const stops = ['#F4F7FA','#C9DEEC','#82B4D3','#3F80AD','#163F72'];
@@ -249,7 +258,7 @@ function senFigures(d) {
     stops.forEach((stop,i)=>gradient.addColorStop(i/4,stop));
     rect(x,214,245,23,gradient);
     for (const t of [0,.5,1]) text(unitLabel(t),x+t*245,272,22,muted);
-    text('Subtype',x,343,25,ink,'left',true);
+    text('Cluster',x,343,25,ink,'left',true);
     text('n',x+245,343,25,ink,'right',true);
     for (let i=0;i<d.k;i++) {
       const y = 390+i*Math.min(58,335/Math.max(1,d.k-1));
@@ -263,25 +272,31 @@ function senFigures(d) {
     const values = (d.pac || []).filter(r=>valid(r.pac)).sort((a,b)=>a.k-b.k);
     if (!values.length) return;
     const silhouette = values.map(r=>r.silhouette).filter(valid);
+    const expression = values.map(r=>r.expression).filter(valid);
     const selected = values.find(r=>r.k===d.k);
-    panel(panels,'pac',793,'聚类稳定性','Clustering stability',
+    panel(panels,'pac',793,'聚类稳定性与分离度','Cluster stability and separation',
       'PAC 为共识指数在 0.1 与 0.9 之间的样本对比例。'+
-        (silhouette.length ? '在各亚型至少含 3 份样本的候选方案中优先选取平均轮廓系数最高者，若并列则选 PAC 较低者。' : ''),
-      'PAC is the proportion of pairs with consensus strictly between 0.1 and 0.9. '+
-        (silhouette.length ? 'Mean silhouette was evaluated for solutions with at least three samples per subtype and maximized, breaking ties by lower PAC.' : ''),
-      'Selected k = '+d.k+(valid(selected?.silhouette) ? '    ·    Silhouette '+metric(selected.silhouette) : '')+
+        (silhouette.length ? '在每簇至少 3 份样本的方案中，以 1 减共识指数为距离，选择平均轮廓系数最高的 k，并列时优先选择 PAC 较低者。' : '')+
+        (expression.length ? '虚线为按基因标准化后用表达谱欧氏距离计算的平均轮廓系数，仅描述簇间分离度。' : ''),
+      'PAC is the proportion of pairs with consensus strictly between 0.1 and 0.9.'+
+        (silhouette.length ? ' Among solutions with at least three samples per cluster, we maximized mean silhouette based on one minus consensus and broke ties by lower PAC.' : '')+
+        (expression.length ? ' The dashed line shows mean silhouette using Euclidean distances between gene-wise standardized expression profiles, a descriptive measure of separation only.' : ''),
+      'Selected k = '+d.k+(valid(selected?.silhouette) ? '    ·    Consensus '+metric(selected.silhouette) : '')+
+        (valid(selected?.expression) ? '    ·    Expression '+metric(selected.expression) : '')+
         (selected ? '    ·    PAC '+metric(selected.pac) : ''));
     const xt = values.length===1 ? [values[0].k-1,values[0].k,values[0].k+1] : values.map(r=>r.k);
-    const yt = ticks(Math.min(0,...silhouette),Math.max(.05,...silhouette,...values.map(r=>r.pac)));
-    const {x,y} = axis(xt,yt,'Number of subtypes (k)','Score',{top:194,bottom:666});
+    const scores = [...silhouette,...expression,...values.map(r=>r.pac)];
+    const yt = ticks(Math.min(0,...scores),Math.max(.05,...scores));
+    const {x,y} = axis(xt,yt,'Number of clusters (k)','Score',{top:194,bottom:666});
     const curves = [['PAC (0.1–0.9)',red,'pac']];
-    if (silhouette.length) curves.unshift(['Mean silhouette',blue,'silhouette']);
-    legend(curves.map(([label,color])=>[label,color]),146);
-    for (const [,color,field] of curves) {
+    if (expression.length) curves.unshift(['Expression silhouette',teal,'expression',[10,6]]);
+    if (silhouette.length) curves.unshift(['Consensus silhouette',blue,'silhouette']);
+    legend(curves.map(([label,color,,dash])=>[label,color,dash]),146);
+    for (const [,color,field,dash] of curves) {
       values.forEach((r,i)=>{
         if (!valid(r[field])) return;
         const previous = values[i-1];
-        if (valid(previous?.[field])) line(x(previous.k),y(previous[field]),x(r.k),y(r[field]),color,4);
+        if (valid(previous?.[field])) line(x(previous.k),y(previous[field]),x(r.k),y(r[field]),color,4,dash);
       });
       for (const r of values) {
         if (!valid(r[field])) continue;
@@ -304,9 +319,9 @@ function senFigures(d) {
     const totals = bins.map(a=>a.reduce((s,n)=>s+n,0));
     if (totals.some(v=>!v)) return;
     panel(panels,'cdf',793,'共识指数累积分布','Pairwise consensus distribution',
-      '所选 k = '+d.k+' 时，亚型间和亚型内样本对的共识指数经验累积分布，以 0.01 为步长计算，排除对角线。',
-      'Empirical cumulative distributions at k = '+d.k+' use thresholds spaced by 0.01. Each distinct sample pair contributes once.');
-    legend([['Across subtypes',blue],['Within subtypes',red]],106);
+      '所选 k = '+d.k+' 时，簇间和簇内样本对的共识指数经验累积分布，以 0.01 为步长计算，排除对角线。',
+      'Empirical cumulative distributions within and across clusters at k = '+d.k+' use thresholds spaced by 0.01. Each distinct sample pair contributes once.');
+    legend([['Across clusters',blue],['Within clusters',red]],106);
     const {x,y} = axis(units,units,'Consensus index','Cumulative proportion',{top:165,bottom:666,xf:unitLabel,yf:unitLabel});
     bins.forEach((a,i)=>{
       const points = [];
@@ -320,15 +335,61 @@ function senFigures(d) {
     });
   }
 
+  function specimens(panels) {
+    const recorded = d.specimenLabels;
+    if (recorded?.length !== d.n) return;
+    const names = [...new Set(recorded)];
+    if (names.length<2 || names.length>6) return;
+    const totals = Array(d.k).fill(0);
+    const counts = names.map(()=>Array(d.k).fill(0));
+    recorded.forEach((name,i)=>{
+      const j = d.cluster[i]-1;
+      counts[names.indexOf(name)][j]++;
+      totals[j]++;
+    });
+    panel(panels,'specimens',793,'各表达簇的原始分组构成','Recorded groups by expression cluster',
+      '原始分组与表达簇的交叉表。数字为样本数及其占所在簇的百分比，颜色越深表示占比越高。',
+      'Each entry gives the sample count and percentage within its cluster. Darker shading indicates a larger share of the cluster.',
+      'Sample counts and percentages within each cluster');
+    const left = 361, right = 920, cell = (right-left)/d.k;
+    const step = Math.min(128,470/names.length);
+    const top = 212+(470-step*names.length)/2;
+    const totalX = 991;
+    text('Recorded group',42,top-29,25,ink,'left',true);
+    totals.forEach((_,j)=>text('C'+(j+1),left+cell*(j+.5),top-29,26,ink,'center',true));
+    text('Total',totalX,top-29,25,ink,'center',true);
+    line(38,top,1042,top);
+    names.forEach((name,i)=>{
+      const y = top+step*(i+.5);
+      const split = name.length>24 ? name.lastIndexOf(' ',Math.ceil(name.length/2)+4) : -1;
+      const lines = split>5 ? [name.slice(0,split),name.slice(split+1)] : [name];
+      lines.forEach((s,l)=>text(s,42,y+8+(l-(lines.length-1)/2)*29,24,ink,'left',false,left-62));
+      counts[i].forEach((n,j)=>{
+        const x = left+cell*j, f = n/totals[j];
+        ctx.globalAlpha = .5*f;
+        rect(x+2,top+step*i+2,cell-4,step-4,blue);
+        ctx.globalAlpha = 1;
+        text(count(n),x+cell/2,y-2,27,ink,'center',true,cell-7);
+        text((100*f).toFixed(1)+'%',x+cell/2,y+26,22,ink,'center',false,cell-7);
+      });
+      text(count(counts[i].reduce((a,b)=>a+b,0)),totalX,y+8,25,ink,'center',true,105);
+      line(38,top+step*(i+1),1042,top+step*(i+1));
+    });
+    const bottom = top+step*names.length+45;
+    text('Total',42,bottom,25,ink,'left',true);
+    totals.forEach((n,j)=>text(count(n),left+cell*(j+.5),bottom,25,ink,'center',true,cell-7));
+    text(count(d.n),totalX,bottom,25,ink,'center',true,105);
+  }
+
   function modules(panels) {
     const rows = (d.modules || []).filter(r=>valid(r.r)).sort((a,b)=>
       Number(b.name===d.selected)-Number(a.name===d.selected) || Math.abs(b.r)-Math.abs(a.r)).slice(0,12);
     if (!rows.length) return;
     const step = Math.min(83,Math.max(44,Math.floor(502/rows.length)));
     const bottom = 179+step*rows.length;
-    panel(panels,'modules',bottom+124,'共表达模块与亚型','WGCNA associations with subtype',
-      '展示按相关系数绝对值排序的前 '+rows.length+' 个模块。将 C1 编码为 0、其余亚型编码为 1，计算模块特征向量与此分组的相关系数。'+(d.selected ? '所选模块为 '+d.selected+'。' : ''),
-      'The leading '+rows.length+' modules are ranked by absolute correlation of the module eigengene with subtype (0 for C1, 1 for other subtypes).'+
+    panel(panels,'modules',bottom+124,'共表达模块与表达簇','Co-expression modules and expression clusters',
+      '展示按相关系数绝对值排序的前 '+rows.length+' 个模块。将 C1 编码为 0、其余簇编码为 1，计算模块特征向量与此分组的相关系数。FDR 表示 BH 校正 P 值。'+(d.selected ? '阴影表示所选模块。' : ''),
+      'The leading '+rows.length+' modules are ranked by absolute correlation of the module eigengene with cluster membership (0 for C1, 1 otherwise). FDR denotes the BH-adjusted P value.'+
         (d.selected ? ' The shaded row marks the selected module.' : ''),
       (d.k>2 ? 'C2+ vs C1' : 'C2 vs C1')+(d.selected ? '    ·    Selected module '+d.selected : ''));
     const x = r => 598+213*r;
@@ -636,9 +697,9 @@ function senFigures(d) {
     const contrast = d.riskLabel==='Risk' ? '高风险组减低风险组' : d.k>2 ? 'C2 至 C'+d.k+' 合并后减 C1' : 'C2 减 C1';
     const sign = labels[1]+' − '+labels[0];
     panel(panels,field,bottom+115,titleZh,titleEn,
-      titleZh+'（'+contrast+'）。按校正 P 值筛选前 '+rows.length+' 项，按均值差排列。实心点表示 FDR < 0.05。',
-      titleEn+'. The first '+rows.length+' features by adjusted P value are ordered by mean difference ('+sign+'). '+
-       (labels[1]==='C2+' ? 'C2+ combines all subtypes other than C1. ' : '')+'Filled circles mark FDR < 0.05.',
+      titleZh+'（'+contrast+'）。按 BH 校正 P 值筛选前 '+rows.length+' 项，按均值差排列。实心点表示 BH 校正 P < 0.05。',
+      titleEn+'. The first '+rows.length+' features by BH-adjusted P value are ordered by mean difference ('+sign+'). '+
+       (labels[1]==='C2+' ? 'C2+ combines all clusters other than C1. ' : '')+'Filled circles mark BH-adjusted P < 0.05.',
       groups);
     text(markers ? 'Gene' : 'Cell type',45,152,23,ink,'left',true);
     dot(545,145,8,ink);
@@ -662,10 +723,11 @@ function senFigures(d) {
   }
 
   group('研究流程','Study workflow',workflow);
-  group('衰老相关分型与共表达模块','Senescence subtypes and co-expression modules',panels=>{
+  group('衰老相关基因表达簇与共表达模块','Expression clusters and co-expression modules',panels=>{
     if (d.k>1 && d.consensus?.length) consensus(panels);
     if (d.k>1) stability(panels);
     if (d.k>1 && d.consensus?.length) distribution(panels);
+    if (d.k>1) specimens(panels);
     modules(panels);
   });
   if (model) {

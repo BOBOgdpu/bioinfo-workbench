@@ -174,8 +174,10 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
   // Select the first specimen with usable survival within each participant.
   // Retain a representative even when that participant lacks an endpoint.
   const representatives = new Map();
+  const identifiable = new Set();
   samples.forEach((sample, index) => {
     const patient = missing(patients[index]) ? sample.participant : patients[index];
+    if (!missing(patient)) identifiable.add(index);
     const id = missing(patient) ? 'sample:' + sample.id : 'patient:' + clean(patient);
     const time = endpoint.times?.[index] * months[unit];
     const event = endpoint.events?.[index];
@@ -206,6 +208,8 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
     indices, time: reason ? [] : usable.map(row => row.time),
     event: reason ? [] : usable.map(row => row.event),
     clinical, ici: responses, reason, source: source.join(', '), unit,
-    duplicates: samples.length - unique.length, invalid: unique.length - usable.length
+    duplicates: samples.length - unique.length, invalid: unique.length - usable.length,
+    identified: identifiable.size, retainedWithId: indices.filter(i => identifiable.has(i)).length,
+    usableEndpoints: usable.length, observedDeaths: deaths, endpointResolved: !!endpoint.source
   };
 }

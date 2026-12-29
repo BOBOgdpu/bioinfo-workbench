@@ -48,19 +48,22 @@ function senMatrix(d,genes){
 
 async function senCluster(d,genes,outputs){
   const {planConsensus}=await analysisEngine();
-  const result=await planConsensus(senMatrix(d,genes),100,9,'km');
+  const result=await planConsensus(senMatrix(d,genes),100,9,'km',true);
   const [clusters,metrics,ranges,similarity,order]=result;
   const assigned=new Map(cells(clusters).slice(1).map(([id,k])=>[id,+k]));
   d.cluster=d.samples.map(id=>assigned.get(id));
   if(!d.cluster.every(Number.isInteger))throw Error('Consensus assignments did not match samples.');
   d.k=Math.max(...d.cluster);
-  d.pac=cells(metrics).slice(1).map(([k,s,pac])=>({k:+k,pac:+pac,silhouette:+s}));
+  const [header,...diagnostics]=cells(metrics);
+  const expressionColumn=header.indexOf('expression_silhouette');
+  d.pac=diagnostics.map(row=>({k:+row[0],pac:+row[2],silhouette:+row[1],expression:+row[expressionColumn]}));
   d.consensus=cells(similarity).map(row=>row.map(Number));
   d.order=order.split('\n').map(x=>+x-1);
-  outputs.tsv('consensus-diagnostics',cells(metrics));
+  outputs.tsv('consensus-diagnostics',[header.map(h=>h==='silhouette'?'consensus_silhouette':h),...diagnostics]);
   outputs.tsv('subtype-gene-range',cells(ranges));
   outputs.tsv('consensus-matrix',[['sample',...d.samples],...d.consensus.map((row,i)=>[d.samples[i],...row])]);
-  return {summary:d.k+' clusters · '+d.pac.map(x=>'K'+x.k+' PAC '+x.pac.toFixed(2)).join(', ')};
+  const selected=d.pac.find(x=>x.k===d.k);
+  return {summary:d.k+' clusters · consensus silhouette '+fmt(selected.silhouette)+' · expression silhouette '+fmt(selected.expression)+' · PAC '+fmt(selected.pac)};
 }
 
 function senContrast(d,groups,ref,test){
@@ -158,18 +161,24 @@ async function senFit(d,related,outputs){
   return {summary:m.completed+'/'+m.candidates.length+' complete OOF · '+m.outer+' × '+m.inner+' CV · C = '+fmt(m.cIndex)+' · '+m.model+' · '+m.weights.length+' genes'};
 }
 
-async function senDifferential(d,genes,contrast,outputs){
+async function senExpressionFit(d,genes,order,includeVisual){
   const {runR}=await analysisEngine();
-  const tsv=asTsv([['feature',...contrast.order.map(i=>d.samples[i])],...genes.map(g=>[g.name,...contrast.order.map(i=>g.raw[i])])]);
+  const tsv=asTsv([['feature',...order.map(i=>d.samples[i])],...genes.map(g=>[g.name,...order.map(i=>g.raw[i])])]);
   const keys=asTsv([['feature','key'],...genes.map(g=>[g.name,'gene:'+g.name])]);
-  const fit=await runR(tsv,contrast.order.map(i=>d.groups[i]),d.assay,.05,1,keys,true,null,false);
+  const fit=await runR(tsv,order.map(i=>d.groups[i]),d.assay,.05,1,keys,true,null,false,includeVisual);
   const rows=cells(fit.results).slice(1).map(([gene,f,p,q])=>{
     const fc=+f,call=+q<.05&&Math.abs(fc)>=1?(fc>0?'up':'down'):'';
     return {gene,id:gene,symbols:[gene],fc,p:+p,q:+q,call};
   }).filter(x=>[x.p,x.q,x.fc].every(Number.isFinite)).sort((a,b)=>a.p-b.p);
+  return {fit,rows};
+}
+
+async function senDifferential(d,genes,contrast,outputs){
+  const {fit,rows}=await senExpressionFit(d,genes,contrast.order,true);
   const up=rows.filter(x=>x.call==='up').length,down=rows.filter(x=>x.call==='down').length;
   d.de={rows,up,down,version:fit.version,runtime:fit.runtime,fit:fit.fitInfo};
-  outputs.tsv('risk-or-subtype-expression',[['gene','log2FC','P','BH_adjusted_P','direction'],...rows.map(x=>[x.gene,x.fc,x.p,x.q,x.call])]);
+  d.de.overlap=rows.filter(x=>x.call&&d.clusterGenes.has(x.gene)).length;
+  outputs.tsv('risk-or-subtype-expression',[['gene','log2FC','P','BH_adjusted_P','direction','in_clustering_panel'],...rows.map(x=>[x.gene,x.fc,x.p,x.q,x.call,d.clusterGenes.has(x.gene)])]);
   const r={...contrast,rows,up,down,method:d.assay,version:fit.version,alpha:.05,effect:1,
     pca:cells(fit.pca).slice(1).map(row=>row.map(Number)),pct:fit.pct.split('\n').map(Number),heat:cells(fit.heat).slice(1)};
   const subtitle=contrast.test+' vs '+contrast.ref+'   ·   '+(d.assay==='voom'?'limma–voom':'limma');
@@ -188,8 +197,14 @@ async function senFunctional(d,r,outputs,step){
       await step(library,r.rows.length+' genes','BH < 0.05',libraries[key][0],'Descriptive functional context',async()=>{
         const gmt=await response(libraries[key][1]).then(x=>x.text());
         const {terms}=overrepresentation(r.rows,gmt,'all');
-        outputs.tsv('ORA-'+key,[['term','measured','overlap','P','BH_adjusted_P','genes'],...terms.map(t=>[t.name,t.size,t.overlap.length,t.p,t.q,t.overlap.join(';')])]);
-        d.terms.push(...terms.map(t=>({name:t.name,count:t.overlap.length,q:t.q,library})));
+        const direction=new Map(r.rows.map(x=>[x.gene.toUpperCase(),x.call]));
+        for(const term of terms){
+          const calls=term.overlap.map(g=>direction.get(g.toUpperCase()));
+          term.up=calls.filter(x=>x==='up').length;
+          term.down=calls.filter(x=>x==='down').length;
+        }
+        outputs.tsv('ORA-'+key,[['term','measured','overlap','P','BH_adjusted_P','genes','higher','lower'],...terms.map(t=>[t.name,t.size,t.overlap.length,t.p,t.q,t.overlap.join(';'),t.up,t.down])]);
+        d.terms.push(...terms.map(t=>({name:t.name,count:t.overlap.length,q:t.q,library,up:t.up,down:t.down})));
         return {summary:terms.filter(t=>t.q<.05).length+'/'+terms.length+' terms'};
       });
     }
@@ -238,7 +253,8 @@ async function senImmunity(d,contrast,probes,r,outputs,step){
     const fit=await runImmuneSvr({...contrast,rows:probes},d.scale);
     d.immune=fit.figureData.rows.map(x=>({...x,name:x.name.replaceAll('.',' '),method:'LM22',effect:x.delta}));
     d.lmGenes=parseInt(fit.flow,10);
-    outputs.tsv('LM22-groups',fit.rows);
+    d.lmEstimator=fit.estimator;
+    outputs.tsv('LM22-groups',senScoreTable(d,fit.rows));
     outputs.tsv('LM22-fractions',fit.extra);
     return {summary:d.immune.filter(x=>x.q<.05).length+'/22 cell types · '+fit.flow};
   });
@@ -259,8 +275,12 @@ async function senImmunity(d,contrast,probes,r,outputs,step){
         const [,low,high,,q]=rows.find(x=>x[0]==='ESTIMATE');
         d.combined={low,high,q};
       }
-      if(key==='xCell-groups')d.xcell={tested:rows.length-1,passed:rows.slice(1).filter(x=>x[3]<.05).length};
-      outputs.tsv(key,rows);
+      if(key==='xCell-groups'){
+        const composites=new Set(['ImmuneScore','StromaScore','MicroenvironmentScore']);
+        const scores=rows.slice(1);
+        d.xcell={tested:scores.length,passed:scores.filter(x=>x[3]<.05).length,composite:scores.filter(x=>composites.has(x[0])).length};
+      }
+      outputs.tsv(key,senScoreTable(d,rows));
     },
     figure:async(canvas,name)=>{d.plots[name]=canvas;}
   };
@@ -276,6 +296,82 @@ async function senImmunity(d,contrast,probes,r,outputs,step){
     return result;
   });
   await step('xCell',d.total+' genes','Wilcoxon · BH < 0.05','xCell 2017 · '+profile.type,'Microenvironment',()=>cohortXcell(r,profile,sink));
+}
+
+function senScoreTable(d,rows){
+  if(d.retainedWithId===d.n || !rows[0].includes('participants'))return rows;
+  const header=rows[0].map(x=>x.replace(/participants$/,'sample_units'));
+  return [header,...rows.slice(1)];
+}
+
+// Inspect the partition after clustering. Source labels never enter K selection.
+function senSpecimens(d,outputs){
+  const labels=d.indices.map(i=>String(state.samples[i].group||'').trim());
+  const missing=x=>/^(?:|na|n\/a|unknown|unassigned|未分组|未知|-)$/i.test(x);
+  const known=new Set(labels.filter(x=>!missing(x)));
+  const recorded=labels.map(x=>missing(x)?'Unassigned':x);
+  if(!d.k || known.size<2 || new Set(recorded).size>6)return;
+  d.specimenLabels=recorded;
+  const groups=[...new Set(d.specimenLabels)].map(label=>{
+    const counts=Array(d.k).fill(0);
+    d.specimenLabels.forEach((value,i)=>{
+      if(label===value)counts[d.cluster[i]-1]++;
+    });
+    const total=counts.reduce((sum,n)=>sum+n,0);
+    return {label,counts,total,arms:[counts[0],total-counts[0]]};
+  });
+  d.specimenGroups=groups;
+  outputs.tsv('source-by-cluster',[
+    ['input_label',...Array.from({length:d.k},(_,i)=>'C'+(i+1)),'total'],
+    ...groups.map(x=>[x.label,...x.counts,x.total])
+  ]);
+  if(d.model)return;
+  // Choose by sample support only, in input order for ties. Never select by effect or P.
+  d.stratum=groups.filter(x=>known.has(x.label)&&Math.min(...x.arms)>=5)
+    .sort((a,b)=>b.total-a.total)[0];
+}
+
+async function senWithinLabel(d,genes,contrast,outputs){
+  const {label,arms}=d.stratum;
+  const positions=[];
+  contrast.order.forEach((i,j)=>{
+    if(d.specimenLabels[i]===label)positions.push(j);
+  });
+  const order=positions.map(j=>contrast.order[j]);
+  const result={label,arms,scores:[]};
+  if(d.de){
+    const {rows}=await senExpressionFit(d,genes,order,false);
+    const original=new Map(d.de.rows.map(x=>[x.gene,x.call]));
+    const consistent=row=>!!row.call&&row.call===original.get(row.gene);
+    result.de={
+      tested:rows.length, hits:rows.filter(x=>x.call).length,
+      comparable:rows.filter(x=>original.get(x.gene)).length,consistent:rows.filter(consistent).length
+    };
+    outputs.tsv('within-label-expression',[
+      ['input_label','gene','log2FC','P','BH_adjusted_P','direction','full_direction','retained_same_direction'],
+      ...rows.map(x=>[label,x.gene,x.fc,x.p,x.q,x.call,original.get(x.gene)??'NA',consistent(x)])
+    ]);
+  }
+  // Values in every score matrix are already ordered reference first.
+  for(const [family,full] of [['LM22',d.immune],['GSVA',d.gsva],['Checkpoint',d.markers]]){
+    if(!full?.length)continue;
+    const rows=full.map(x=>({name:x.name,values:positions.map(j=>x.values[j])}));
+    await testScoreGroups(rows,arms[0]);
+    rows.forEach(x=>{
+      x.reference=avg(x.values.slice(0,arms[0]));
+      x.comparison=avg(x.values.slice(arms[0]));
+      x.delta=x.comparison-x.reference;
+    });
+    result.scores.push({family,rows});
+  }
+  if(result.scores.length)outputs.tsv('within-label-scores',[
+    ['input_label','family','feature','mean_reference','mean_comparison','difference','P','BH_adjusted_P'],
+    ...result.scores.flatMap(({family,rows})=>rows.map(x=>[label,family,x.name,x.reference,x.comparison,x.delta,x.p,x.q]))
+  ]);
+  if(!result.scores.length&&!result.de)return {status:'empty',summary:'No contrasts available'};
+  d.sensitivity=result;
+  return {summary:[label+' ('+arms.join(' / ')+')',result.de&&result.de.consistent+'/'+result.de.comparable+' same-direction DE',
+    ...result.scores.map(x=>x.family+' '+x.rows.filter(r=>r.q<.05).length+'/'+x.rows.length)].filter(Boolean).join(' · ')};
 }
 
 function senResponse(d,outputs){
@@ -305,19 +401,24 @@ async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables})
     throw Error(lng('本方案需要人类 bulk 表达矩阵。','This protocol requires human bulk expression.'));
   const os=await senClinical(state.samples,state.metadata,$('senUpload').files[0],$('senUnit').value);
   const d={...os,endpoint:os.source,source:state.source,input:state.samples.length,samples:os.indices.map(i=>state.samples[i].id),
-    n:os.indices.length,k:0,cluster:[],pac:[],modules:[],shared:[],terms:[],immune:[],markers:[],plots:{},model:null};
-  if(d.n<15)throw Error(lng('去重后仅 '+d.n+' 个样本。共识分型至少需要 15 个独立样本。','At least 15 independent specimens are required for subtyping.'));
+    study:state.bundledStudy,features:state.matrix.rows.length,geoTitle:state.geoTitle,
+    n:os.indices.length,k:0,cluster:[],pac:[],modules:[],shared:[],terms:[],immune:[],markers:[],plots:{},model:null,
+    specimenLabels:[],specimenGroups:[]};
+  if(d.n<15)throw Error(lng('可用样本仅 '+d.n+' 份。共识聚类至少需要 15 份样本。','At least 15 specimens are required for clustering.'));
   const {genes,related,probes}=await senExpression(d,outputs);
+  d.clusterGenes=new Set(related.map(g=>g.name));
   resetResults();
   mark('CellAge','completed',d.input+' samples',d.assay,d.panel.version,d.n+' samples · '+d.matched+'/'+d.panel.genes.length+' genes','Variable unambiguous human symbols');
-  mark('Overall survival',d.time.length?'completed':'dependency',d.endpoint,'n ≥ 20 · deaths ≥ 8','OS',d.reason||d.n+' patients · '+d.event.filter(Boolean).length+' deaths','One sample per participant');
+  mark('Specimen identity','completed',d.input+' profiles','Explicit participant ID only','Metadata',
+    d.identified+' with ID · '+d.duplicates+' repeated records removed · '+(d.n-d.retainedWithId)+' analyzed without ID','Unit of analysis');
+  mark('Overall survival',d.time.length?'completed':'dependency',d.endpoint,'n ≥ 20 · deaths ≥ 8','OS',d.reason||d.n+' records · '+d.event.filter(Boolean).length+' deaths','First usable record per known participant');
   await step('ConsensusClusterPlus',d.matched+' genes','80% × 100 · k-means · K ≤ 9','WebR','Expression subtypes',()=>senCluster(d,related,outputs));
   if(!d.k&&!d.time.length)throw Error(lng('未获得可用随访或稳定分型。请展开审计记录查看原因。','Neither usable follow-up nor eligible clusters. See the run audit.'));
   if(d.k&&d.n>=20&&genes.length>=100){
     await step('WGCNA',Math.min(1200,d.total)+' genes','R² ≥ 0.85 · |r| rank','Signed TOM','Secondary module analysis',()=>senNetwork(d,genes,related,outputs));
   }else mark('WGCNA','dependency',d.n+' samples','n ≥ 20 · ≥100 genes','Signed TOM','Requires eligible subtypes and sample size','Co-expression');
   if(d.time.length){
-    await step('Nested survival CV',d.n+' patients','117 combinations · fold-specific screening · Harrell C','Nested CV','Internal validation',()=>senFit(d,related,outputs));
+    await step('Nested survival CV',d.n+' samples','117 combinations · fold-specific screening · Harrell C','Nested CV','Internal validation',()=>senFit(d,related,outputs));
     if(!d.model)throw Error(lng('预后建模失败。请在运行审计查看错误。','Survival modeling failed. See the run audit.'));
   }
   const m=d.model;
@@ -326,16 +427,25 @@ async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables})
   d.labels=m?['Low risk','High risk']:['C1',d.k===2?'C2':'C2+'];
   const r=senContrast(d,d.groups,...d.labels);
   d.counts=[r.nA,r.nB];
+  senSpecimens(d,outputs);
+  if(d.specimenGroups.length)mark('Source by cluster','completed',d.n+' samples','Descriptive cross-tabulation','Input labels',
+    d.specimenGroups.map(x=>x.label+' '+x.counts.join('/')).join(' · '),'Composition of C1 through C'+d.k);
   if(m)outputs.tsv('cohort-characteristics',senCohortTable(d,false));
-  outputs.tsv('samples-and-OOF',[['sample','subtype','contrast_group',...Object.keys(d.clinical),'ICI_response',
+  outputs.tsv('samples-and-OOF',[['sample','subtype','contrast_group','input_label',...Object.keys(d.clinical),'ICI_response',
     ...(m?['months','event','outer_fold','raw_OOF_LP','training_cutoff','OOF_z',...m.horizons.map(h=>'risk_'+h.time+'mo')]:[])],
-    ...d.samples.map((id,i)=>[id,d.cluster[i]??'NA',d.labels[d.groups[i]],...Object.values(d.clinical).map(v=>v[i]),d.ici[i]??'NA',
+    ...d.samples.map((id,i)=>[id,d.cluster[i]??'NA',d.labels[d.groups[i]],state.samples[d.indices[i]].group||'NA',...Object.values(d.clinical).map(v=>v[i]),d.ici[i]??'NA',
       ...(m?[d.time[i],d.event[i],m.fold[i],m.rawScores[i],m.folds[m.fold[i]-1].cutoff,m.scores[i],...m.horizons.map(h=>h.predictions[i])]:[])])]);
   if(Math.min(...d.counts)>=2){
     const fit=await step('Differential expression',d.counts.join(' / '),'BH < 0.05 · |log₂FC| ≥ 1',d.assay,'Secondary comparison',()=>senDifferential(d,genes,r,outputs));
     const expressionByGene=new Map(genes.map(row=>[row.name,r.order.map(i=>row.values[i])]));
     if(fit)await senFunctional(d,{...fit,expressionByGene},outputs,step);
     await senImmunity(d,r,probes,{...r,rows:fit?.rows||[],expressionByGene},outputs,step);
+    if(d.stratum){
+      await step('Within-label sensitivity',d.stratum.label,'Largest input group with ≥5 per arm · fixed cluster labels',d.assay,
+        'Same-cohort sensitivity',()=>senWithinLabel(d,genes,r,outputs));
+    }else if(!m&&d.specimenGroups.length){
+      mark('Within-label sensitivity','dependency','Input groups','≥5 per arm','Fixed clusters','No eligible stratum','Same-cohort sensitivity');
+    }
     senResponse(d,outputs);
   }else mark('Group comparison','dependency',d.counts.join(' / '),'n ≥ 2 per group','OOF','Insufficient risk group support','Descriptive analysis');
   mark('ICI response',d.response?'completed':'dependency',d.ici.filter(x=>x!==null).length+' known','≥2 per group','Fisher',
