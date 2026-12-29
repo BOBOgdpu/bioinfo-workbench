@@ -1,10 +1,24 @@
 args <- scan("/tmp/indices.tsv", what = integer(), quiet = TRUE)
-expr <- read.delim("/tmp/expression.tsv", header = TRUE, check.names = FALSE,
-                   quote = "", comment.char = "", colClasses = c("character", rep("numeric", length(args))),
-                   na.strings = c("", "NA", "NaN", "null"))
-if (ncol(expr) != length(args) + 1L || anyDuplicated(expr[[1L]])) stop("Invalid expression table")
-matrix_in <- as.matrix(expr[-1L])
-rownames(matrix_in) <- expr[[1L]]
+if (exists("binary_training", inherits = FALSE) && isTRUE(binary_training)) {
+  labels <- readLines("/tmp/expression.tsv", warn = FALSE, encoding = "UTF-8")
+  samples <- seq_along(args)
+  ids <- labels[-samples]
+  size <- length(args) * length(ids)
+  if (anyDuplicated(ids) || !length(ids) || file.size("/tmp/training.bin") != 8 * size) stop("Invalid training matrix dimensions")
+  matrix_in <- readBin("/tmp/training.bin", "double", n = size, size = 8, endian = "little")
+  if (length(matrix_in) != size) stop("Incomplete training matrix")
+  dim(matrix_in) <- c(length(ids), length(args))
+  dimnames(matrix_in) <- list(ids, labels[samples])
+  unlink("/tmp/training.bin")
+} else {
+  expr <- read.delim("/tmp/expression.tsv", header = TRUE, check.names = FALSE,
+                     quote = "", comment.char = "", colClasses = c("character", rep("numeric", length(args))),
+                     na.strings = c("", "NA", "NaN", "null"))
+  if (ncol(expr) != length(args) + 1L || anyDuplicated(expr[[1L]])) stop("Invalid expression table")
+  matrix_in <- as.matrix(expr[-1L])
+  rownames(matrix_in) <- expr[[1L]]
+  rm(expr)
+}
 keep <- rowSums(is.finite(matrix_in)) == ncol(matrix_in)
 matrix_in <- matrix_in[keep, , drop = FALSE]
 if (nrow(matrix_in) < 2L) stop("At least two complete features are required")

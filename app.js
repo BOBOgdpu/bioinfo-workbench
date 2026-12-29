@@ -355,19 +355,34 @@ async function runDifferential(options={}){
     const symbol=state.annotation?state.annotation[id]:ensembl?.[id.split('.')[0]]??id;
     return [id,geneSymbols(symbol,human?'Homo sapiens':state.organism,renames)];
   }));
-  const lines=[['feature',...sampleIds].join('\t')];
-  state.matrix.rows.forEach(row=>{
-    lines.push([row.id,...indices.map(i=>{
-      const value=row.values[i];
-      return Number.isFinite(value)?value:'NA';
-    })].join('\t'));
-  });
-  const keys=asTsv([['feature','key'],...[...annotation].map(([id,symbols])=>[id,symbols.length===1?'gene:'+symbols[0]:'feature:'+id])]);
+  // Training folds can repeat columns. Send only the ordered numeric subset to R
+  // without retaining a large array of row strings for the duration of the fit.
+  const features=state.matrix.rows;
+  let input,keys='';
+  if(options.fold&&options.training&&new Uint8Array(new Uint16Array([1]).buffer)[0]===1){
+    const values=new Float64Array(features.length*indices.length);
+    for(let i=0;i<features.length;i++){
+      const row=features[i].values;
+      for(let j=0;j<indices.length;j++){
+        const value=row[indices[j]];
+        values[j*features.length+i]=Number.isFinite(value)?value:NaN;
+      }
+    }
+    input={values:new Uint8Array(values.buffer),names:[...sampleIds,...features.map(x=>x.id)].join('\n')};
+  }else{
+    const lines=[['feature',...sampleIds].join('\t')];
+    for(const row of features){
+      const values=indices.map(i=>Number.isFinite(row.values[i])?row.values[i]:'NA');
+      lines.push([row.id,...values].join('\t'));
+    }
+    input=lines.join('\n');
+    keys=asTsv([['feature','key'],...[...annotation].map(([id,symbols])=>[id,symbols.length===1?'gene:'+symbols[0]:'feature:'+id])]);
+  }
   const {runR} = await analysisEngine();
   const design=participantDesign(positions.map(i=>samples[i]));
   let r;
   try{
-    r=await runR(lines.join('\n'),labels,method,alpha,effect,keys,options.strict,design.repeated?design.ids:null,!options.training,!options.fold);
+    r=await runR(input,labels,method,alpha,effect,keys,options.strict,design.repeated?design.ids:null,!options.training,!options.fold);
   }catch(error){
     if(error.environment!=='DESeq2'||options.fold)throw error;
     const rows=[['dataset','stage','status','samples','message','detail'],

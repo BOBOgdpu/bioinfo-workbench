@@ -85,9 +85,11 @@ export async function checkAnalysisPackages(names) {
 // Keep the primary and two sensitivity fits in this tab when changing plans.
 // Matrix content, order, participant blocks, annotation and cutoffs must all match.
 const recentFits=new Map();
-export async function runR(tsv, group, method, alpha, effect, keys, strict=false, participants=null, cacheFit=true, includeVisual=true) {
+export async function runR(input, group, method, alpha, effect, keys, strict=false, participants=null, cacheFit=true, includeVisual=true) {
   const encoder = new TextEncoder();
-  const expression=encoder.encode(tsv);
+  const training=typeof input!=='string';
+  if(training&&(cacheFit||includeVisual||!(input.values instanceof Uint8Array)))throw Error('Invalid training matrix');
+  const expression=encoder.encode(training?input.names:input);
   let inputKey;
   if(cacheFit&&globalThis.crypto?.subtle){
     const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).join('.');
@@ -122,7 +124,8 @@ export async function runR(tsv, group, method, alpha, effect, keys, strict=false
   if (method === 'voom') await write('voom.flag', 'yes');
   else await r.evalRVoid('unlink("/tmp/voom.flag")');
   try {
-    await r.evalRVoid(`local({${programs}})`);
+    if(training)await r.FS.writeFile('/tmp/training.bin',input.values);
+    await r.evalRVoid(`local({binary_training <- ${training?'TRUE':'FALSE'}\n${programs}})`);
     const read = async name => new TextDecoder().decode(await r.FS.readFile('/tmp/' + name)).trim();
     const fit={fitInfo:await read('design.txt'),deseqLocal:method==='voom'?await r.evalRBoolean('requireNamespace("DESeq2",quietly=TRUE)'):null,runtime:await r.evalRString('R.version.string'), results: await read('de.tsv'), pca: includeVisual?await read('pca.tsv'):'', heat: includeVisual?await read('heat.tsv'):'', pct: includeVisual?await read('pct.txt'):'', version: await read('version.txt')};
     if(inputKey){
@@ -131,7 +134,7 @@ export async function runR(tsv, group, method, alpha, effect, keys, strict=false
     }
     return fit;
   } finally {
-    await r.evalRVoid('unlink(file.path("/tmp", c("expression.tsv","indices.tsv","heat-settings.txt","heat-keys.tsv","participants.tsv","design.txt","de.tsv","pca.tsv","heat.tsv","pct.txt","version.txt","deseq.flag","voom.flag","fit-only.flag"))); invisible(gc(full=TRUE))');
+    await r.evalRVoid('unlink(file.path("/tmp", c("expression.tsv","training.bin","indices.tsv","heat-settings.txt","heat-keys.tsv","participants.tsv","design.txt","de.tsv","pca.tsv","heat.tsv","pct.txt","version.txt","deseq.flag","voom.flag","fit-only.flag"))); invisible(gc(full=TRUE))');
   }
 }
 
