@@ -30,16 +30,37 @@ async function senExpression(d,outputs){
   genes.sort((a,b)=>a.name.localeCompare(b.name,'en'));
   const lookup=new Map(genes.map(g=>[g.name,g]));
   const keys=panel.genes.map(x=>renames[x]||x);
-  const related=[...new Set(keys)].filter(x=>lookup.has(x)).map(x=>lookup.get(x));
+  const distinct=[...new Set(keys)];
+  const related=distinct.filter(x=>lookup.has(x)).map(x=>lookup.get(x));
+  d.coverage={reference:distinct.length,measured:distinct.filter(x=>records.has(x)).length};
   d.matched=related.length;
   d.total=genes.length;
   d.panel=panel;
   d.assay=counts?'voom':'limma';
   d.converted=!!state.geoImport?.converted;
-  d.scale=counts?'linear':state.tcga||state.geoImport?.converted?'log1':'log';
+  d.scale=counts?'linear':state.tcga||state.geoImport?.converted?'log1':d.inputScale||'log';
   outputs.tsv('CellAge-coverage',[['CellAge_symbol','mapped_symbol','complete_features','variable'],...keys.map((x,j)=>[panel.genes[j],x,records.get(x)?.features||0,lookup.has(x)])]);
-  if(related.length<5)throw Error(lng('仅匹配 '+related.length+' 个可变衰老基因。请检查人类基因符号或平台注释。','Fewer than five variable CellAge genes. Check human gene symbols or platform annotation.'));
   return {genes,related,probes};
+}
+
+// Small cohorts can establish coverage and observed dispersion, without
+// assigning subtypes or converting original tissue labels into risk groups.
+function senDescribeCoverage(d,related,outputs){
+  d.descriptive=true;
+  d.dispersion=related.map(g=>{
+    const values=g.values.slice().sort((a,b)=>a-b);
+    const quantile=q=>{
+      const position=(values.length-1)*q;
+      const i=Math.floor(position);
+      return values[i]+(values[Math.ceil(position)]-values[i])*(position-i);
+    };
+    const q1=quantile(.25),q3=quantile(.75);
+    return {gene:g.name,min:values[0],q1,median:quantile(.5),q3,max:values.at(-1),iqr:q3-q1};
+  }).sort((a,b)=>b.iqr-a.iqr||a.gene.localeCompare(b.gene,'en'));
+  if(d.dispersion.length)outputs.tsv('CellAge-expression',[
+    ['gene','min','Q1','median','Q3','max','IQR'],
+    ...d.dispersion.map(x=>[x.gene,x.min,x.q1,x.median,x.q3,x.max,x.iqr])
+  ]);
 }
 
 function senMatrix(d,genes){
@@ -273,7 +294,7 @@ async function senImmunity(d,contrast,probes,r,outputs,step){
     },
     figure:async(canvas,name)=>{d.plots[name]=canvas;}
   };
-  const profile={tumor:false,type:state.geoTechnology==='rna'||state.tcga||d.assay==='voom'?'rna':'array'};
+  const profile={tumor:false,type:d.technology};
   await step('ESTIMATE',d.total+' genes','≥5,000 common genes · ≥70 per set','ESTIMATE','Microenvironment',()=>cohortEstimate(r,profile,sink));
   await step('MCP-counter',d.total+' genes','≥5 markers · ≥20% coverage','Marker means','Microenvironment',async()=>{
     const result=await toxMcp(r,r.rows,sink);
@@ -404,24 +425,50 @@ async function senResponse(d,outputs){
     ...rows.map((x,i)=>[d.labels[i],x.n,x.hits,x.hits/x.n,d.response.p])]);
 }
 
-async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables}){
-  if(!state.matrix||state.organism&&!/Homo sapiens/i.test(state.organism))
+async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables,profile}){
+  if(!state.matrix||state.organism&&!/Homo sapiens/i.test(state.organism)||['mouse','other'].includes(profile?.species))
     throw Error(lng('本方案需要人类 bulk 表达矩阵。','This protocol requires human bulk expression.'));
-  const os=await senClinical(state.samples,state.metadata,$('senUpload').files[0],$('senUnit').value);
+  const file=$('senUpload').files[0];
+  const cohort={tcga:!!state.tcga,custom:!state.tcga&&!state.geoImport&&!/^GSE\d+$/i.test(state.source)};
+  let metadata=state.metadata;
+  if(cohort.tcga&&!file){
+    outputs.progress(lng('正在匹配 TCGA 原发肿瘤与总生存随访…','Matching primary tumors to TCGA follow-up…'));
+    try {
+      const follow=await tcgaFollowUp(state.samples);
+      metadata=follow.metadata||[];
+      cohort.source=follow.source;
+      cohort.reason=follow.reason;
+    }catch(error){
+      cohort.reason='TCGA follow-up unavailable. '+error.message;
+    }
+  }
+  const os=await senClinical(state.samples,metadata,file,cohort.tcga&&!file?'auto':$('senUnit').value,cohort);
   const d={...os,endpoint:os.source,source:state.source,input:state.samples.length,samples:os.indices.map(i=>state.samples[i].id),
+    tcga:cohort.tcga,custom:cohort.custom,provider:cohort.tcga?state.tcgaProvider:null,inputScale:profile?.scale,
     study:state.bundledStudy,features:state.matrix.rows.length,geoTitle:state.geoTitle,
     n:os.indices.length,k:0,cluster:[],pac:[],modules:[],shared:[],terms:[],immune:[],markers:[],plots:{},model:null,
     specimenLabels:[],specimenGroups:[]};
-  if(d.n<15)throw Error(lng('可用样本仅 '+d.n+' 份。共识聚类至少需要 15 份样本。','At least 15 specimens are required for clustering.'));
+  if(!d.n)throw Error(lng('未匹配到可用标本。请核对样本编号和组织类型。','No eligible specimens. Check the sample identifiers and tissue type.'));
   const {genes,related,probes}=await senExpression(d,outputs);
+  d.technology=d.tcga||d.assay==='voom'||profile?.type==='rna'||state.geoTechnology==='rna'?'rna':'array';
+  outputs.tsv('participant-selection',[['sample','participant','input_label','included','reason'],...os.selection]);
   d.clusterGenes=new Set(related.map(g=>g.name));
   resetResults();
   mark('CellAge','completed',d.input+' samples',engineMethod(d.assay),d.panel.version,d.n+' samples · '+d.matched+'/'+d.panel.genes.length+' genes','Variable unambiguous human symbols');
-  mark('Specimen identity','completed',d.input+' profiles','Explicit participant ID only','Metadata',
+  if(d.tcga)mark('TCGA specimen type','completed',d.input+' profiles','Primary tumor · barcode 01',d.provider,
+    (d.input-d.tissueExcluded)+' primary tumors · '+d.tissueExcluded+' other specimens excluded','Patient-level prognosis');
+  mark('Specimen identity','completed',(d.input-d.tissueExcluded)+' profiles','Explicit participant ID only','Metadata',
     d.identified+' with ID · '+d.duplicates+' repeated records removed · '+(d.n-d.retainedWithId)+' analyzed without ID','Unit of analysis');
   mark('Overall survival',d.time.length?'completed':'dependency',d.endpoint,'n ≥ 20 · deaths ≥ 8','OS',d.reason||d.n+' records · '+d.event.filter(Boolean).length+' deaths','First usable record per known participant');
-  await step('ConsensusClusterPlus',d.matched+' genes','80% × 100 · k-means · K ≤ 9','WebR','Expression subtypes',()=>senCluster(d,related,outputs));
-  if(!d.k&&!d.time.length)throw Error(lng('未获得可用随访或稳定分型。请展开审计记录查看原因。','Neither usable follow-up nor eligible clusters. See the run audit.'));
+  if(d.n>=15&&d.matched>=5){
+    await step('ConsensusClusterPlus',d.matched+' genes','80% × 100 · k-means · K ≤ 9',bulkLanguage(),'Expression subtypes',()=>senCluster(d,related,outputs));
+  }else mark('ConsensusClusterPlus','dependency',d.n+' specimens · '+d.matched+' genes','n ≥ 15 · ≥5 CellAge genes',bulkLanguage(),'Insufficient sample or gene support','Expression subtypes');
+  if(!d.k&&(!d.time.length||d.matched<5)){
+    mark('Nested survival CV','dependency',d.usableEndpoints+' records · '+d.observedDeaths+' deaths · '+d.matched+' genes',
+      'n ≥ 20 · ≥8 deaths · ≥5 CellAge genes','OS','Descriptive gene coverage only','Model prerequisites');
+    senDescribeCoverage(d,related,outputs);
+    return senFinish(d,outputs,audit,previews,savePlot,tables);
+  }
   if(d.k&&d.n>=20&&genes.length>=100){
     await step('WGCNA',Math.min(1200,d.total)+' genes','R² ≥ 0.85 · |r| rank','Signed TOM','Secondary module analysis',()=>senNetwork(d,genes,related,outputs));
   }else mark('WGCNA','dependency',d.n+' samples','n ≥ 20 · ≥100 genes','Signed TOM','Requires eligible subtypes and sample size','Co-expression');
@@ -464,8 +511,12 @@ async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables})
     d.response?'P = '+reportP(d.response.p):'Observed ICI outcomes required','Association');
   const {analysisVersions}=await analysisEngine();
   d.versions=await analysisVersions(d.assay,[d.k?'ConsensusClusterPlus':'',d.networkReady?'WGCNA module ∩ DEG':'',d.immune.length?'Immune composition':'']);
-  d.unavailable=audit.filter(row=>row[1]==='unavailable').map(row=>row[0]);
   d.expressionByGene=new Map(related.map(g=>[g.name,g.values]));
+  return senFinish(d,outputs,audit,previews,savePlot,tables);
+}
+
+async function senFinish(d,outputs,audit,previews,savePlot,tables){
+  d.unavailable=audit.filter(row=>row[1]==='unavailable').map(row=>row[0]);
   senSummary(d);
   const groups=senFigureGroups(d);
   for(const [i,g] of groups.entries()){

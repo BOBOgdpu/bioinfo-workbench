@@ -126,7 +126,11 @@ function directionSummary({mapping,test,say,fmt}){
 function articleMethods(original,c){
   const {say,zh,settings,rows,plan,stats,cohort,module,linked,reruns,fixed,cv,lm,hasSwap}=c;
   const methods=[original[0]];
-  if(plan){
+  if(plan&&cohort.n<20){
+    methods.push({heading:say('分析层次与研究问题','Analysis hierarchy')},
+      say('主分析比较两组的基因表达差异。免疫组成与通路分析用于解释表达模式。纳入样本不足 20 份，按预设规则跳过共表达网络构建和依赖该网络的枢纽基因筛选。',
+        'The primary analysis compared gene expression between groups. Immune composition and pathways provided context for the expression patterns. The cohort fell below the prespecified minimum of 20 samples for co-expression analysis, so we omitted network construction and downstream hub selection.'));
+  }else if(plan){
     methods.push({heading:say('分析层次与研究问题','Analysis hierarchy')},
       say('主分析依次回答三个问题。两组有哪些表达差异？免疫细胞的相对组成有何变化？与分组正相关的共表达模块中，哪些差异基因同时位于互作网络的中心？通路和免疫评分用于解释组织差异，不参与候选基因的筛选。'+
          (fixed.length||reruns.length||cv?'内部重抽样用于检验主分析的稳健性。':'')+'调控因子、药物互作及补充分析用于提出后续研究假设。',
@@ -399,7 +403,9 @@ function studyContribution(c){
 function studyDiscussion(c,cite){
   const {zh,say,sourceType,settings,cohort:k,clinical,findings:f,stats,cv,blocked}=c;
   const discussion=[say('讨论','Discussion'),{heading:say('本研究的增量贡献','What this analysis adds')},studyContribution(c)];
-  const unavailable=c.rows('research-step-audit').filter(row=>!['completed','empty'].includes(row.status));
+  const audit=c.rows('research-step-audit');
+  const skippedValidation=audit.find(row=>row.step==='Internal cross-validation'&&row.status==='dependency');
+  const unavailable=audit.filter(row=>row!==skippedValidation&&!['completed','empty'].includes(row.status));
   if(unavailable.length){
     const stages=unavailable.map(row=>row.step).join(zh?'、':', ');
     discussion.push(say('以下分析未完整执行，解释范围限于已有结果。'+stages+'。','Interpretation was restricted to the available results. Incomplete steps included '+stages+'.'));
@@ -409,6 +415,8 @@ function studyDiscussion(c,cite){
     hasReselection:c.reruns.length>0,cuts:settings.cuts,cite});
   if(related.length)discussion.push({heading:say('与既往研究的比较','Comparison with earlier studies')},...related);
   const limitations=[];
+  if(skippedValidation)limitations.push(say('样本构成未达到五折验证要求，因此未拟合分类模型。验证要求至少 26 份样本，每组至少 5 名独立受试者，且每折训练集至少 20 份样本，训练集和测试集都包含两组。',
+    'We omitted classifier fitting because the sample distribution did not support five-fold validation. The design required at least 26 samples, at least five independent participants per group, at least 20 training samples per fold and representation of both groups in every training and test set.'));
   if(k.minor/k.n<.1)limitations.push(say('样本较少的一组占比不足 10%，其估计对个别样本更为敏感。',
     'The smaller group comprised less than 10% of samples, making estimates sensitive to individual observations.'));
   if(!k.identified)limitations.push(say('缺少受试者标识，无法排除同一个体的重复取样。','Without participant identifiers, repeated sampling could not be ruled out.'));

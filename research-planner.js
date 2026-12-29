@@ -27,7 +27,7 @@ const researchProtocols={
       ['网络交集与 Hub 表达','Topology and hub expression','STRING {score} · {ranks} · Top {top}'],
       hubAuditStep,
       ['Hub 分组 GSVA','Hub-stratified GSVA','Hallmark + KEGG · {permutations} permutations · BH < {gsvaQ}'],
-      ['分层五折内部交叉验证','Five-fold internal CV','Ridge logistic · ROC, PR, calibration, DCA, MCC, balanced accuracy · cutoff 0.5 · supplementary {decision}'],
+      ['分层五折内部交叉验证（样本充足时）','Five-fold internal CV (when eligible)','Ridge logistic · ROC, PR, calibration, DCA, MCC, balanced accuracy · cutoff 0.5 · supplementary {decision}'],
       ['校正后的免疫关联','Adjusted immune associations','Partial Spearman |ρ| > {rho} · BH < {immP}'],activityStep,['TF–Hub 定向注释','Directed TF–Hub annotations','TRRUST / DoRothEA / CollecTRI'],['药物互作','Drug interactions','DGIdb']]},
   toxicology:toxProtocol,
   senescence:senProtocol
@@ -37,6 +37,37 @@ function cohortAlgorithms(plan,profile){
   if(plan.stars===3&&(profile.referenceN+profile.comparisonN<40||Math.min(profile.referenceN,profile.comparisonN)<10))return 3;
   return plan.algorithms;
 }
+
+function bulkGroupSupport(samples,ref,test){
+  const distinct=Boolean(ref&&test&&ref!==test);
+  const reference=distinct?samples.filter(s=>s.group===ref):[];
+  const comparison=distinct?samples.filter(s=>s.group===test):[];
+  const total=reference.length+comparison.length;
+  const referenceParticipants=participantDesign(reference).blocks.size;
+  const comparisonParticipants=participantDesign(comparison).blocks.size;
+  const smaller=Math.min(referenceParticipants,comparisonParticipants);
+  return {total,referenceParticipants,comparisonParticipants,canCompare:smaller>=2,canValidate:total>=26&&smaller>=5};
+}
+
+function cohortValidationLimit(r){
+  const support=bulkGroupSupport(r.indices.map(i=>state.samples[i]),r.ref,r.test);
+  if(!support.canValidate){
+    return 'Classifier omitted. The contrast includes '+support.total+' samples and '+
+      support.referenceParticipants+' / '+support.comparisonParticipants+' independent participants per group.';
+  }
+  // Use the actual primary partition. Large participant blocks can leave too few training samples.
+  const folds=cohortFolds(r,2026);
+  for(let fold=0;fold<5;fold++){
+    const heldRef=folds.slice(0,r.nA).filter(n=>n===fold).length;
+    const heldTest=folds.slice(r.nA).filter(n=>n===fold).length;
+    const training=support.total-heldRef-heldTest;
+    if(training<20||!heldRef||!heldTest||heldRef===r.nA||heldTest===r.nB){
+      return 'Classifier omitted. Fold '+(fold+1)+' has '+training+' training samples and '+heldRef+' / '+heldTest+' held-out samples per group.';
+    }
+  }
+  return '';
+}
+
 function plannerSpecies(value){
   const species=String(value||'').trim();
   if(!species)return 'unknown';
@@ -167,7 +198,7 @@ async function runResearchProtocol(id,profile,files){
       for(const entry of notes.slice(firstNote))entry.section=section;
     }
   };
-  if(id==='senescence')return runSenescence({outputs,audit,mark,step,previews,savePlot,tables});
+  if(id==='senescence')return runSenescence({outputs,audit,mark,step,previews,savePlot,tables,profile});
   const {alpha,effect}=protocolThresholds();
   $('alpha').value=alpha;
   $('effect').value=effect;
@@ -175,6 +206,7 @@ async function runResearchProtocol(id,profile,files){
   await runDifferential({alpha,effect,strict:true,planner:true,autoContrast});
   if(!state.result)return;
   const r=state.result,genes=advancedGenes(r),degs=genes.filter(row=>row.call);
+  r.autoContrast=autoContrast;
   const mapping=symbolAudit(r,outputs);
   r.mapping=mapping;
   await recordCohort(r,outputs,mark);
@@ -185,7 +217,8 @@ async function runResearchProtocol(id,profile,files){
   outputs.tsv('gene-level-DEG',[['gene','feature','log2fc','p','padj','direction'],...degs.map(x=>[x.gene,x.id,x.fc,x.p,x.q,x.call])]);
   notes.push({methods:'The single cohort was profiled by '+(profile.type==='rna'?'bulk RNA sequencing':'expression microarray')+'.'+
     (r.method==='limma'?'':' Gene-level expression summaries used log2[10⁶ × (count + 0.5) / (library size + 1)].')});
-  if(protocol.algorithms!==researchProtocols[id].algorithms)notes.push({methods:'The predefined small-cohort rule (total n < 40 or either group n < 10) reduced six topology ranks to Degree, MCC and MNC. This heuristic limits ranking complexity in small datasets.'});
+  const enoughSamples=r.indices.length>=20;
+  if(enoughSamples&&protocol.algorithms!==researchProtocols[id].algorithms)notes.push({methods:'The predefined small-cohort rule (total n < 40 or either group n < 10) reduced six topology ranks to Degree, MCC and MNC. This heuristic limits ranking complexity in small datasets.'});
   notes.push({methods:'We used differential expression and phenotype-associated co-expression to define the candidate set for network analysis. Pathway and cell-composition analyses provided biological context and did not determine eligibility. Multiplicity adjustments were applied within the reported test families. All follow-up analyses used the same cohort and were exploratory.'});
   const flagged=inspectPca(r,outputs);
   r.pcaFlags=outputs.flags;
@@ -227,7 +260,6 @@ async function runResearchProtocol(id,profile,files){
     notes.splice(notes.indexOf(estimatePanel)+1,0,boxNote);
   }
   section='network';
-  const enoughSamples=r.indices.length>=20;
   if(!enoughSamples)mark('WGCNA module ∩ DEG','dependency',r.indices.length,'≥ 20 samples','R / dynamicTreeCut','Insufficient samples for network construction','Co-expression');
   const module=enoughSamples&&await step('WGCNA module ∩ DEG',genes.length+' mapped genes; '+degs.length+' DEGs',(r.design.repeated?scoreDesign(r).label:'Pearson')+' · r > 0, P < '+cuts.moduleP+'; R² ≥ '+cuts.fit+', deepSplit=3, minModule=30, mergeCutHeight=0.25; |MM| > '+cuts.mm+'; |GS| > '+cuts.gs,'Workbench signed TOM / dynamicTreeCut','Co-expression plus differential expression',async()=>{
     const report=await planWgcnaScreen(r,genes,outputs);
@@ -286,7 +318,11 @@ async function runResearchProtocol(id,profile,files){
       await step('Internal bootstrap stability',final.length,cuts.boot+' resamples · |Δ| ≥ '+effect,'Stratified bootstrap 2.0','Conditional expression robustness',()=>cohortBootstrap(r,hubs,outputs));
     }else needsHub('Bootstrap');
     const unit=r.design.repeated?'Stratified participant-block resampling':'Stratified sample resampling';
-    await step('Full-pipeline bootstrap feature selection',r.indices.length,cuts.fullBoot+' resamples · DEG → WGCNA → STRING → topology',unit,'Internal selection stability',()=>cohortFullBootstrap(r,protocol,outputs,final));
+    if(enoughSamples){
+      await step('Full-pipeline bootstrap feature selection',r.indices.length,cuts.fullBoot+' resamples · DEG → WGCNA → STRING → topology',unit,'Internal selection stability',()=>cohortFullBootstrap(r,protocol,outputs,final));
+    }else{
+      mark('Full-pipeline bootstrap feature selection','dependency',r.indices.length,'WGCNA ≥ 20 samples','—','Insufficient samples for network reconstruction','Internal selection stability');
+    }
   }
   if(protocol.stars>=2||profile.groupGsva)await step('GSVA by original phenotype',r.indices.length+' samples',(r.design.repeated?scoreDesign(r).label:'Wilcoxon')+' · BH < '+cuts.gsvaQ,'Empirical GSVA','Phenotype-level function',()=>planGroupPathways(r,outputs));
   if(protocol.stars>=2||profile.pathways){
@@ -295,7 +331,12 @@ async function runResearchProtocol(id,profile,files){
   }
   section='model';
   if(protocol.stars===3){
-    await step('Internal cross-validation',r.indices.length,'Stratified 5-fold · ridge 0.1 · primary cutoff 0.5 · supplemental '+cuts.decision,'Fold-specific screening / ridge 2.0','Internal validation',()=>cohortCrossValidate(r,protocol,outputs));
+    const limit=cohortValidationLimit(r);
+    if(limit){
+      mark('Internal cross-validation','dependency',r.indices.length,'≥ 26 samples · ≥ 5 participants per group · ≥ 20 training samples per fold · both groups in each split','—',limit,'Internal validation');
+    }else{
+      await step('Internal cross-validation',r.indices.length,'Stratified 5-fold · ridge 0.1 · primary cutoff 0.5 · supplemental '+cuts.decision,'Fold-specific screening / ridge 2.0','Internal validation',()=>cohortCrossValidate(r,protocol,outputs));
+    }
   }
   section='exploration';
   if(protocol.stars>=2||profile.association){
@@ -359,7 +400,8 @@ async function runResearchProtocol(id,profile,files){
     'The overlap of differential expression with positive co-expression and network connectivity prioritized '+final.join(', ')+'. Hub prioritization is exploratory and sensitive to the STRING confidence cutoff, the centrality measures and the rank threshold. Shared expression patterns may also reflect cell mixture. All analyses use a single cohort, and causal relationships require independent testing.':
     'Additional evidence would be required to prioritize individual hubs in this contrast.'});
   outputs.tsv('research-step-audit',[['step','status','input','threshold','tool_version','output','evidence'],...audit]);
-  state.planName=['Network prioritization of candidate genes','Internal effect stability and pathway associations','Cross-validated classification and immune associations'][protocol.stars-1];
+  state.planName=['Network prioritization of candidate genes','Internal effect stability and pathway associations',
+    outputs.validation?'Cross-validated classification and immune associations':'Expression profiles and immune associations'][protocol.stars-1];
   state.planNotes=notes;
   const missing=audit.filter(row=>!['completed','empty'].includes(row[1])).map(row=>row[0]);
   if(missing.length)notes.push({discussion:'Unavailable or incomplete stages: '+missing.join('; ')+'. No conclusion is made for these stages.'});
@@ -460,6 +502,46 @@ function protocolDetail(text,id){
     comparisonN:state.samples.filter(s=>s.group===$('case').value).length})===3;
   c.ranks='Degree ∩ MCC ∩ MNC'+(small?'':' ∩ EPC ∩ Betweenness ∩ Closeness');
   return engineText(text).replace(/\{(\w+)\}/g,(_,name)=>c[name]);
+}
+
+// Both article protocols use the same mounted matrix as the three core plans.
+// A new public accession is a request to replace it only when the user runs the plan.
+function bulkSourceField(id){
+  return $(id==='senescence'?'senGSE':'toxAccession');
+}
+function bulkAccession(id){
+  const raw=bulkSourceField(id).value.trim().toUpperCase();
+  const code=tcgaProjectCode(raw);
+  return code?'TCGA-'+code:raw;
+}
+function bulkNeedsImport(id){
+  if(id!=='senescence'&&id!=='toxicology')return false;
+  const requested=bulkAccession(id);
+  return !state.matrix||!!requested&&requested!==state.source;
+}
+function drawBulkSource(id){
+  const label=$(id==='senescence'?'senLabel':'toxGSELabel');
+  label.textContent=lng('Bulk 队列 · GEO / TCGA','Bulk cohort · GEO / TCGA');
+  const field=bulkSourceField(id);
+  field.placeholder=state.matrix?state.source:lng('输入 GSE 编号或 TCGA-LIHC','GSE accession or TCGA-LIHC');
+}
+function bulkSourceDescription(id){
+  if(!bulkNeedsImport(id))return lng('当前矩阵 · ','Current matrix · ')+state.source+
+    lng(' · '+state.samples.length+' 个样本',' · '+state.samples.length+' samples');
+  return lng('输入 GSE 或 TCGA 编号，也可直接使用「数据导入」载入的矩阵。','Enter a GEO or TCGA ID, or use a matrix from Data import.');
+}
+async function importBulkAccession(id){
+  const previous=state.matrix;
+  const code=tcgaProjectCode(id);
+  if(code)await importTcgaProject(code);
+  else{
+    $('accession').value=id;
+    if(id==='GSE15605')await $('demo').onclick();
+    else await $('geo').onclick();
+  }
+  if(!state.matrix||state.matrix===previous||state.source!==id){
+    throw Error($(code?'tcgaStatus':'geoStatus').textContent||lng('未成功载入所选队列。','Could not load the requested cohort.'));
+  }
 }
 
 function installResearchPlanner(){
@@ -578,7 +660,7 @@ function installResearchPlanner(){
     rpAlphaLabel:['方案 FDR 上限','Plan FDR cutoff'],
     rpEffectLabel:['方案最小 |log₂FC|','Plan minimum |log₂FC|'],
     rpFigureTitle:['查看全部图表','View all figures'],
-    runLihcExample:['运行 TCGA-LIHC 五项示例','Run all five on TCGA-LIHC'],
+    runLihcExample:['运行 TCGA-LIHC 基础版示例','Run TCGA-LIHC basic example'],
     exampleDesign:['基础版 · 保留配对组织，以正常肝组织为参照，比较原发肝癌。','Basic plan · All eligible normal liver and primary tumor samples, retaining pairs.'],
     rpSave:['下载研究方案','Download research protocol'],
     rpReview:['查看或修改样本分组','Review or edit sample groups'],
@@ -597,7 +679,7 @@ function installResearchPlanner(){
   let manualSelection=['toxicology','senescence'].includes(requested);
   if(manualSelection)selection=requested;
   installSenOptions();
-  let clinicalSource='';
+  let clinicalSource='',pendingImport='';
   function resetFollowUp(){
     $('senUpload').value='';
     $('senUnit').value='auto';
@@ -605,15 +687,26 @@ function installResearchPlanner(){
   }
   for(const field of ['senUpload','senUnit']){
     $(field).addEventListener('change',()=>{
-      clinicalSource=senRequestedGSE()||state.source||'';
+      clinicalSource=bulkAccession('senescence')||state.source||'';
     });
   }
-  $('senGSE').addEventListener('input',()=>{
-    if(checking||running)return;
-    if(clinicalSource&&clinicalSource!==senRequestedGSE())resetFollowUp();
-    clearPlanOutput();
-  });
   installToxOptions();
+  for(const id of ['toxicology','senescence']){
+    const field=bulkSourceField(id);
+    field.addEventListener('input',()=>{
+      if(checking||running)return;
+      const source=bulkAccession(id)||state.source||'';
+      if(id==='senescence'&&clinicalSource&&clinicalSource!==source)resetFollowUp();
+      if(id==='toxicology')for(const extra of [$('toxQuality'),$('toxDock')]){
+        if(extra.dataset.cohort!==source)extra.value='';
+      }
+      clearPlanOutput();
+      refresh();
+    });
+    field.addEventListener('keydown',event=>{
+      if(event.key==='Enter'){event.preventDefault();$('rpRun').click();}
+    });
+  }
   const choices = new Map();
   for (const [key, plan] of Object.entries(researchProtocols)) {
     const button = document.createElement('button');
@@ -730,12 +823,13 @@ function installResearchPlanner(){
     if(state.matrix!==currentMatrix){
       // Retain a manually selected protocol across data changes. Recheck all new inputs.
       currentMatrix=state.matrix;
-      const loadedGSE=/^GSE\d+$/.test(state.source)?state.source:'';
-      // Only a follow-up file supplied for this specific pending import can carry over.
-      const pendingSen=checking&&selection==='senescence'&&loadedGSE&&senRequestedGSE()===loadedGSE;
-      if(!pendingSen||(clinicalSource&&clinicalSource!==loadedGSE))resetFollowUp();
-      else clinicalSource=loadedGSE;
-      $('senGSE').value=loadedGSE;
+      const loadedId=state.tcga||/^GSE\d+$/.test(state.source)?state.source:'';
+      const pending=!!pendingImport&&pendingImport===loadedId;
+      if(!pending||selection!=='senescence'||clinicalSource!==loadedId)resetFollowUp();
+      for(const field of [$('toxQuality'),$('toxDock')]){
+        if(!pending||selection!=='toxicology'||field.dataset.cohort!==loadedId)field.value='';
+      }
+      $('senGSE').value=$('toxAccession').value=loadedId;
       $('rpPackageStatus').replaceChildren();
       contrastKey='';
       message('rpReuseStatus','');
@@ -796,23 +890,23 @@ function installResearchPlanner(){
         lng('LM22 与模块相关按患者聚类校正，另报配对结果','LM22 and module tests use patient-clustered inference and a paired subset check'));
       $('researchSummary').textContent+='\n'+parts.join('\n');
     }
-    const eligible=['senescence'];
+    const eligible=[];
+    const support=bulkGroupSupport(selected,ref,test);
+    const knownSpecies=profile.species==='human';
+    if(profile.hasMatrix&&knownSpecies&&(profile.type!=='unknown'||!!state.geoImport))eligible.push('senescence');
     let reason='';
     if(!profile.hasMatrix)reason=lng('先导入一份人类 bulk 表达矩阵，再选定两组。','Import one human bulk matrix and select two groups.');
-    else if(ref===test||min<2)reason=lng('请先设置两个不同的组，每组至少两个样本。','Set two groups with at least two samples each.');
+    else if(!support.canCompare)reason=lng('请设置两个不同的组，每组至少两位独立受试者。','Choose two groups with at least two participants per group.');
     else if(!profile.confirmed&&!profile.autoContrast)reason=lng('请核对下方参照组与比较组，勾选确认后即可运行。','Check the groups below and confirm the comparison.');
     else if(profile.species!=='human'||profile.type==='unknown')reason=lng('请核对人类物种与数据类型。LM22 和网络注释需要人类基因。','Confirm human species and assay for LM22 and network annotations.');
-    else if(total<20){
-      eligible.push('network','stability','toxicology');
-      reason=lng('当前共 '+total+' 例。WGCNA 至少需 20 例。将运行差异分析等可用步骤，需 Hub 的步骤将跳过。','WGCNA requires 20 samples. Available analyses will run. Hub-dependent analyses will be skipped.');
-    }
     else{
-      eligible.push('network','stability','toxicology');
-      if(total>=26&&min>=5)eligible.push('validation');
+      eligible.push('network','stability','validation','toxicology');
+      if(total<20&&selection!=='toxicology')reason=lng('共 '+total+' 例，未达到 WGCNA 所需的 20 例。运行差异分析等可用步骤，跳过依赖模块的分析。','WGCNA requires 20 samples. Available analyses will run without module-dependent steps.');
+      if(selection==='validation'&&!support.canValidate)reason+=lng(' 五折验证至少需 26 份样本，且每组至少 5 位受试者。本次跳过模型验证。',' Five-fold validation omitted. At least 26 samples and five participants per group are required.');
     }
-    const recommended=total>=60&&min>=15?'validation':total>=30&&min>=5?'stability':'network';
+    const recommended=support.canValidate&&total>=60&&min>=15?'validation':total>=30&&min>=5?'stability':'network';
     if(!manualSelection)selection=recommended;
-    latest={profile,files,finding:{recommended:profile.hasMatrix?recommended:'',eligible,reason}};
+    latest={profile,files,finding:{recommended:support.canCompare?recommended:'',eligible,reason,support}};
     drawProtocol();
   }
   function drawProtocol() {
@@ -828,13 +922,13 @@ function installResearchPlanner(){
     drawToxOptions(tox,profile,running||checking);
     drawCatalog(finding);
     const available = finding.eligible.includes(selection);
-    const importing=tox&&toxNeedsImport();
-    $('rpActions').hidden=!profile.hasMatrix&&!tox;
+    const importing=bulkNeedsImport(selection);
+    $('rpActions').hidden=!profile.hasMatrix&&!tox&&selection!=='senescence';
     $('rpSave').hidden=importing;
     $('rpReview').hidden=$('rpContrast').hidden=!profile.hasMatrix||importing;
     $('rpConfirmGroups').closest('label').hidden=!!profile.autoContrast;
     if(importing){
-      for(const field of ['rpDataSettings','rpEvidence','rpRuntime'])$(field).hidden=true;
+      for(const field of ['rpDataSettings','rpEvidence','rpRuntime','rpCutoffs'])$(field).hidden=true;
     }
     $('rpConfirmGroups').disabled=running||checking||$('confirmGroups').disabled;
     const pane = $('rpRecommendation');
@@ -872,13 +966,14 @@ function installResearchPlanner(){
         (['rho','immP'].includes(key)&&plan.stars<2&&!profile.association);
     }
     const scope=$('rpScope');
-    scope.hidden=!profile.hasMatrix||tox;
+    scope.hidden=!profile.hasMatrix||tox||selection==='senescence';
     scope.textContent=[
       lng('筛选网络 Hub，查询 TF 靶向证据和药物互作。','Network hubs, TF evidence and drug interactions.'),
       lng('以分层重采样检查 Hub 表达效应，按中位数分组检验通路，再推断 TF 活性。','Resample expression effects, compare median-split pathways and infer TF activity.'),
       lng('每折重新筛选基因，汇总折外预测。免疫关联使用'+(profile.tumor?profile.affy?'估算肿瘤纯度':'ESTIMATE 混合评分':'样本分组')+'校正。','Repeat selection within each training fold. Evaluate held-out predictions and adjusted immune associations.')
-    ][plan.stars-1];
-    if(profile.hasMatrix&&Math.min(profile.comparisonN,profile.referenceN)<.2*(profile.referenceN+profile.comparisonN)&&plan.stars===3){
+    ][plan.stars-1]||'';
+    if(plan.stars===3&&!finding.support.canValidate)scope.textContent=lng('保留表达、通路、免疫和网络分析中满足条件的步骤。','Eligible expression, pathway, immune and network analyses are retained.');
+    if(plan.stars===3&&finding.support.canValidate&&Math.min(profile.comparisonN,profile.referenceN)<.2*(profile.referenceN+profile.comparisonN)){
       scope.textContent+=lng(' 两组数量悬殊，请同时查看灵敏度、特异度和校准曲线。',' Class sizes are imbalanced. Review sensitivity, specificity and calibration together.');
     }
     $('rpPathways').closest('label').hidden=plan.stars>=2;
@@ -889,14 +984,16 @@ function installResearchPlanner(){
     $('rpAffy').closest('label').hidden=profile.type!=='array'||!profile.tumor;
     $('rpScale').disabled=$('method').value!=='limma';
     if($('rpScale').disabled)$('rpScale').value='linear';
-    if(tox)for(const key of ['rpTumor','rpPathways','rpGroupGsva','rpAssociation','rpAffy'])$(key).closest('label').hidden=true;
+    $('rpTumor').closest('label').hidden=tox||selection==='senescence';
+    $('rpInventory').hidden=tox||selection==='senescence';
+    if(tox||selection==='senescence')for(const key of ['rpPathways','rpGroupGsva','rpAssociation','rpAffy','rpDrug'])$(key).closest('label').hidden=true;
     $('rpCheckPackages').disabled = running || checking;
     $('rpEngine').disabled=running||checking;
     $('rpRun').disabled = running || checking || !available&&!importing;
     $('rpSave').disabled = running || checking || !available;
     $('rpReuse').disabled=running||checking||!profile.hasMatrix;
     $('rpCutoffs').inert = $('rpEvidence').inert = $('rpDataSettings').inert = running || checking;
-    drawSenOptions(selection==='senescence',running||checking);
+    drawSenOptions(selection==='senescence',running||checking,importing,available);
   }
 
   for(const [designId,planId] of [['effect','rpEffect'],['alpha','rpAlpha']]){
@@ -1075,20 +1172,21 @@ function installResearchPlanner(){
     const sen=id==='senescence';
     if(id==='toxicology'||sen){
       if(!sen&&!validateToxOptions())return;
-      const accession=sen?senRequestedGSE():toxRequestedGSE();
-      if(sen?(!state.matrix||accession&&state.source!==accession):toxNeedsImport()){
-        if(!/^GSE[1-9]\d{0,8}$/.test(accession)){
-          message('researchRunStatus',lng('请输入有效的 GSE 编号。','Enter a valid GSE accession.'),true);
-          $(sen?'senGSE':'toxAccession').focus();
+      const accession=bulkAccession(id);
+      if(bulkNeedsImport(id)){
+        if(!/^GSE[1-9]\d{0,8}$/.test(accession)&&!tcgaProjectCode(accession)){
+          message('researchRunStatus',lng('请输入有效的 GSE 或 TCGA 项目编号，或先导入自己的矩阵。','Enter a valid GSE or TCGA ID, or import a matrix first.'),true);
+          bulkSourceField(id).focus();
           return;
         }
         checking=true;
+        pendingImport=accession;
         clearPlanOutput();
         drawProtocol();
         const stop=trackRun();
         message('researchRunStatus',lng('正在下载并检查 ','Loading and checking ')+accession+'…');
         try{
-          await importToxGSE(accession);
+          await importBulkAccession(accession);
         }catch(error){
           message('researchRunStatus',accession+' · '+error.message,true);
           return;
@@ -1096,9 +1194,10 @@ function installResearchPlanner(){
           stop();
           checking=false;
           refreshData();
+          pendingImport='';
         }
         if(!latest.finding.eligible.includes(id)){
-          message('researchRunStatus',latest.finding.reason,true);
+          message('researchRunStatus',$('rpRecommendation').textContent,true);
           $('rpRecommendation').scrollIntoView({block:'center'});
           return;
         }

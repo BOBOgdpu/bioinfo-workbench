@@ -1,5 +1,6 @@
 # The caller supplies top, methodCount and maxVisits inside a fresh local scope.
 # The two columns are the endpoint symbols in the original STRING edge order.
+if (!exists("countPath", inherits = FALSE)) countPath <- NULL
 if (!(methodCount %in% c(2L, 3L, 6L)) || top < 1L) stop("Invalid centrality settings")
 edge <- read.delim("/tmp/wb-topology.tsv", header = FALSE, colClasses = "character",
                    quote = "", comment.char = "", na.strings = character())
@@ -17,12 +18,23 @@ sources <- as.vector(rbind(from, to))
 targets <- as.vector(rbind(to, from))
 adj <- lapply(split(targets, factor(sources, levels = seq_len(n))), unique)
 degree <- lengths(adj)
-linked <- matrix(FALSE, n, n)
-linked[cbind(sources, targets)] <- TRUE
+if (methodCount >= 3L || is.null(countPath)) {
+    linked <- matrix(FALSE, n, n)
+    linked[cbind(sources, targets)] <- TRUE
+}
 
 # Iterative pivoted Bron–Kerbosch. Record sizes first so factorial weights
 # can be accumulated exactly even when they exceed double precision.
 clique_counts <- function() {
+    if (!is.null(countPath)) {
+        rows <- read.delim(countPath, header = FALSE, quote = "", comment.char = "",
+                           colClasses = c("character", "integer", "integer"), na.strings = character())
+        ids <- match(rows[[1]], symbols)
+        if (anyNA(ids) || length(unique(ids)) != n) stop("Incomplete clique histogram")
+        counts <- matrix(0L, n, max(rows[[2]]))
+        counts[cbind(ids, rows[[2]])] <- rows[[3]]
+        return(counts)
+    }
     counts <- matrix(0L, n, max(degree) + 1L)
     stack <- list(list(path = integer(), candidates = seq_len(n), excluded = integer()))
     visits <- 0L

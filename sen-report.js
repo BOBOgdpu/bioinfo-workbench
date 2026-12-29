@@ -46,6 +46,13 @@ function senPlatformNote(audit,t){
       'Platform differences may contribute to the clustering and the contrasts between expression clusters.');
 }
 
+function senCoverageReason(d,t){
+  if(d.matched<5)return t('可变 CellAge 基因少于 5 个，请核对基因标识符、注释和测量范围。',
+    'Fewer than five variable CellAge genes were available. Check gene identifiers, annotation and assay coverage.');
+  if(d.n<15)return t('独立分析单位少于共识聚类要求的 15 份。','The sample count fell below the 15 units required for consensus clustering.');
+  return t('共识聚类未返回可用分型。','Consensus clustering yielded no usable partition.');
+}
+
 function senSummary(d){
   const root=$('senResult');
   root.replaceChildren();
@@ -63,9 +70,24 @@ function senSummary(d){
     line.append(b);
   };
   const m=d.model;
-  add('strong',d.source+' · '+(m?lng('预后分析 · 内部验证','Survival · internal validation'):lng('表达聚类 · 未拟合预后模型','Expression clusters · no survival model')));
+  const title=d.descriptive?lng('CellAge 覆盖与表达概览','CellAge coverage and expression'):
+    m?lng('预后分析 · 内部验证','Survival · internal validation'):lng('表达聚类 · 未拟合预后模型','Expression clusters · no survival model');
+  add('strong',d.source+' · '+title);
   stat(lng('纳入样本','Samples'),d.n+' / '+d.input);
-  stat(lng('可用衰老基因','Variable CellAge genes'),d.matched+' / '+d.panel.genes.length);
+  if(d.tcga){
+    stat(lng('原发肿瘤 / 其他标本','Primary tumors / other specimens'),(d.input-d.tissueExcluded)+' / '+d.tissueExcluded);
+    add('small',lng('按条形码 01 筛选原发肿瘤，每位患者保留一份标本。','We retained one primary tumor specimen (barcode 01) per participant.'));
+    if(d.endpointResolved)add('small',lng('随访来源 · ','Outcome source · ')+d.endpoint);
+    else if(d.reason)add('small',d.reason);
+  }
+  stat(lng('可用衰老基因','Variable CellAge genes'),d.matched+' / '+d.coverage.reference);
+  if(d.descriptive){
+    add('small',senCoverageReason(d,lng));
+    stat(lng('可用随访 / 死亡','Follow-up / deaths'),d.usableEndpoints+' / '+d.observedDeaths);
+    add('small',lng('仅报告实际覆盖和表达分布。预后建模要求至少 20 份有效随访、8 例死亡及 5 个可变衰老基因。',
+      'Descriptive results only. Modeling requires ≥20 records with survival, ≥8 deaths and ≥5 variable CellAge genes.'));
+    return;
+  }
   if(d.k){
     const metric=d.pac.find(x=>x.k===d.k);
     stat(lng('共识聚类','Consensus clusters'),'K = '+d.k);
@@ -114,6 +136,7 @@ function senSummary(d){
 }
 
 function senFigureGroups(d){
+  if(d.descriptive)return senFigures(d);
   const base=senFigures(d).flatMap(g=>g.panels);
   base.push(...senClinicalFigures(d));
   const map=new Map(base.map(p=>[p.name,p]));
@@ -250,7 +273,8 @@ async function senExport(d,groups,outputs,audit,tables,session,revision){
       index.push(['Panel',label,path+'.png']);
     }
   }
-  const main=['cohort-characteristics','samples-and-OOF','source-by-cluster','consensus-diagnostics','module-subtype','candidate-models','OS-validation','final-coefficients','risk-or-subtype-expression','Hallmark-GSEA','LM22-groups','checkpoint-expression','ICI-response'];
+  const main=d.descriptive?['participant-selection','CellAge-coverage','CellAge-expression']:
+    ['cohort-characteristics','samples-and-OOF','source-by-cluster','consensus-diagnostics','module-subtype','candidate-models','OS-validation','final-coefficients','risk-or-subtype-expression','Hallmark-GSEA','LM22-groups','checkpoint-expression','ICI-response'];
   const write=(key,data,isMain,number)=>{
     const label=(isMain?'':'S')+String(number).padStart(2,'0');
     const fileKey=!d.model&&key==='samples-and-OOF'?'sample-clusters':key;
@@ -270,13 +294,17 @@ async function senExport(d,groups,outputs,audit,tables,session,revision){
   }
   saveEngineAudit(folder,'04_Audit');
   folder.file('04_Audit/settings.json',JSON.stringify({protocol:'senescence',engine:bulkLanguage(),source:d.source,endpoint:d.endpoint,unit:d.unit,release:releaseQuery,packages:d.versions,
-    design:'single cohort',log2Converted:d.converted,attempted:d.model?.candidates.length??0,completeOOF:d.model?.completed??0,
+    design:'single cohort',input:d.input,included:d.n,expressionSource:d.provider||(d.custom?'upload':'geo'),
+    tissueRule:d.tcga?'TCGA primary tumor 01 only':undefined,tissueExcluded:d.tissueExcluded,
+    inputScale:d.scale,technology:d.technology,log2Converted:d.converted,attempted:d.model?.candidates.length??0,completeOOF:d.model?.completed??0,
     identifiedInInput:d.identified,retainedWithId:d.retainedWithId,duplicatesRemoved:d.duplicates,
-    usableEndpoints:d.usableEndpoints,survivalExclusion:d.reason,LM22:d.lmEstimator,
+    usableEndpoints:d.usableEndpoints,deaths:d.observedDeaths,survivalExclusion:d.reason,LM22:d.lmEstimator,
     specimenGroups:d.specimenGroups,sensitivity:d.sensitivity&&{label:d.sensitivity.label,arms:d.sensitivity.arms,selection:'Largest labeled stratum with at least 5 specimens per arm. Full-cohort labels and scores fixed.'},
-    model:d.model?.methods,warnings:d.model?.warnings,logrank:d.model?.logrank,subtypeK:d.k,subsampling:.8,reps:100,clusteringSeed:2026,
+    model:d.model?.methods,warnings:d.model?.warnings,logrank:d.model?.logrank,subtypeK:d.k,
+    coverage:d.coverage,variableCellAge:d.matched,descriptiveOnly:!!d.descriptive,
+    ...(d.k?{subsampling:.8,reps:100,clusteringSeed:2026}:{}),
     platformAudit:d.platformAudit,networkPower:d.beta,networkFallback:d.fallback,groupOrder:d.labels,panels:composites.map(x=>x.keys)},null,2));
-  const stem=bulkLanguage()+'-'+(d.model?'CellAge-ML-survival':'CellAge-subtypes');
+  const stem=bulkLanguage()+'-'+(d.descriptive?'CellAge-coverage':d.model?'CellAge-ML-survival':'CellAge-subtypes');
   const name=datasetFilename(stem+'.docx');
   for(const [file,doc] of [[name,drafts.en],[chineseWordName(name),drafts.zh]]){
     const data=await doc.arrayBuffer(),check=await JSZip.loadAsync(data,{checkCRC32:true});
@@ -301,6 +329,38 @@ function senManuscript(d,figures,zh){
   const section=(title,...lines)=>parts.push([title,...lines.filter(Boolean)]);
   const heading=(cn,en)=>({heading:t(cn,en)});
   const m=d.model,lead=d.modules[0],de=d.de;
+  const provider=d.provider==='gdc'?'NCI Genomic Data Commons':'UCSC Xena GDC Hub';
+  const dataSource=d.tcga?(d.provider==='gdc'?'https://portal.gdc.cancer.gov/projects/'+d.source:tcgaHub+tcgaFile(d.source.slice(5))):
+    /^GSE\d+$/.test(d.source)?geoUrl(d.source):d.source;
+  const coverageSource='CellAge · '+d.panel.version+' · '+d.panel.attribution+' · '+d.panel.license+' · '+d.panel.url+' · '+d.panel.licenseUrl;
+  if(d.descriptive){
+    const top=d.dispersion[0];
+    section(t(d.source+' 的 CellAge 基因覆盖与表达概览','CellAge gene coverage and expression in '+d.source));
+    section(t('摘要','Abstract'),t('在 '+d.source+' 纳入的 '+d.n+' 份标本中，'+d.coverage.reference+' 个去重后的 CellAge 基因里有 '+d.coverage.measured+' 个具有完整表达记录，'+d.matched+' 个有个体间变异。',
+      'Among '+d.n+' retained specimens from '+d.source+', '+d.coverage.measured+' of '+d.coverage.reference+' unique CellAge genes had complete measurements and '+d.matched+' varied across observations.'));
+    section(t('方法','Methods'),
+      t('输入矩阵包含 '+d.input+' 份标本及 '+d.features+' 个特征。','The input matrix comprised '+d.input+' specimens and '+d.features+' features. ')+
+      (d.tcga?t('采用 '+provider+' 的 log₂(TPM + 1)，仅分析条形码 01 的原发肿瘤。','We used log₂(TPM + 1) from the '+provider+' and selected primary tumors with sample code 01. '):'')+
+      t('对具有受试者编号的样本，每人优先保留首份具有效随访的标本，其余按输入顺序取首份。去除 '+d.duplicates+' 份重复记录。',
+        'We retained one specimen per known participant, prioritizing the first with valid follow-up, and removed '+d.duplicates+' repeat records. ')+
+      (d.time.length?t('剔除 '+d.invalid+' 份无有效随访的标本。','We excluded '+d.invalid+' specimens without valid follow-up. '):''),
+      t('按 HGNC 历史符号统一基因名，去除多义映射和缺测值。','We reconciled historical HGNC symbols and excluded ambiguous mappings and incomplete measurements. ')+
+      (d.assay==='voom'?t('按基因合并计数并使用 log₂(CPM + 1)。','Gene-level sums were transformed to log₂(CPM + 1). '):
+        t('按基因计算输入表达值的均值。','Features mapping to one symbol were averaged. '))+
+      (top?t('以四分位距对可变基因的表达离散程度排序。','We ranked variable genes by interquartile range.'):''));
+    section(t('结果','Results'),
+      t('有 '+d.usableEndpoints+' 份可用随访，记录到 '+d.observedDeaths+' 例死亡（图 1A）。',
+        'We identified '+d.usableEndpoints+' eligible survival records and '+d.observedDeaths+' deaths (Figure 1A). ')+
+      (top?t('四分位距最大的基因为 '+top.gene+'，中位数为 '+top.median.toPrecision(3)+'，四分位距为 '+top.iqr.toPrecision(3)+'（图 1B）。',
+        top.gene+' led the dispersion ranking with a median of '+top.median.toPrecision(3)+' and an interquartile range of '+top.iqr.toPrecision(3)+' (Figure 1B).'):
+        t('未检出同时满足完整性和表达变异要求的 CellAge 基因（图 1B）。','No CellAge gene met both completeness and variability requirements (Figure 1B).')));
+    section(t('解释与限制','Interpretation and limitations'),senCoverageReason(d,t),
+      t('预后比较要求至少 20 份可用随访、8 例死亡和 5 个可变 CellAge 基因。本次仅作描述性分析，未生成风险分组或预后评分。',
+        'The prognostic comparison required at least 20 eligible survival records, eight deaths and five variable CellAge genes. This descriptive analysis generated no risk groups or prognostic scores.'),
+      d.retainedWithId<d.n?t('部分标本缺乏受试者编号，无法确认样本独立性。','Missing participant identifiers prevented verification of independence for some observations.'):'');
+    section(t('数据来源','Data sources'),dataSource,d.endpointResolved?d.endpoint:'',coverageSource);
+    return parts;
+  }
   const n=x=>Number.isFinite(x)?x.toFixed(3):'NA';
   const p=x=>x===0?'P < 1e-16':'P = '+reportP(x);
   const bh=x=>t('BH 校正 ','BH-adjusted ')+p(x);
@@ -380,10 +440,17 @@ function senManuscript(d,figures,zh){
       'Cellular senescence links altered proliferative capacity to secretory and immune programs. In bulk tissue, a shift in the abundance of a cell population can also change the apparent activity of these programs. Examining co-expression, transcriptional subtypes and immune composition in the same samples helps identify which signals warrant cellular localization.'),
     t('Xu 等在胶质瘤多队列中研究了衰老基因、预后和免疫治疗之间的联系 [1]。本研究将其思路应用于 '+d.source+'，'+(lead?'首先检验衰老基因的表达结构是否与更广泛的共表达模块相关。':'考察衰老相关转录模式的个体差异。'),'Xu and colleagues related senescence genes to prognosis and immunotherapy in multiple glioma cohorts [1]. We adapted this design to '+d.source+(lead?' and first asked whether structure in the senescence gene set coincided with broader co-expression modules.':' to characterize variation in senescence-associated expression across samples.'))+
       (m?t('随后独立评估衰老相关表达对生存排序的预测能力，避免把全队列分型信息带入模型选择。',' We separately assessed the ability of these transcripts to rank survival outcomes, keeping full-cohort subtyping outside model selection.'):''));
-  const sourceInfo=d.study?t(
+  const sourceInfo=d.tcga?t(
+    d.source+' 的蛋白编码基因表达来自 '+provider+'，采用 STAR 定量的 log₂(TPM + 1)。',
+    'We used STAR expression estimates for protein-coding genes from the '+provider+' ('+d.source+') on the log₂(TPM + 1) scale.')+
+    (d.provider==='gdc'?t('下载时优先选择配对标本，每组至多 '+TCGA_GROUP_CAP+' 份，分析范围限于已下载的子集。',
+      ' The download prioritized pairs and sampled up to '+TCGA_GROUP_CAP+' specimens per group. These estimates apply to the downloaded subset.'):''):
+    d.custom?t('表达矩阵由研究者提供。','The investigators supplied the bulk expression matrix.'):d.study?t(
     '表达谱来自 '+d.study.platform+'。'+d.study.description.zh,
     'Expression was measured on the '+d.study.platform+' array. '+d.study.description.en):'';
   const selection=t('输入 '+d.input+' 份标本、'+d.features+' 个表达特征。','The input contained '+d.input+' specimens and '+d.features+' expression features. ')+
+    (d.tcga?t('预后分析以患者为单位，选用条形码为 01 的原发肿瘤，排除其他标本 '+d.tissueExcluded+' 份。用条形码前 12 位标识患者。',
+      'For patient-level analysis we selected primary tumors (sample code 01), excluding '+d.tissueExcluded+' other specimens. The first 12 barcode characters identified each participant. '):'')+
     (d.identified?t('在 '+d.identified+' 份有受试者编号的标本中，每人保留首份具备有效随访的标本，无有效随访者保留首份标本，去除 '+d.duplicates+' 份重复记录。',
       'Among '+d.identified+' specimens with participant IDs, we retained the first with usable follow-up per participant, or the first available specimen otherwise. This removed '+d.duplicates+' repeat records. '):'')+
     (d.retainedWithId<d.n?t('分析中有 '+(d.n-d.retainedWithId)+' 份标本缺乏明确的受试者编号，按标本计算，无法核实个体独立性。',
@@ -609,8 +676,9 @@ function senManuscript(d,figures,zh){
   section(t('结论','Conclusion'),[conclusion,pathwayConclusion,immuneConclusion,
     !topSet&&lead?t(lead.name+' 与表达簇的相关系数为 '+n(lead.r)+'。',lead.name+' correlated with cluster membership at r = '+n(lead.r)+'.'):''
   ].filter(Boolean).join(t('',' ')));
-  section(t('数据与代码','Data and code availability'),d.geoTitle||'',/^GSE\d+$/.test(d.source)?geoUrl(d.source):d.source,
-    'CellAge · '+d.panel.version+' · '+d.panel.attribution+' · '+d.panel.license+' · '+d.panel.url+' · '+d.panel.licenseUrl,
+  section(t('数据与代码','Data and code availability'),d.geoTitle||'',dataSource,
+    d.tcga&&d.endpointResolved?d.endpoint:'',
+    coverageSource,
     'https://github.com/BOBOgdpu/bioinfo-workbench/tree/pages-v63');
   const refs=['Xu T, Huang J, Liu Y, et al. A machine learning-defined cellular senescence signature systematically enhances prognostication and guides immunotherapy strategies for the treatment of gliomas. npj Precis Oncol. 2026;10:58. doi:10.1038/s41698-025-01260-6.',
     'Avelar RA, Ortega JG, Tacutu R, et al. A multidimensional systems biology analysis of cellular senescence in aging and disease. Genome Biol. 2020;21:91. doi:10.1186/s13059-020-01990-9.',

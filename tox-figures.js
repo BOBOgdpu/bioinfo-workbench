@@ -79,7 +79,7 @@ function toxFigures(d) {
     }
     const tail = branches.length ? 650 : 483;
     panel('workflow',tail + (d.immune.length ? 119 : 0),'Study design and evidence integration',
-      d.source + '    ·    ' + contrast,
+      d.source + '    ·    ' + contrast + (d.cohort.paired?'    ·    '+count(d.cohort.paired,'paired participant'):''),
       'Differentially expressed genes were intersected with genes associated with '+chemical+' within the tested background.',
       '在本次检验的基因背景中，将差异基因与'+chemicalZh+'相关基因取交集。');
     const inputs = [
@@ -305,10 +305,13 @@ function toxFigures(d) {
     const plotHeight = 35*Math.max(...groups.map(rows=>rows.length),2);
     const height = 366 + plotHeight;
     const col = (width-48)/methods.length;
-    panel('immune',height,'Immune cell contrasts',contrast,
-      'Rank-biserial effects are positive for higher values in the comparison group. Stars reflect BH adjustment within each method.'+
+    const paired=d.immuneTest==='Paired t';
+    const effectName=paired?'Signed-rank effect':'Rank-biserial effect';
+    const testZh=paired?'配对 t 检验':d.immuneTest==='Participant CR2'?'参与者聚类稳健检验（CR2）':'Wilcoxon 秩和检验';
+    panel('immune',height,'Immune cell contrasts',contrast+'    ·    '+d.immuneTest,
+      effectName+'s describe the direction of rank differences. Stars reflect '+d.immuneTest+' tests with BH adjustment within each method.'+
       (hasSensitivity ? ' Open circles show the sensitivity analysis.' : ''),
-      '秩二列相关系数为正表示比较组取值较高。星号依据各方法内 BH 校正的 P 值。'+
+      (paired?'配对符号秩效应':'秩二列相关系数')+'描述秩差方向。星号依据'+testZh+'在各方法内经 BH 校正的 P 值。'+
       (hasSensitivity ? '空心圆表示敏感性分析。' : ''));
     groups.forEach((rows,k)=>{
       const start = 25+k*col;
@@ -330,7 +333,7 @@ function toxFigures(d) {
       });
     });
     const row = height-100;
-    text('Rank-biserial effect',mid,row-21,23,ink);
+    text(effectName,mid,row-21,23,ink);
     dot(98,row+17,7,blue);
     text('Higher in '+d.ref,117,row+24,20,ink,'left',false,270);
     dot(415,row+17,7,red);
@@ -352,7 +355,7 @@ function toxFigures(d) {
     const start = mid+120-cell*shown.length/2;
     const height = 302+39*names.length;
     panel('correlations',height,'Hub expression and immune composition',
-      'LM22 relative fractions    ·    Spearman rank correlation',
+      'LM22 relative fractions    ·    Spearman rank correlation'+(d.cohort.repeated?'    ·    '+count(d.cohort.units,'participant mean'):''),
       'Color shows Spearman ρ. Stars denote BH-adjusted P. A dash indicates a missing estimate.'+
       (shown.length<genes.length ? ' The first ten hubs are shown.' : ''),
       '颜色表示 Spearman 秩相关系数，星号依据 BH 校正 P 值，短横线表示缺少估计值。'+

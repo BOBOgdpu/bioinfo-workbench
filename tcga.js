@@ -22,6 +22,40 @@ function mountTcga(matrix,samples,genes,code){
     'TCGA-'+code+' · '+t+' primary tumors, '+n+' normal samples and '+size(matrix.rows.length)+' protein-coding genes. Both tissues retained for '+design.paired+' participants.'));
 }
 const bundledTcga=new Set(['LIHC','ESCA']);
+
+// OS is a patient-level endpoint. Never align a clinical file by column position.
+async function tcgaFollowUp(samples){
+  const project=state.source;
+  const code=project.slice(5);
+  if(!state.tcga||!tcgaProjects.includes(code))throw Error('Unknown TCGA project.');
+  const primary=samples.filter(s=>/-01[A-Z]?$/.test(s.id));
+  const patients=new Map(primary.map(s=>[s.id.slice(0,12),s]));
+  const records=new Map();
+  let source;
+  if(bundledTcga.has(code)){
+    const raw=await response('tcga-'+code.toLowerCase()+'-survival.tsv'+releaseQuery).then(res=>res.text());
+    const [header,...rows]=cells(raw);
+    if(header.join('|')!=='sample|OS.time|OS|_PATIENT')throw Error('Unexpected Xena survival fields.');
+    for(const [sample,time,event,id] of rows){
+      if(!patients.has(id)||sample.slice(0,12)!==id||!/-01[A-Z]?$/.test(sample))continue;
+      if(!Number.isFinite(+time)||!(+time>0)||!/^[01]$/.test(event))continue;
+      const previous=records.get(id);
+      if(previous&&(previous[0]!==+time||previous[1]!==+event))throw Error('Conflicting patient endpoints in Xena.');
+      records.set(id,[+time,+event]);
+    }
+    source='UCSC Xena GDC Hub · '+project+'.survival.tsv.gz · OS.time / OS';
+  }else{
+    const result=await planTcgaSurvival([...patients.values()],project);
+    for(const [sample,pair] of result.survival)records.set(sample.slice(0,12),pair);
+    source=result.source;
+  }
+  const aligned=samples.map(s=>/-01[A-Z]?$/.test(s.id)?records.get(s.id.slice(0,12)):null);
+  return {source,metadata:[
+    {label:'overall survival days',values:aligned.map(pair=>pair?.[0]??'')},
+    {label:'os event',values:aligned.map(pair=>pair?.[1]??'')}
+  ]};
+}
+
 async function loadBundledTcga(code){
   message('tcgaStatus',lng(`正在读取站点内置的 TCGA-${code} 表达矩阵…`,`Loading the bundled TCGA-${code} expression matrix…`));
   const prefix='tcga-'+code.toLowerCase();
@@ -120,18 +154,28 @@ $('tcgaImport').onclick=()=>{
   });
 };
 
+function tcgaProjectCode(value){
+  const code=value.trim().toUpperCase().replace(/^TCGA[ -]?/,'');
+  return tcgaProjects.includes(code)?code:'';
+}
+async function importTcgaProject(code){
+  $('tcgaAccession').value='TCGA-'+code;
+  $('tcgaProject').value=code;
+  linkTcga();
+  await action('tcgaDirectForm','tcgaStatus',()=>bundledTcga.has(code)?loadBundledTcga(code):loadGdcProject(code));
+}
 options('tcgaCodes',tcgaProjects.map(code=>['TCGA-'+code,'TCGA-'+code]));
 $('tcgaDirectForm').onsubmit=event=>{
   event.preventDefault();
   if($('demo').disabled)return;
-  const code=$('tcgaAccession').value.trim().toUpperCase().replace(/^TCGA[ -]?/,'');
-  if(!tcgaProjects.includes(code)){
+  const code=tcgaProjectCode($('tcgaAccession').value);
+  if(!code){
     clearImportStatus();
     message('tcgaStatus',lng('请输入可用的 TCGA 项目编号，例如 TCGA-LIHC 或 TCGA-BRCA。','Enter a TCGA project ID, such as TCGA-LIHC or TCGA-BRCA.'),true);
     return;
   }
   const button=event.currentTarget.querySelector('button');
   button.disabled=true;
-  action('tcgaDirectForm','tcgaStatus',()=>bundledTcga.has(code)?loadBundledTcga(code):loadGdcProject(code))
+  importTcgaProject(code)
     .finally(()=>{button.disabled=false;});
 };

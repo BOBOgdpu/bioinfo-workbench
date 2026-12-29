@@ -211,6 +211,8 @@ async function modelWeights(weights,outputs){
 // expression matrix. The CV lane has its own fold-specific discovery.
 function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
   const mapping=r.mapping;
+  const cv=outputs.validation;
+  const moduleSummary=r.indices.length<20?'Skipped · fewer than 20 samples':highlights.get('WGCNA module ∩ DEG')||'Unavailable';
   const context=[
     ['GO / KEGG enrichment','GO / KEGG'],
     ['GO biological process',libraries.bp[0]],
@@ -239,18 +241,18 @@ function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
     ['Focused phenotype','Focused phenotype score']
   ].filter(([,key])=>highlights.has(key));
   if(protocol.layout!=='branches'){
-    const c=r.cohort,cv=outputs.validation;
+    const c=r.cohort;
     const items=[
       ['Samples',r.ref+' (n='+r.nA+') vs '+r.test+' (n='+r.nB+')'],
       ['Quality control',c.sourceN+' input · '+c.excluded+' excluded · '+c.paired+' paired · PCA flags: '+flagged],
       [enginePlotLabel(r,false)+' · BH P '+r.operator+' '+r.alpha+' · |log₂FC| ≥ '+r.effect,mapping.n+' DEGs · '+mapping.up+' up · '+mapping.down+' down'],
       ...context.map(([label,key])=>[label,highlights.get(key)]),
-      ['WGCNA ∩ DEG',highlights.get('WGCNA module ∩ DEG')||'Unavailable'],
+      ['WGCNA ∩ DEG',moduleSummary],
       ['STRING ≥ '+protocol.network/1000+' · '+protocol.algorithms+' metrics · Top '+protocol.top,highlights.get('STRING and topology intersection')||highlights.get('STRING / topology')||'No eligible genes'],
       ['Hub expression',hubs.join(' / ')||'No eligible hubs'],
       ...downstream.map(([label,key])=>[label,highlights.get(key)])
     ];
-    if(protocol.stars===3)items.push(['Internal validation · five-fold CV',cv?'OOF AUC '+cv.auc+' · Brier '+cv.brier+' · Sens '+cv.sensitivity+' · Spec '+cv.specificity:'Unavailable']);
+    if(cv)items.push(['Internal validation · five-fold CV','OOF AUC '+cv.auc+' · Brier '+cv.brier+' · Sens '+cv.sensitivity+' · Spec '+cv.specificity]);
     return workflowPrint(items,protocol.layout,state.source+'   /   '+c.n+' samples   /   '+size(r.rows.length)+' tested features');
   }
   const w=1680,margin=60,width=750,right=w-margin-width;
@@ -261,7 +263,7 @@ function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
   const bottom=midEnd+downstreamHeight+42;
   const canvas=document.createElement('canvas');
   canvas.width=w;
-  canvas.height=bottom+(protocol.stars===3?242:0)+38;
+  canvas.height=bottom+(cv?242:0)+38;
   const ctx=figureContext(canvas);
   const ink='#143148',blue='#21578b',teal='#087467',plum='#754575';
   ctx.fillStyle='#fff';
@@ -322,7 +324,7 @@ function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
   ]);
   branch(1,'WGCNA and DEG overlap',[
     'Positive module   ·   |MM| > '+outputs.cuts.mm+'   ·   |GS| > '+outputs.cuts.gs,
-    highlights.get('WGCNA module ∩ DEG')||'Unavailable'
+    moduleSummary
   ]);
   branch(2,'STRING ≥ '+protocol.network/1000+' and network topology',[
     protocol.algorithms+' centrality measures   ·   Top '+protocol.top+' intersection',
@@ -337,15 +339,12 @@ function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
     label(hubs.length?'Hub expression and follow-up    ·    '+hubs.join('   /   '):'No eligible hubs for follow-up',w/2,midEnd+98,'bold 35',plum,'center');
     rows(downstream,margin+42,midEnd+159,98,2,plum);
   }
-  if(protocol.stars===3){
-    const cv=outputs.validation;
+  if(cv){
     box(margin,bottom+30,w-margin*2,212,'#eef4f7','#c1d4df');
     label('Internal validation    ·    stratified five-fold cross-validation',w/2,bottom+81,'bold 35',ink,'center');
-    label(cv?'Feature selection repeated in each training fold    ·    pooled held-out predictions':'Validation unavailable. See the analysis log.',w/2,bottom+126,'30',ink,'center');
-    if(cv){
-      label('ROC AUC '+cv.auc+'     ·     Brier '+cv.brier+'     ·     Sensitivity '+cv.sensitivity+'     ·     Specificity '+cv.specificity,w/2,bottom+176,'bold 33',blue,'center');
-      label('Classification threshold 0.5    ·    calibration and decision curves',w/2,bottom+218,'28',ink,'center');
-    }
+    label('Feature selection repeated in each training fold    ·    pooled held-out predictions',w/2,bottom+126,'30',ink,'center');
+    label('ROC AUC '+cv.auc+'     ·     Brier '+cv.brier+'     ·     Sensitivity '+cv.sensitivity+'     ·     Specificity '+cv.specificity,w/2,bottom+176,'bold 33',blue,'center');
+    label('Classification threshold 0.5    ·    calibration and decision curves',w/2,bottom+218,'28',ink,'center');
   }
   return canvas;
 }

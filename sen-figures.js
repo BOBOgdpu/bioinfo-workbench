@@ -722,6 +722,52 @@ function senFigures(d) {
     text((markers ? 'Mean log₂ expression difference' : 'Mean fraction difference')+' ('+sign+')',640,bottom+81,25);
   }
 
+  if(d.descriptive){
+    group('分析样本与基因覆盖','Specimens and gene coverage',panels=>{
+      function counts(key,titleZh,titleEn,zh,en,rows){
+        panel(panels,key,760,titleZh,titleEn,zh,en);
+        const max=Math.max(...rows.map(r=>r[1]),1);
+        rows.forEach(([label,value],i)=>{
+          const y=122+i*118;
+          text(label,67,y,27,ink,'left');
+          text(count(value),1010,y,28,ink,'right',true);
+          rect(67,y+17,940,34,grid);
+          rect(67,y+17,940*value/max,34,i===rows.length-1?teal:blue);
+        });
+      }
+      counts('eligibility','样本及随访覆盖','Specimens and follow-up',
+        '依次给出输入标本、符合组织要求的标本、去重后的分析单位、可用随访和死亡记录。','Input and eligible specimens, distinct analysis units, available follow-up and documented deaths.',
+        [['Input specimens',d.input],['Eligible specimens',d.input-d.tissueExcluded],
+          ['After resolving repeat specimens',d.input-d.tissueExcluded-d.duplicates],
+          ['Usable survival records',d.usableEndpoints],['Observed deaths',d.observedDeaths]]);
+      if(!d.dispersion.length){
+        counts('coverage','CellAge 基因覆盖','CellAge gene coverage',
+          '参考基因按历史名称统一后去重。有效表达要求全部纳入标本均有测量值。','Unique reconciled symbols and coverage among retained specimens. Complete measurements were required.',
+          [['Distinct reference symbols',d.coverage.reference],['Complete measurements',d.coverage.measured],['Variable CellAge genes',d.matched]]);
+        return;
+      }
+      const rows=d.dispersion.slice(0,10);
+      panel(panels,'dispersion',760,'CellAge 表达分布','CellAge expression distributions',
+        '按四分位距降序展示至多 10 个基因。点为中位数，粗线为四分位区间，细线为全距。',
+        'Up to ten genes ordered by interquartile range. Points mark medians, thick segments the interquartile interval and fine lines the observed range.',
+        'Median and interquartile interval    ·    n = '+d.n);
+      const xt=ticks(Math.min(...rows.map(r=>r.min)),Math.max(...rows.map(r=>r.max)));
+      const x=v=>280+690*(v-xt[0])/(xt.at(-1)-xt[0]);
+      for(const tick of xt){
+        line(x(tick),142,x(tick),635);
+        text(number(tick),x(tick),672,22,muted,'center',false,98);
+      }
+      text(d.assay==='voom'?'log₂(CPM + 1)':d.tcga?'log₂(TPM + 1)':'Expression',625,724,26);
+      rows.forEach((row,i)=>{
+        const y=142+493*(i+.5)/rows.length;
+        text(row.gene,53,y+8,26,ink,'left',false,208);
+        line(x(row.min),y,x(row.max),y,muted,2);
+        line(x(row.q1),y,x(row.q3),y,teal,12);
+        dot(x(row.median),y,8,blue,white,2);
+      });
+    });
+    return pages;
+  }
   group('研究流程','Study workflow',workflow);
   group('衰老相关基因表达簇与共表达模块','Expression clusters and co-expression modules',panels=>{
     if (d.k>1 && d.consensus?.length) consensus(panels);

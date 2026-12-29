@@ -154,7 +154,8 @@ function updateContrast(reset = false) {
   const items = groups.map(([group,n]) => [group, `${group} (n=${n})`]);
   const ref = reset ? '' : $('reference').value;
   const test = reset ? '' : $('case').value;
-  options('reference', items, ref);
+  const controls=reset && items.length===2 ? items.filter(([name])=>GeoMatrix.control.test(name)||/^(对照组|正常组|健康组)$/.test(name)) : [];
+  options('reference', items, controls.length===1 ? controls[0][0] : ref);
   options('case', items.filter(([group]) => group !== $('reference').value), test);
   const ready = groups.length >= 2;
   for (const id of ['reference','case','confirmGroups']) $(id).disabled = !ready;
@@ -209,13 +210,13 @@ function setData(matrix,samples,source,annotation=null,metadata=[]) {
   resetResults();
   $('confirmGroups').checked=false;
   attachClinicalFields(samples,metadata);
-  Object.assign(state,{matrix,samples,source,annotation,metadata,gdcEligible:null,geoCounts:false,geoImport:null,geoTechnology:'unknown',tcga:false,bundledTcga:false,bundledGeo:false,bundledStudy:null,geoFiles:[],geoTitle:'',organism:source==='GSE15605'?'Homo sapiens':''});
+  Object.assign(state,{matrix,samples,source,annotation,metadata,gdcEligible:null,tcgaProvider:null,tcgaFailed:0,geoCounts:false,geoImport:null,geoTechnology:'unknown',tcga:false,bundledTcga:false,bundledGeo:false,bundledStudy:null,geoFiles:[],geoTitle:'',organism:source==='GSE15605'?'Homo sapiens':''});
   const publicId=/^(?:GSE\d+|TCGA-[A-Z0-9]+)$/i.test(source);
   $('exportFolderLabel').hidden=publicId;
   $('exportFolder').placeholder=safeFolderName(source.replace(/\.(?:tsv|txt|csv)(?:\.gz)?$/i,''))||'Transcriptome';
   $('exportFolder').value=publicId?'':$('exportFolder').placeholder;
   state.exportPrefix=publicId?source.toUpperCase():uploadedFolderName();
-  $('geoGroupLabel').hidden=!metadata.length;
+  $('geoGroupLabel').hidden=!metadata.length||!/^GSE\d+$/.test(source);
   options('geoGroup', [['',lng('请选分组字段','Choose a metadata field')],...metadata.map((m,i)=>[String(i),m.label])]);
   document.dispatchEvent(new Event('workbenchdatachange'));
   sampleGroups(true, true);
@@ -299,10 +300,11 @@ $('upload').onclick=()=>action('upload','localStatus',async()=>{
   const matrix=parseMatrix(await file.text());
   const sampleTable=$('metadata').files[0];
   const map=new Map();
+  const metadata=[];
   if (sampleTable) {
     const [header,...data]=cells(await sampleTable.text()).map(row=>row.map(cell=>cell.trim().replace(/^"|"$/g,'')));
     const columns=header.map(clinicalKey);
-    const recognized=columns.filter(Boolean);
+    const recognized=header.map((name,i)=>columns[i]||name.toLowerCase()).filter(Boolean);
     if(new Set(recognized).size!==recognized.length)throw Error(lng('样本表中有重复的字段，请核对列名。','Check duplicate clinical column names.'));
     if (!columns.includes('sample')||!columns.includes('group')) throw Error(lng('样本表须包含 sample 和 group（或样本、分组）列。','Include sample and group columns.'));
     for (const row of data) {
@@ -312,11 +314,16 @@ $('upload').onclick=()=>action('upload','localStatus',async()=>{
       map.set(id,fields);
     }
     if (!matrix.ids.some(id=>map.has(id))) throw Error(lng('样本表没有与矩阵匹配的样本名。','No metadata sample matches the expression matrix.'));
+    // Keep endpoint, time unit and covariate columns aligned by sample ID.
+    const byId=new Map(data.map(row=>[row[columns.indexOf('sample')],row]));
+    header.forEach((label,i)=>{
+      if(label&&!columns[i])metadata.push({label,values:matrix.ids.map(id=>byId.get(id)?.[i]??'')});
+    });
   }
   const inferred=matrix.ids.map(id=>id.match(/^(.+?)[_.-](?:rep[_.-]?)?\d+$/i)?.[1]||'');
   const counts=new Map();
   inferred.forEach(x=>counts.set(x,(counts.get(x)||0)+1));
-  setData(matrix,matrix.ids.map((id,i)=>({id,group:sampleTable?'':counts.get(inferred[i])>=2?inferred[i]:'',...map.get(id)})),file.name);
+  setData(matrix,matrix.ids.map((id,i)=>({id,group:sampleTable?'':counts.get(inferred[i])>=2?inferred[i]:'',...map.get(id)})),file.name,null,metadata);
   message('localStatus',lng('矩阵已导入。请核对分组与比较方向。','Matrix loaded. Confirm groups and contrast direction.'));
 });
 $('confirmGroups').onchange=()=>{if(!$('confirmGroups').checked)resetResults();updateContrast();};
@@ -1369,7 +1376,7 @@ const translations = new Map([
  ['载入 GEO 示例','Load GEO example'],['查看数据来源','View dataset'],['或输入 GEO 编号','Or enter a GEO accession'],['从 GEO 下载','Download from GEO'],['分组元数据字段','Grouping metadata field'],
  ['导入自己的矩阵','Import your matrix'],['TSV，首列为基因或探针 ID，其余列为样本。支持已归一化 log₂ 表达值或原始整数 counts。','TSV with feature IDs in the first column and sample IDs in the remaining columns. Use normalized log₂ expression or raw integer counts.'],
  ['结果文件夹名称','Results folder name'],['同时用于下载文件名前缀。留空时使用矩阵文件名。','Also prefixes downloaded files. Leave blank to use the matrix filename.'],
- ['表达矩阵','Expression matrix'],['样本表','Sample metadata'],['UTF-8 · sample / group，可加 patient、histology、subtype','UTF-8 · sample / group, optional patient, histology, subtype'],['读取文件','Read files'],
+ ['表达矩阵','Expression matrix'],['样本表','Sample metadata'],['UTF-8 · sample / group，可加 patient、histology、subtype、time（月）、event（死亡 1，删失 0）','UTF-8 · sample / group, optional patient, histology, subtype, time (months), event (death 1, censored 0)'],['读取文件','Read files'],
  ['导入数据后可核对样本组别。','Import data to review sample groups.'],['分析方法','Analysis method'],['参照组','Reference'],['比较组','Comparison'],
  ['FDR 阈值','FDR cutoff'],['最小 |log₂FC|','Minimum |log₂FC|'],['核对或修改样本组别','Review and edit sample groups'],
  ['按患者编号识别配对及重复样本，使用 Benjamini–Hochberg 校正。','Participant IDs determine blocking for repeated samples. P values use Benjamini–Hochberg correction.'],['运行差异分析','Run differential analysis'],

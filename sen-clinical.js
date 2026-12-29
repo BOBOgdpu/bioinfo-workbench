@@ -2,7 +2,7 @@
 
 // Keep matrix positions throughout. Input durations are reported in unit,
 // while the model always receives months and 1 denotes an observed death.
-async function senClinical(samples, metadata, file = null, unit = 'auto') {
+async function senClinical(samples, metadata, file = null, unit = 'auto', cohort = {}) {
   const months = {days: 12 / 365.25, months: 1, years: 12};
   if (unit !== 'auto' && !Object.hasOwn(months, unit)) {
     throw Error(lng('生存时间单位应为天、月或年。', 'Choose days, months or years for survival time.'));
@@ -30,7 +30,20 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
     return null;
   }
 
-  function geoEndpoint() {
+  function metadataEndpoint() {
+    if (cohort.reason) return {reason: cohort.reason};
+    if (cohort.custom) {
+      const duration = field(/^time$/);
+      const status = field(/^event$/);
+      if (duration && status) {
+        if (unit === 'auto') unit = 'months';
+        return {
+          times: Array.from(duration.values, number),
+          events: Array.from(status.values, value => /^[01]$/.test(clean(value)) ? Number(value) : null),
+          source: 'Uploaded sample metadata time / event'
+        };
+      }
+    }
     const durations = [];
     for (const column of fields) {
       const parts = column.key.split(' ');
@@ -90,7 +103,8 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
     if (events.every(value => value === null)) {
       return {reason: 'The metadata does not identify which status means death. Supply event = 1 for death in a TSV.'};
     }
-    return {times: Array.from(column.values, number), events, source: 'GEO ' + column.label + ' / ' + event.label};
+    const source = cohort.source || (cohort.custom ? 'Uploaded sample metadata' : 'GEO');
+    return {times: Array.from(column.values, number), events, source: source + ' · ' + column.label + ' / ' + event.label};
   }
 
   function age(input) {
@@ -150,8 +164,37 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
       }
       table.set(id, record);
     }
-    const matched = samples.map(sample => table.get(clean(sample.id)));
-    if (!matched.some(Boolean)) throw Error(lng('临床 TSV 中没有与表达矩阵匹配的样本名。', 'No clinical TSV sample matches the expression matrix.'));
+    if (cohort.tcga) {
+      // OS is a patient outcome. A patient row and a tumor row (or two
+      // aliquots) may coexist, but their known endpoint fields must agree.
+      const byPatient = new Map();
+      for (const i of eligible) {
+        const id = samples[i].id;
+        const patient = id.slice(0,12);
+        const known = byPatient.get(patient) || {};
+        for (const record of [table.get(patient), table.get(id)]) {
+          if (!record) continue;
+          if (/^TCGA-/i.test(record.patient) && record.patient.toUpperCase() !== patient) {
+            throw Error(lng('临床表中的患者编号与样本条形码不符。', 'The clinical patient ID conflicts with the TCGA barcode. ')+id);
+          }
+          for (const label of ['time','event']) {
+            if (missing(record[label])) continue;
+            const value = number(record[label]);
+            if (known[label] !== undefined && known[label] !== value) {
+              throw Error(lng('同一患者的临床随访记录冲突，请核对后重试。', 'Conflicting survival records for the same participant. ')+patient+' · '+label);
+            }
+            known[label] = value;
+          }
+        }
+        byPatient.set(patient,known);
+      }
+    }
+    const matched = samples.map(sample => {
+      const exact = table.get(clean(sample.id));
+      if (!cohort.tcga || exact && !missing(exact.time) && !missing(exact.event)) return exact;
+      return table.get(sample.id.slice(0,12)) || exact;
+    });
+    if (!eligible.some(i => matched[i])) throw Error(lng('临床 TSV 中没有与可用表达标本匹配的编号。', 'No clinical TSV record matches an eligible specimen.'));
     if (unit === 'auto') unit = 'months';
     return {
       times: matched.map(record => number(record?.time)),
@@ -161,7 +204,11 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
     };
   }
 
-  const endpoint = file ? await readTable() : geoEndpoint();
+  // Prognosis is a participant-level outcome. Tissue type is defined by the
+  // barcode, independently of editable group names and the ordering of rows.
+  const eligible = samples.map((_, i) => i).filter(i =>
+    !cohort.tcga || /^TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}-01[A-Z]?(?:-|$)/i.test(samples[i].id));
+  const endpoint = file ? await readTable() : metadataEndpoint();
   const column = (label, pattern) => endpoint.column?.(label) || field(pattern)?.values || [];
   const patients = column('patient', /^(?:patient|subject|participant|donor)(?: id| number)?$/);
   const ages = column('age', /^age(?: at diag(?:nosis)?)?(?: in)?(?: years?| yrs?)?$/);
@@ -175,8 +222,13 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
   // Retain a representative even when that participant lacks an endpoint.
   const representatives = new Map();
   const identifiable = new Set();
-  samples.forEach((sample, index) => {
-    const patient = missing(patients[index]) ? sample.participant : patients[index];
+  const patientIds = samples.map((sample,i) => {
+    if (cohort.tcga) return sample.id.slice(0,12).toUpperCase();
+    return clean(missing(patients[i]) ? sample.participant : patients[i]);
+  });
+  eligible.forEach(index => {
+    const sample = samples[index];
+    const patient = patientIds[index];
     if (!missing(patient)) identifiable.add(index);
     const id = missing(patient) ? 'sample:' + sample.id : 'patient:' + clean(patient);
     const time = endpoint.times?.[index] * months[unit];
@@ -193,6 +245,14 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
     reason = 'Overall survival requires at least 20 subjects and 8 deaths. Found ' + usable.length + ' subjects and ' + deaths + ' deaths.';
   }
   const indices = (reason ? unique : usable).map(row => row.index);
+  const retained = new Set(indices);
+  const representativesByIndex = new Set(unique.map(row => row.index));
+  const eligibleSet = new Set(eligible);
+  const selection = samples.map((sample, i) => [
+    sample.id, patientIds[i] || '', sample.group || '', retained.has(i),
+    !eligibleSet.has(i) ? 'outside primary tumor cohort' :
+      !representativesByIndex.has(i) ? 'repeat specimen' : retained.has(i) ? 'included' : 'invalid endpoint'
+  ]);
   const clinical = {};
   const source = [endpoint.source || 'Sample metadata'];
   if (endpoint.source) source.push(unit === 'months' ? 'months' : unit + ' converted to months');
@@ -208,7 +268,8 @@ async function senClinical(samples, metadata, file = null, unit = 'auto') {
     indices, time: reason ? [] : usable.map(row => row.time),
     event: reason ? [] : usable.map(row => row.event),
     clinical, ici: responses, reason, source: source.join(', '), unit,
-    duplicates: samples.length - unique.length, invalid: unique.length - usable.length,
+    selection, tissueExcluded: samples.length - eligible.length,
+    duplicates: eligible.length - unique.length, invalid: unique.length - usable.length,
     identified: identifiable.size, retainedWithId: indices.filter(i => identifiable.has(i)).length,
     usableEndpoints: usable.length, observedDeaths: deaths, endpointResolved: !!endpoint.source
   };

@@ -127,7 +127,8 @@ async function tissueSensitivity(r,outputs,designs){
   }
   const arms=[];
   for(const indices of designs){
-    const fit=await runDifferential({indices,fold:true,strict:r.operator==='<',alpha:r.alpha,effect:r.effect});
+    const fit=await runDifferential({indices,fold:true,strict:r.operator==='<',alpha:r.alpha,effect:r.effect,
+      planner:!!r.autoContrast,autoContrast:r.autoContrast});
     arms.push(new Map(advancedGenes(fit).map(row=>[row.gene,row])));
   }
   let first=0,swapped=0,both=0;

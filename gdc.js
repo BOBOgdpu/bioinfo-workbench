@@ -98,7 +98,7 @@ function starTpm(text){
 async function loadGdcProject(code){
   message('tcgaStatus',lng(`正在查询 TCGA-${code} 的 GDC 样本…`,`Finding GDC samples for TCGA-${code}…`));
   const {picked,counts}=await findGdcSamples(code);
-  if(counts.some(n=>n<2))throw Error(lng(
+  if(picked.length<4||counts[1]<2)throw Error(lng(
     `TCGA-${code} 可用样本为原发肿瘤 ${counts[1]} 个、正常组织 ${counts[0]} 个，无法完成当前肿瘤与正常组织的两组比较（每组至少 2 个）。`,
     `TCGA-${code} has ${counts[1]} eligible primary tumors and ${counts[0]} normal tissues. This contrast requires at least two samples per group.`));
   const downloaded=new Array(picked.length), failed=[];
@@ -120,7 +120,7 @@ async function loadGdcProject(code){
   const values=downloaded.filter(Boolean);
   const loadedNormal=values.filter(result=>result.sample.group===normal).length;
   const loadedTumor=values.length-loadedNormal;
-  if(loadedNormal<2||loadedTumor<2)throw Error(lng(
+  if(values.length<4||loadedTumor<2)throw Error(lng(
     `仅成功加载 ${loadedTumor} 个肿瘤、${loadedNormal} 个正常样本，${failed.length} 个文件失败（${gdcFailureSummary(failed)}）。可在「更多导入方式」下载并导入同项目的 Xena 矩阵。`,
     `Only ${loadedTumor} tumors and ${loadedNormal} normals loaded; ${failed.length} files failed (${gdcFailureSummary(failed)}). Download and import the project’s Xena matrix under More import options.`));
   const model=values[0].model;
@@ -142,6 +142,11 @@ async function loadGdcProject(code){
     `GDC 可选样本：肿瘤 ${counts[1]}、正常 ${counts[0]}。本次优先成对纳入，每组最多 ${TCGA_GROUP_CAP} 例。`,
     `Eligible GDC samples: ${counts[1]} tumor and ${counts[0]} normal. This import prioritizes complete pairs, with a cap of ${TCGA_GROUP_CAP} per group.`);
   $('tcgaStatus').append(suffix);
+  if(loadedNormal<2){
+    const note=document.createElement('p');
+    note.textContent=lng('正常组织不足两例，可运行细胞衰老方案。前四套方案需要补充对照或指定两个有效组别。','Fewer than two normal specimens. Senescence analysis is available. The first four plans require two eligible groups.');
+    $('tcgaStatus').append(note);
+  }
   if(failed.length){
     const note=document.createElement('p');
     note.textContent=lng('以下样本下载失败，未纳入：','Download failed for these excluded samples: ')+failed.map(f=>f.id).sort().join(', ')+' ('+gdcFailureSummary(failed)+')';

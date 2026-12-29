@@ -820,17 +820,23 @@ export function geneSetTest(weights, sets) {
   return setAnalysis([weights],sets,'workbench-gsea.R','run_gsea(values,sets)');
 }
 
-export async function rankHubs(edges, top, methodCount, maxVisits) {
+export async function rankHubs(edges, top, methodCount, maxVisits, cliqueRows) {
   const r = await ready();
   const path = '/tmp/wb-topology.tsv';
+  const countPath = '/tmp/wb-cliques.tsv';
   if (![top,methodCount,maxVisits].every(Number.isInteger)) throw Error('Invalid network settings');
   try {
     const text = edges.map(([a,b]) => a+'\t'+b).join('\n')+'\n';
     await r.FS.writeFile(path, new TextEncoder().encode(text));
+    if (cliqueRows) {
+      const histogram = cliqueRows.map(row => row.join('\t')).join('\n')+'\n';
+      await r.FS.writeFile(countPath, new TextEncoder().encode(histogram));
+    }
     return await r.evalRString(`local({top <- ${top}; methodCount <- ${methodCount}; maxVisits <- ${maxVisits}
+      countPath <- ${cliqueRows ? '"'+countPath+'"' : 'NULL'}
       ${await bulkProgram('workbench-topology.R')}
     })`);
-  } finally { await r.evalRVoid(`unlink("${path}")`); }
+  } finally { await r.evalRVoid(`unlink(c("${path}", "${countPath}"))`); }
 }
 
 export function signatureScores(matrix, sets, method) {

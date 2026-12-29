@@ -146,40 +146,23 @@ async function loadToxCatalog(){
   return toxCatalogRequest;
 }
 
-// Only trust the original unedited GEO labels and an identifiable reference.
+// Automatic contrasts apply only to unedited source labels in the original direction.
 function toxAutoContrast(){
   if(!toxOriginalGroups||toxOriginalGroups.matrix!==state.matrix||$('confirmGroups').checked)return '';
   const ref=$('reference').value,test=$('case').value;
   if(!ref||!test||!state.samples.every((s,i)=>s.group===toxOriginalGroups.groups[i]))return '';
+  if(state.tcga&&ref===normal&&test===tumor&&state.samples.every(s=>
+    s.group===(s.id.slice(13,15)==='11'?normal:tumor)))return 'TCGA · 11 normal vs 01 primary tumor';
   if(state.bundledGeo&&state.source==='GSE15605'&&ref==='Normal skin'&&test==='Primary melanoma')return 'Bundled primary vs normal contrast';
   if(!state.geoImport?.groupField||state.geoImport.external||eligibleGroups().size!==2)return '';
   if(!state.samples.every(s=>s.group===ref||s.group===test)||!GeoMatrix.control.test(ref)||GeoMatrix.control.test(test))return '';
   return 'GEO · '+state.geoImport.groupField;
 }
 
-function toxRequestedGSE(){
-  return $('toxAccession').value.trim().toUpperCase();
-}
-
-function toxNeedsImport(){
-  const id=toxRequestedGSE();
-  return !state.matrix||id!==state.source&&(!!id||/^GSE\d+$/.test(state.source));
-}
-
-async function importToxGSE(id){
-  const previous=state.matrix;
-  $('accession').value=id;
-  if(id==='GSE15605')await $('demo').onclick();
-  else await $('geo').onclick();
-  if(!state.matrix||state.matrix===previous||state.source!==id){
-    throw Error($('geoStatus').innerText||lng('请检查该编号在 GEO 中的可用矩阵。','Check the available GEO matrices.'));
-  }
-}
-
 function installToxOptions(){
   $('toxOptions').innerHTML=`
     <div class="tox-byline"><label id="toxGSELabel" for="toxAccession"></label><button type="button" class="secondary" id="toxDemo"></button></div>
-    <input id="toxAccession" type="text" autocomplete="off" placeholder="GSE24807" maxlength="16">
+    <input id="toxAccession" type="text" list="tcgaCodes" autocomplete="off" spellcheck="false" maxlength="16">
     <small id="toxGroupHint"></small>
     <div id="toxPicker">
       <div class="tox-byline"><label for="toxPollutant" id="toxPollutantLabel"></label>
@@ -233,30 +216,13 @@ function installToxOptions(){
   $('toxSearch').onchange=event=>event.stopPropagation();
   $('toxOptions').addEventListener('change',event=>{
     if(['toxSource','toxPollutant'].includes(event.target.id))$('toxDimer').checked=false;
-    if(['toxQuality','toxDock'].includes(event.target.id))event.target.dataset.cohort=toxRequestedGSE()||state.source||'';
+    if(['toxQuality','toxDock'].includes(event.target.id))event.target.dataset.cohort=bulkAccession('toxicology')||state.source||'';
     if(['toxSource','toxPollutant','toxName','toxTargets','toxLocal','toxCTDFile'].includes(event.target.id))$('toxDock').value='';
     if(event.target.id==='toxLocal')$('toxCTDFile').value='';
   });
   document.addEventListener('workbenchdatachange',()=>{
     toxOriginalGroups={matrix:state.matrix,groups:state.samples.map(s=>s.group)};
-    $('toxAccession').value=/^GSE\d+$/.test(state.source)?state.source:'';
-    for(const id of ['toxQuality','toxDock']){
-      const field=$(id);
-      if(!/^GSE\d+$/.test(state.source)||field.dataset.cohort!==state.source)field.value='';
-    }
   });
-  $('accession').addEventListener('input',()=>{
-    if($('geo').disabled)return;
-    $('toxAccession').value=$('accession').value;
-    if(!$('toxOptions').hidden)$('toxAccession').dispatchEvent(new Event('change',{bubbles:true}));
-  });
-  $('toxAccession').oninput=()=>{
-    $('accession').value=toxRequestedGSE();
-    $('toxAccession').dispatchEvent(new Event('change',{bubbles:true}));
-  };
-  $('toxAccession').onkeydown=event=>{
-    if(event.key==='Enter'){event.preventDefault();$('rpRun').click();}
-  };
   $('toxDemo').onclick=async()=>{
     if($('geo').disabled)return;
     $('accession').value=toxDemo;
@@ -277,12 +243,10 @@ function drawToxOptions(selected,profile,busy){
   $('toxDemo').disabled=busy||$('demo').disabled||state.source===toxDemo;
   $('toxDemo').textContent=lng('载入 GSE24807','Load GSE24807');
   $('toxArticle').textContent=lng('原文 · Zhang 等 ↗','Zhang et al. ↗');
-  $('toxGSELabel').textContent=lng('单个 Bulk 队列','Single bulk cohort');
-  $('toxAccession').placeholder=hasData&&!/^GSE\d+$/.test(state.source)?state.source:lng('输入 GSE 编号，如 GSE24807','Enter an accession, e.g. GSE24807');
-  $('toxGroupHint').textContent=toxRequestedGSE()==='GSE15605'?
+  drawBulkSource('toxicology');
+  $('toxGroupHint').textContent=bulkAccession('toxicology')==='GSE15605'?
     lng('示例默认比较原发黑色素瘤与正常皮肤，排除转移样本。','Example preset: primary melanoma vs normal skin, excluding metastases.'):
-    hasData&&!toxNeedsImport()?lng('当前矩阵 · ','Current matrix · ')+state.source:
-    lng('自动读取人类 Bulk 矩阵，以可识别的对照组为参照。','Load human bulk data and use the identifiable control as reference.');
+    bulkSourceDescription('toxicology');
   $('toxPollutantLabel').textContent=lng('研究污染物','Pollutant');
   $('toxFind').textContent=lng('搜索','Search');
   $('toxSearch').placeholder=lng('名称、缩写或 CTD 编号','Name, abbreviation or CTD ID');

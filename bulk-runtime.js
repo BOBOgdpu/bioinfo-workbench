@@ -117,8 +117,30 @@ function recordBulkCache(method) {
   cached[method]=(cached[method]||0)+1;
 }
 
+async function largeGraphCliques(edges) {
+  const worker = new Worker('./clique-worker.js' + releaseQuery);
+  try {
+    const result = await new Promise((resolve, reject) => {
+      worker.onmessage = ({data}) => data.error ? reject(Error(data.error)) : resolve(data);
+      worker.onerror = event => reject(Error(event.message || 'Could not load clique worker.'));
+      worker.postMessage({edges, limit: 50000000});
+    });
+    const {rows, ...summary} = result;
+    if (bulkSession) {
+      archivedEngine.cliqueSearches ??= [];
+      archivedEngine.cliqueSearches.push({method:'Pivoted Bron–Kerbosch (shared worker)', ...summary});
+    }
+    return rows;
+  } finally {
+    worker.terminate();
+  }
+}
+
 async function planRankHubs(edges, top, count, maxVisits=200000) {
-  const raw=await (await analysisEngine()).rankHubs(edges.map(([a,b])=>[a,b]),top,count,maxVisits);
+  const pairs = edges.map(([a,b]) => [a,b]);
+  const args = [pairs,top,count,maxVisits];
+  if (pairs.length >= 3000) args.push(await largeGraphCliques(pairs));
+  const raw=await (await analysisEngine()).rankHubs(...args);
   const [header,...data]=cells(raw);
   const rows=data.map(row=>row.map((v,i)=>i===0||i===3?v:+v));
   rows.sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));

@@ -290,9 +290,27 @@ async function toxDocking(d,outputs){
   return {summary:valid.length+' imported, '+(raw.length-valid.length)+' unmatched records omitted'};
 }
 
+function toxInputCohort(r){
+  const sourceType=state.tcga?state.tcgaProvider:state.bundledGeo||state.geoImport?'geo':'upload';
+  const url=sourceType==='gdc'?'https://portal.gdc.cancer.gov/projects/'+state.source:
+    sourceType==='xena'?tcgaHub+tcgaFile(state.source.replace(/^TCGA-/,'')):
+    sourceType==='geo'?geoUrl(state.source):'';
+  return {
+    sourceType,url,tcga:state.tcga,
+    groupLabels:[reportText(r.ref),reportText(r.test)],
+    groupLabelsZh:chineseGroups(state.source,r.ref,r.test),
+    specimens:r.indices.length,units:r.design.blocks.size,paired:r.design.paired,repeated:r.design.repeated,
+    eligible:r.cohort.sourceN,loaded:r.cohort.loaded,excluded:r.cohort.excluded,
+    hasClinicalAnnotations:r.indices.some(i=>state.samples[i].histology||state.samples[i].subtype),
+    ...(sourceType==='gdc'?{groupCap:TCGA_GROUP_CAP,failedDownloads:state.tcgaFailed}:{})
+  };
+}
+
 async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previews,savePlot,tables}){
   if(!genes.length)throw Error(lng('未识别到唯一的人类基因符号，请核对平台注释。','No unambiguous human symbols. Check platform annotation.'));
-  const d={source:state.source,ref:r.ref,test:r.test,nRef:r.nA,nTest:r.nB,scope:$('toxSource').value,
+  const cohort=toxInputCohort(r);
+  const [ref,test]=cohort.groupLabels;
+  const d={source:state.source,cohort,ref,test,nRef:r.nA,nTest:r.nB,scope:$('toxSource').value,
     background:genes.length,degCount:degs.length,cuts:outputs.cuts,terms:[],edges:[],candidates:[],hubs:[],
     immune:[],correlations:[],tf:[],dock:[],structures:{runs:[],failures:[]},expression:[],profile:toxSettings(profile)};
   message('researchRunStatus',lng('正在匹配化学物证据与基因符号…','Matching chemical evidence and gene symbols…'));
@@ -315,7 +333,6 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   await toxOverlap(d,universe,hits,r,evidence,outputs);
   mark('Chemical gene overlap',d.p==null?'empty':'completed',d.background,'BH < '+r.alpha+' · |log₂FC| ≥ '+r.effect,d.origin,
     d.overlap.length+' shared, '+d.targetCount+' measured targets, '+(d.p==null?'enrichment not estimable':'P '+reportP(d.p)),'Primary');
-  if(!d.targetCount)throw Error(lng('基因集与矩阵没有可比符号，请检查物种、平台和 ID。','No gene-set symbols matched. Check species, platform and identifiers.'));
   if(d.overlap.length&&d.background>=MIN_ORA_BACKGROUND){
     const shared=new Set(d.overlap.map(g=>g.gene));
     const input=universe.map(g=>({gene:g.gene,call:shared.has(g.gene)?'up':''}));
@@ -358,8 +375,11 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   }
   if(d.immune.length){
     d.immuneTest??=r.design.repeated?scoreDesign(r).label:'Wilcoxon rank sum';
-    outputs.tsv('immune-contrasts',[['method','cell','rank_biserial','P','BH','test','within_pair_change','within_P','within_BH'],
-      ...d.immune.map(x=>[x.method,x.name,x.effect,x.p,x.q,d.immuneTest,x.within??'NA',x.withinP??'NA',x.withinQ??'NA'])]);
+    const optional=value=>Number.isFinite(value)?value:'NA';
+    outputs.tsv('immune-contrasts',[['method','cell','rank_biserial','P','BH','test','within_pair_change','within_P','within_BH',
+      'independent_units','paired_participants','participant_mean_change','SE_delta','df'],
+      ...d.immune.map(x=>[x.method,x.name,x.effect,x.p,x.q,d.immuneTest,optional(x.within),optional(x.withinP),optional(x.withinQ),
+        cohort.units,cohort.paired,cohort.repeated?optional(x.delta):'NA',optional(x.se),optional(x.df)])]);
   }
   if(d.hubs.length){
     if(lm)await step('Hub–LM22',d.hubs.length*lm.length,'BH < 0.05','Spearman','Association',()=>toxCorrelations(d,r,lm,outputs));
@@ -397,11 +417,14 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   const figures=toxFigures(d).concat(toxDockFigures(d));
   if(d.expression.length){
     const box=planCanvas('Hub expression','').canvas;
-    drawScoreBoxplots(box,'Hub gene expression','Original group contrast   ·   feature-wide BH adjustment',r.method==='limma'?'Expression (log₂)':'log₂ CPM',d.expression,r.nA,r.ref,r.test);
+    drawScoreBoxplots(box,'Hub gene expression','Original group contrast   ·   feature-wide BH adjustment',r.method==='limma'?'Expression (log₂)':'log₂ CPM',d.expression,r.nA,d.ref,d.test);
     const pos=figures.findIndex(x=>x.key==='network');
     figures.splice(pos+1,0,{key:'Hub-expression',canvas:box,zh:'相同队列中枢纽基因的表达分布，星号依据原差异分析的 BH 校正 P 值。',en:'Expression of prioritized genes in the discovery samples. Stars reflect the original feature-wide BH adjustment.'});
   }
-  if(lm)figures.splice(figures.findIndex(x=>x.key==='immune')+1,0,{key:'immune-all-boxes',canvas:$('lm22All'),zh:'LM22 的 22 类免疫细胞相对比例。各组箱体显示四分位距，显著性在全部细胞类型中校正。',en:'Distributions of the 22 LM22 fractions. Boxes span the interquartile range. BH correction covers all cell types.'});
+  if(lm){
+    if(d.ref!==r.ref||d.test!==r.test)drawAllLm22(lm,r.nA,d.ref,d.test,d.immuneTest);
+    figures.splice(figures.findIndex(x=>x.key==='immune')+1,0,{key:'immune-all-boxes',canvas:$('lm22All'),zh:'LM22 的 22 类免疫细胞相对比例。各组箱体显示四分位距，显著性在全部细胞类型中校正。',en:'Distributions of the 22 LM22 fractions. Boxes span the interquartile range. BH correction covers all cell types.'});
+  }
   for(const f of figures){
     const key=f.key==='workflow'?'Study-workflow':titles[f.key]?'tox-'+f.key:f.key;
     if(titles[f.key]&&!figureNames[key])figureNames[key]=titles[f.key];
@@ -417,7 +440,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     for(const {canvas,name} of changes)await savePlot(canvas,name);
     message('researchRunStatus',lng('正在核对中英文手稿和图件…','Checking both manuscripts and figures…'));
     const release=new URLSearchParams(releaseQuery).get('v');
-    const settings={workflow:'bulk-2.8',release,engine:bulkLanguage(),protocol:'toxicology',design:'single cohort',source:d.source,profile:d.profile,reference:r.ref,comparison:r.test,
+    const settings={workflow:'bulk-2.8',release,engine:bulkLanguage(),protocol:'toxicology',source:d.source,cohort,profile:d.profile,reference:r.ref,comparison:r.test,
       method:r.method,estimator:engineMethod(r.method),version:r.version,runtime:r.runtime,design:r.fitInfo,cuts:d.cuts,alpha:r.alpha,effect:r.effect,
       origin:d.origin,chemical:d.chemical,chemicalId:d.chemicalId,reportDate:d.reportDate,overlapScreens:d.screens,ellipse:$('ellipseMode').value,cleanFigures:state.cleanFigures,
       plots:Object.fromEntries(previews.map(({canvas,name})=>[name,plotOptions(canvas.id||canvas.dataset.figureKey)]))};

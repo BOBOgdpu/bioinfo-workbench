@@ -108,7 +108,7 @@ def _topology_epc(n, edges):
     return scores
 
 
-def rank_hubs(edges, top, methodCount=6, maxVisits=200000):
+def rank_hubs(edges, top, methodCount=6, maxVisits=200000, clique_rows=None):
     """Return TSV for the protocol's two, three or six centrality rankings."""
     metrics = ["Degree", "MCC", "MNC", "EPC estimated", "Betweenness", "Closeness"]
     if methodCount not in (2, 3, 6) or top < 1:
@@ -126,7 +126,16 @@ def rank_hubs(edges, top, methodCount=6, maxVisits=200000):
             raise ValueError("Self edges must be removed before centrality scoring.")
         adj[a][b] = adj[b][a] = None
     nodes = range(len(names))
-    columns = [list(map(len, adj)), _topology_mcc(adj, maxVisits)]
+    if clique_rows is None:
+        mcc = _topology_mcc(adj, maxVisits)
+    else:
+        mcc = [0] * len(names)
+        weights = {k: math.factorial(k - 1) for k in {row[1] for row in clique_rows}}
+        for symbol, size, number in clique_rows:
+            mcc[positions[symbol]] += number * weights[size]
+        if not all(mcc):
+            raise ValueError("Incomplete clique histogram")
+    columns = [list(map(len, adj)), mcc]
     if methodCount >= 3:
         columns.append([_topology_mnc(adj, i) for i in nodes])
     if methodCount == 6:
