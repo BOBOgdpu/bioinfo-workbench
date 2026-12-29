@@ -2,7 +2,7 @@
 
 // Assemble the two languages from one run. The same code also handles reports
 // reconstructed from an earlier archive with the original figure bytes.
-const reportingRelease='bulk-2.16.0';
+const reportingRelease='bulk-2.21.3-r1';
 const sourceRepository='https://github.com/BOBOgdpu/bioinfo-workbench/tree/pages-v63';
 
 function manuscriptContext(study,zh){
@@ -45,8 +45,8 @@ function analysisTitle(c){
 
 function studyAbstract(c){
   const {say,zh,settings,cohort:k,deg,fmt,test,ref,blocked,hasSwap,paired,module,linked,cv,lm,reruns,fixed,hubs,rows,findings,plan}=c;
-  const intro=reruns.length?say('评估组织取样和基因筛选对转录组候选名单的影响。',
-    'We assessed how tissue sampling and repeated feature selection affected the stability of a candidate gene panel.'):
+  const intro=reruns.length?say('比较两组的基因表达，并评估样本构成对枢纽基因筛选的影响。',
+    'We compared gene expression between groups and examined how sample composition affected hub selection.'):
     cv?say('评估基因表达特征对两组样本的区分能力及其在预设阈值下的误判。',
       'We assessed how well expression profiles distinguished the two groups and examined errors at the prespecified threshold.'):
       say('比较两组的表达差异'+(linked?'，并识别与表型相关的网络枢纽':'')+'。',
@@ -59,8 +59,12 @@ function studyAbstract(c){
     'The model accounted for within-participant correlation'+(hasSwap?', and we repeated the contrast in two complementary sample selections':'')+'.'));
   if(lm.length&&linked)methods.push(say('用 LM22 估计相对免疫组成，并将共表达模块与差异基因的交集用于 STRING 网络筛选。',
     'We estimated relative immune composition with LM22 and ranked differentially expressed module members in STRING.'));
-  if(reruns.length)methods.push(say('重抽样分别检验固定基因的表达差异和完整流程中基因的再次入选情况。',
+  if(fixed.length&&reruns.length)methods.push(say('重抽样分别检验固定基因的表达差异和完整流程中基因的再次入选情况。',
     'Resampling assessed expression contrasts for fixed genes and selection frequencies after repeating the full screen.'));
+  else if(reruns.length)methods.push(say('每次自助重抽样均从差异分析开始重新筛选候选基因。',
+    'We repeated candidate selection from differential expression onward in each bootstrap sample.'));
+  else if(fixed.length)methods.push(say('固定候选基因名单后，重抽样评估表达差异的稳定性。',
+    'We resampled the cohort to assess expression differences for a fixed set of candidates.'));
   if(cv)methods.push(say('分层五折交叉验证在每个训练折内重复特征筛选。',
     'Stratified five-fold cross-validation repeated feature selection within each training fold.'));
   const s=k.sensitivity;
@@ -80,6 +84,10 @@ function studyAbstract(c){
     const range=Math.min(...freq)===Math.max(...freq)?String(freq[0]):Math.min(...freq)+'–'+Math.max(...freq);
     results.push(say(hubs.length+' 个候选基因各自在 '+reruns.length+' 次完整重筛中入选 '+range+' 次。',
       'Each of the '+hubs.length+' candidates was selected in '+range+' of '+reruns.length+' complete screens.'));
+  }else if(reruns.length){
+    const empty=reruns.filter(x=>!x.retained.trim()).length;
+    results.push(say('全队列未筛得枢纽基因。完成的 '+reruns.length+' 次重筛中，'+empty+' 次未选出基因。',
+      'The full-cohort screen retained no hubs. Of '+reruns.length+' completed bootstrap screens, '+empty+' retained no genes.'));
   }else if(cv){
     const sens=(100*cv.sensitivity).toFixed(1)+'%',spec=(100*cv.specificity).toFixed(1)+'%';
     results.push(say('合并折外预测的 AUC 为 '+(+cv.AUC).toFixed(3)+'。在阈值 '+cv.cutoff+' 下，灵敏度为 '+sens+'，特异度为 '+spec+'。',
@@ -117,9 +125,9 @@ function articleMethods(original,c){
   if(plan){
     methods.push({heading:say('分析层次与研究问题','Analysis hierarchy')},
       say('主分析依次回答三个问题。两组有哪些表达差异？免疫细胞的相对组成有何变化？与分组正相关的共表达模块中，哪些差异基因同时位于互作网络的中心？通路和免疫评分用于解释组织差异，不参与候选基因的筛选。'+
-         (fixed.length||cv?'内部重抽样用于检验主分析的稳健性。':'')+'调控因子、药物互作及补充分析用于提出后续研究假设。',
+         (fixed.length||reruns.length||cv?'内部重抽样用于检验主分析的稳健性。':'')+'调控因子、药物互作及补充分析用于提出后续研究假设。',
         'The primary analyses examined differential expression, relative immune composition and the prioritization of network hubs among differentially expressed members of a positively associated module. We used pathway and immune scores to interpret the tissue contrast. Neither determined eligibility for hub selection.'+
-         (fixed.length||cv?' Internal resampling assessed the robustness of the primary findings.':'')+' Regulatory annotations, drug interactions and supplementary analyses generated hypotheses for follow-up.'));
+         (fixed.length||reruns.length||cv?' Internal resampling assessed the robustness of the primary findings.':'')+' Regulatory annotations, drug interactions and supplementary analyses generated hypotheses for follow-up.'));
   }
   for(const item of original.slice(1)){
     if(item.heading){methods.push(item);continue;}
@@ -230,8 +238,16 @@ function articleResults(section,supplement,c){
     if(item.heading){
       closeTopic();
       topic=item.heading;
-      const name=topic==='WGCNA and hub selection'?'Co-expression and network hubs':
-        topic==='Internal stability and pathway associations'?'Expression stability and repeat selection':topic;
+      let name=topic;
+      if(topic==='WGCNA and hub selection')name=c.linked?'Co-expression and network hubs':'Co-expression screening';
+      if(topic==='Internal stability and pathway associations'||(topic==='Pathway associations'&&c.reruns.length)){
+        name=c.fixed.length?'Expression stability and repeat selection':'Repeat selection and pathway analysis';
+      }
+      if(!c.hubs.length){
+        if(topic==='Global TF activity and hub associations')name='Global TF activity';
+        if(topic==='Pathways by phenotype and hub expression')name='Pathways by phenotype';
+        if(topic==='表达差异与基因名单的稳定性')name='重抽样筛选结果';
+      }
       result.push({heading:name});
       continue;
     }
@@ -344,8 +360,20 @@ function studyContribution(c){
       (s.exploratory?'低于预设的 80% 保留标准，表明名单受选样影响较大。':'达到预设的 80% 保留标准。'),
       'Changing only the retained specimens for repeatedly sampled participants isolated the effect of sample choice. The proportion of genes meeting the thresholds in the original direction in both selections ('+p+') '+(s.exploratory?'fell below':'met')+' the prespecified 80% retention criterion.'));
   }
+  const network=c.rows('WGCNA-diagnostics')[0];
+  if(!c.linked&&network&&network.power==='NA'){
+    text.push(say('候选软阈值均未达到预设拟合标准，主分析无法据此确定共表达模块和枢纽基因。',
+      'No tested soft power met the prespecified fit criterion, so the primary analysis yielded no co-expression modules or hub genes.'));
+  }else if(!text.length&&!c.linked){
+    text.push(say('本研究在同一队列内比较两组的表达差异，现有结果不足以确定网络枢纽。',
+      'We compared expression profiles within one cohort. The available results did not establish a set of network hubs.'));
+  }
   if(!text.length)text.push(say('研究以单队列内部的证据一致性为重点，分别考察组间效应与分子网络中的位置。',
     'This study examined concordance within one cohort by relating group differences to a gene’s position in the co-expression and interaction networks.'));
+  if(reruns.length&&!hubs.length&&reruns.some(x=>x.retained.trim())){
+    text.push(say('仅在部分重抽样中入选的基因提示筛选对样本构成敏感，不能据此替代全队列的筛选结果。',
+      'Selection in individual bootstrap samples suggests sensitivity to sample composition. These genes do not define a full-cohort panel.'));
+  }
   if(fixed.length&&reruns.length&&hubs.length){
     const counts=hubs.map(g=>reruns.filter(x=>x.retained.split(';').includes(g)).length);
     const lowest=Math.min(...counts);
