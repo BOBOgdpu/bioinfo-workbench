@@ -250,12 +250,13 @@ function browserNarrative(zh){
   const {core:c,config,source={}}=study;
   const paired=+c.paired_donors>0;
   const unit=browserUnit(zh);
+  const units=unit.endsWith('library')?unit.slice(0,-1)+'ies':unit+'s';
   const join=list=>list.filter(Boolean).join(zh?'':' ');
   const arms=[c.reference,c.comparison].map(group=>{
     const qc=getRows('qc').filter(row=>row.group===group&&+row.retained>0);
     const cells=qc.reduce((sum,row)=>sum+Number(row.retained),0);
     const label=group+t('（'+qc.length+' 个'+unit+'，'+fmt(cells)+' 个细胞）',
-      ' ('+qc.length+' '+unit+(qc.length===1?'':'s')+', '+fmt(cells)+' cells)');
+      ' ('+qc.length+' '+(qc.length===1?unit:units)+', '+fmt(cells)+' cells)');
     return {n:qc.length,label};
   });
   const replicates=paired?+c.paired_donors:Math.min(...arms.map(arm=>arm.n));
@@ -283,7 +284,7 @@ function browserNarrative(zh){
     'We compared '+c.comparison+' with '+c.reference+' using '+fmt(c.cells)+' cells from '+c.samples+' samples.');
   const results=[];
   if(tested.length)results.push(t(tested.length+' 类细胞中，'+tested.filter(hit).length+' 类比例差异达到 BH 校正 P < 0.05。',
-    'Of '+tested.length+' populations with evaluable fraction contrasts, '+tested.filter(hit).length+' met BH-adjusted P < 0.05.'));
+    'Population fractions meeting BH-adjusted P < 0.05 comprised '+tested.filter(hit).length+' of '+tested.length+' evaluable contrasts.'));
   else results.push(t('重复数或变异不足，未获得可检验的细胞比例差异。','Replication or variation was insufficient to test population fractions.'));
   if(lead&&Math.abs(lead.value)>.0001){
     const q=valid(lead.padj)?t('，BH 校正 P ', ', BH-adjusted P ')+pval(lead.padj):t('，仅作描述',', descriptive only');
@@ -297,7 +298,7 @@ function browserNarrative(zh){
   if(marker){
     const row=getRows('de_audit').find(r=>r.cell_type===marker.cell_type);
     const sizes=row?t('，参照组与比较组分别有 '+row.reference_n+' 和 '+row.test_n+' 个有效'+unit,
-      ', with '+row.reference_n+' reference and '+row.test_n+' comparison '+unit+'s'):'';
+      ', with '+row.reference_n+' reference and '+row.test_n+' comparison '+units):'';
     results.push(t(marker.cell_type+' 中 '+marker.gene+' 的表达均值差为 '+(+marker.difference).toFixed(3)+'（BH 校正 P '+pval(marker.padj)+sizes+'）。',
       'The mean difference for '+marker.gene+' in '+marker.cell_type+' was '+(+marker.difference).toFixed(3)+' (BH-adjusted P '+pval(marker.padj)+sizes+').'));
   }
@@ -332,9 +333,13 @@ function browserNarrative(zh){
     t('按样本计算细胞比例。每个样本中至少有 5 个该类细胞时，才计算其表达均值用于组间比较。','We calculated fractions per sample. Within-population mean expression entered group comparisons only for samples represented by at least five cells of that population.'),
     paired?t('两组共有 '+c.paired_donors+' 对，各项配对 t 检验仅纳入该项的完整配对。','Paired t tests used only complete observations for each contrast from the '+c.paired_donors+' matched pairs.'):
       t('非配对比较采用 Welch t 检验。','We specified Welch t tests for unpaired contrasts.'),
-    t('每组少于两个有效重复或不足两对时跳过检验。对细胞比例和每种细胞群内的基因检验分别进行 BH 校正。',
-      'Testing required at least two observations per group or two complete pairs. Benjamini–Hochberg correction was applied across population fractions and separately across genes within each population.')
+    t('每组少于两个有效重复或不足两对时跳过检验。可检验的细胞比例及各群内的基因分别构成独立的 BH 校正范围。',
+      'Testing required at least two observations per group or two complete pairs. We specified separate Benjamini–Hochberg families for evaluable population fractions and for genes within each population.')
   ];
+  if(!tested.length&&!de.length){
+    statistics.splice(0,statistics.length,t('各样本分别计算细胞比例。组间推断至少需要每组两个有效统计单位或两个完整配对，群内表达还要求每个单位至少有 5 个该类细胞。本次无满足重复数和变异要求的对比，仅报告描述性结果。',
+      'We calculated cell fractions for each sample. Inference required at least two units per group or two complete pairs, with five or more cells per unit for expression comparisons within a population. No contrast met the replication and variation requirements, so we report descriptive estimates only.'));
+  }
   let interpretation=t('细胞相对丰度与同类细胞内的表达反映不同层面的组间差异，需结合各样本的细胞数解读。',
     'Changes in relative abundance and within-population expression address distinct aspects of the comparison. Sample-specific cell recovery informs their interpretation.');
   if(plan===1&&getRows('diversity').length){
@@ -343,11 +348,13 @@ function browserNarrative(zh){
     results.push(diversity.result);
   }
   if(plan===2){
-    statistics.push(t('对各样本汇总全部细胞的基因均值，计算标记基因对的 Pearson 相关。',
-      'We computed Pearson correlations between markers across sample means over all cells.'));
-    if(!paired)statistics.push(t('对可检验的相关进行 BH 校正。','We applied BH correction across testable pairs.'));
     const pairs=getRows('coexpression').filter(r=>valid(r.r)),first=study.panels.browser_correlation?.[0];
     const evaluable=pairs.filter(r=>valid(r.padj));
+    statistics.push(pairs.length?t('对各样本汇总全部细胞的基因均值，计算标记基因对的 Pearson 相关。',
+      'We computed Pearson correlations between markers across sample means over all cells.'):
+      t('样本间 Pearson 相关分析预设至少 4 份样本及两个有变异的标记。本次未满足条件。',
+        'The prespecified minimum for Pearson correlations was four samples and two variable markers. These criteria were unmet.'));
+    if(evaluable.length)statistics.push(t('对可检验的相关进行 BH 校正。','We applied BH correction across testable pairs.'));
     results.push(first?t(pairs.length+' 对标记基因中，'+first.label+' 的绝对相关系数最大（r = '+(+first.value).toFixed(3)+'）。',
       'Of '+pairs.length+' marker pairs, '+first.label+' had the largest absolute correlation (r = '+(+first.value).toFixed(3)+').'):
       t('样本数或表达变异不足，未获得可评估的标记共表达结果。','Sample coverage or expression variation was insufficient for marker correlations.'));
@@ -361,9 +368,11 @@ function browserNarrative(zh){
     interpretation=t('样本间的标记共表达可能来自细胞比例差异，需回到相应细胞群复核。','Sample-level coexpression may reflect differences in population abundance and merits reassessment within specific cell types.');
   }
   if(plan===3){
-    statistics.push(t('依次剔除单个'+unit+'，统计各细胞群比例差方向与完整样本一致的次数占比。',
-      'We omitted each '+unit+' in turn and quantified how often the sign of each population shift agreed with the full contrast.'));
     const rows=getRows('stability').filter(r=>valid(r.agreement)).sort((a,b)=>a.agreement-b.agreement);
+    statistics.push(rows.length?t('依次剔除单个'+unit+'，统计各细胞群比例差方向与完整样本一致的次数占比。',
+      'We omitted each '+unit+' in turn and quantified how often the sign of each population shift agreed with the full contrast.'):
+      t('比例方向复核要求原始差值非零，且逐次剔除后两组仍能比较。没有细胞群满足本项条件。',
+        'The sensitivity analysis required a nonzero fraction difference and representation of both groups after each omission. No population qualified.'));
     const first=rows[0];
     results.push(first?t(rows.length+' 类细胞中，'+rows.filter(r=>+r.agreement===1).length+' 类在全部有效剔除中保持同向。'+first.cell_type+' 的同向比例最低，为 '+(100*first.agreement).toFixed(1)+'%。',
       'Direction was unchanged after every eligible omission for '+rows.filter(r=>+r.agreement===1).length+' of '+rows.length+' populations. The lowest agreement was '+(100*first.agreement).toFixed(1)+'% for '+first.cell_type+'.'):
@@ -373,8 +382,11 @@ function browserNarrative(zh){
         'For each population we selected up to ten genes with the smallest original BH-adjusted P values, including nonsignificant contrasts when applicable. We reassessed expression direction after each single-unit omission.'));
       results.push(specialResult(zh,'expression_stability'));
     }else results.push(t('未获得可复核的表达差异剔除结果。','No expression contrast had an evaluable omission analysis.'));
-    interpretation=t('逐一剔除评估单个'+unit+'对变化方向的影响，不能据此判断临床预测价值。',
-      'Single-unit omissions quantify the influence of individual '+unit+'s on direction. Clinical predictive value remains untested.');
+    interpretation=rows.length||study.panels.expression_stability?
+      t('逐一剔除评估单个'+unit+'对变化方向的影响，不能据此判断临床预测价值。',
+        'Single-unit omissions quantify the influence of individual '+units+' on direction. Clinical predictive value remains untested.'):
+      t('现有样本无法区分单份样本的影响与稳定的组间差异，需增加生物学重复后再评估稳健性。',
+        'Additional biological replicates are needed to distinguish a consistent shift from the influence of individual samples.');
   }
   const limits=[t('本次为样本均值分析，未额外预测双细胞，也未进行批次整合、计数分布拟合或轨迹与调控网络推断。候选标签需结合组织标记复核。',
     'This sample-mean analysis omitted additional doublet prediction, batch integration, count-model fitting, trajectory reconstruction and regulatory network inference. Candidate labels require tissue-specific review.')];
@@ -387,7 +399,7 @@ function browserNarrative(zh){
   const unresolved=getRows('cells').filter(r=>r.annotation_source==='unresolved').length;
   const annotation=join([
     t('聚类得到 '+c.clusters+' 个簇。','Clustering identified '+c.clusters+' groups.'),
-    valid(source.author_cells)?t(fmt(source.author_cells)+' 个合格细胞沿用作者标签。','Author labels were available for '+fmt(source.author_cells)+' retained cells.'):'',
+    valid(source.author_cells)&&+source.author_cells>0?t(fmt(source.author_cells)+' 个合格细胞沿用作者标签。','Author labels were available for '+fmt(source.author_cells)+' retained cells.'):'',
     inferred?t(fmt(inferred)+' 个细胞依据原文标记获得候选注释。','Published marker sets provided provisional identities for '+fmt(inferred)+' cells.'):'',
     matched.length?t(unique(matched.map(x=>x.cluster)).length+' 个簇匹配到参考库候选。','Clusters with reference candidates numbered '+unique(matched.map(x=>x.cluster)).length+'.'):'',
     unresolved?t(fmt(unresolved)+' 个细胞保留簇编号。','Cluster identifiers were retained for '+fmt(unresolved)+' unresolved cells.'):''
@@ -409,7 +421,7 @@ function browserNarrative(zh){
   if(plan===2&&study.panels.network_shift){
     const r=getRows('network_shift')[0];
     conclusion=t(r.cell_type+' 内的 '+r.gene_a+' 与 '+r.gene_b+' 是组间相关变化较大的标记组合。该比较基于 '+r.reference_n+' 与 '+r.test_n+' 个有效'+unit+'，须以独立样本验证相关方向。',
-      'The '+r.gene_a+' and '+r.gene_b+' pair in '+r.cell_type+' showed a large descriptive shift relative to other pairs. With '+r.reference_n+' and '+r.test_n+' eligible '+unit+'s, the correlation pattern warrants independent reassessment.');
+      'The '+r.gene_a+' and '+r.gene_b+' pair in '+r.cell_type+' showed a large descriptive shift relative to other pairs. With '+r.reference_n+' and '+r.test_n+' eligible '+units+', the correlation pattern warrants independent reassessment.');
   }
   if(plan===3&&study.panels.expression_stability){
     const retained=getRows('expression_stability').filter(hit);
@@ -419,7 +431,7 @@ function browserNarrative(zh){
       'Among '+retained.length+' significant expression contrasts selected for sensitivity analysis, '+retained.filter(r=>+r.agreement===1).length+' retained their direction after every eligible omission. Directionally consistent contrasts are candidates for independent assessment.');
   }
   const versions=c.software;
-  const reproducibility=join([versions?'Python '+versions.python+', NumPy '+versions.numpy+', SciPy '+versions.scipy+'.':'',
+  const reproducibility=join([versions?'Python '+versions.python+', NumPy '+versions.numpy+', SciPy '+versions.scipy+t('。','.'):'',
     valid(c.seed)?t('降维和聚类使用随机种子 '+c.seed+'。','Dimension reduction and clustering used seed '+c.seed+'.'):'']);
   const summary=plan===1?results[expressionStart]:results[secondaryStart];
   const article=[[(config.name||'scRNA')+' · '+title],
