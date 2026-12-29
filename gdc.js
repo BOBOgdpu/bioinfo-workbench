@@ -27,7 +27,7 @@ function gdcFailureSummary(failures){
   return [...counts].map(([reason,n])=>`${reason} × ${n}`).join(', ');
 }
 
-function selectGdcSamples(hits){
+function selectGdcSamples(hits,cap=TCGA_GROUP_CAP){
   const candidates=[];
   for(const hit of hits){
     if(!/^[a-f0-9-]{36}$/i.test(hit.file_id||''))continue;
@@ -46,17 +46,17 @@ function selectGdcSamples(hits){
   function spread(items,n){
     return Array.from({length:n},(_,i)=>items[Math.floor((i+.5)*items.length/n)]);
   }
-  for(const pair of spread(pairs,Math.min(pairs.length,TCGA_GROUP_CAP))){
+  for(const pair of spread(pairs,Math.min(pairs.length,cap))){
     for(const group of groups.keys())picked.push(eligible[pair.find(i=>eligible[i].group===group)]);
   }
   for(const [group,list] of groups){
     const rest=list.filter(item=>!picked.includes(item));
-    const slots=TCGA_GROUP_CAP-picked.filter(s=>s.group===group).length;
+    const slots=cap-picked.filter(s=>s.group===group).length;
     picked.push(...spread(rest,Math.min(rest.length,slots)));
   }
   return {picked,counts:[...groups.values()].map(list=>list.length)};
 }
-async function findGdcSamples(code){
+async function findGdcSamples(code,cap=TCGA_GROUP_CAP){
   const fields={
     'cases.project.project_id':['TCGA-'+code],
     'files.analysis.workflow_type':['STAR - Counts'],
@@ -76,7 +76,7 @@ async function findGdcSamples(code){
     hits.push(...data.hits);
     if(from+data.hits.length>=data.pagination.total||!data.hits.length)break;
   }
-  return selectGdcSamples(hits);
+  return selectGdcSamples(hits,cap);
 }
 function starTpm(text){
   const lines=text.split(/\r?\n/);
@@ -97,7 +97,9 @@ function starTpm(text){
 }
 async function loadGdcProject(code){
   message('tcgaStatus',lng(`正在查询 TCGA-${code} 的 GDC 样本…`,`Finding GDC samples for TCGA-${code}…`));
-  const {picked,counts}=await findGdcSamples(code);
+  const chosen=Number($('gdcCap').value);
+  const cap=[20,50,100].includes(chosen)?chosen:TCGA_GROUP_CAP;
+  const {picked,counts}=await findGdcSamples(code,cap);
   if(picked.length<4||counts[1]<2)throw Error(lng(
     `TCGA-${code} 可用样本为原发肿瘤 ${counts[1]} 个、正常组织 ${counts[0]} 个，无法完成当前肿瘤与正常组织的两组比较（每组至少 2 个）。`,
     `TCGA-${code} has ${counts[1]} eligible primary tumors and ${counts[0]} normal tissues. This contrast requires at least two samples per group.`));
@@ -137,10 +139,11 @@ async function loadGdcProject(code){
   state.tcgaProvider='gdc';
   state.tcgaFailed=failed.length;
   state.gdcEligible=counts;
+  state.gdcCap=cap;
   const suffix=document.createElement('p');
   suffix.textContent=lng(
-    `GDC 可选样本：肿瘤 ${counts[1]}、正常 ${counts[0]}。本次优先成对纳入，每组最多 ${TCGA_GROUP_CAP} 例。`,
-    `Eligible GDC samples: ${counts[1]} tumor and ${counts[0]} normal. This import prioritizes complete pairs, with a cap of ${TCGA_GROUP_CAP} per group.`);
+    `GDC 可选样本：肿瘤 ${counts[1]}、正常 ${counts[0]}。本次优先成对纳入，每组最多 ${cap} 例。`,
+    `Eligible GDC samples: ${counts[1]} tumor and ${counts[0]} normal. This import prioritizes complete pairs, with a cap of ${cap} per group.`);
   $('tcgaStatus').append(suffix);
   if(loadedNormal<2){
     const note=document.createElement('p');

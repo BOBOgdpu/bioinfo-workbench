@@ -302,7 +302,7 @@ function toxInputCohort(r){
     specimens:r.indices.length,units:r.design.blocks.size,paired:r.design.paired,repeated:r.design.repeated,
     eligible:r.cohort.sourceN,loaded:r.cohort.loaded,excluded:r.cohort.excluded,
     hasClinicalAnnotations:r.indices.some(i=>state.samples[i].histology||state.samples[i].subtype),
-    ...(sourceType==='gdc'?{groupCap:TCGA_GROUP_CAP,failedDownloads:state.tcgaFailed}:{})
+    ...(sourceType==='gdc'?{groupCap:state.gdcCap||TCGA_GROUP_CAP,failedDownloads:state.tcgaFailed}:{})
   };
 }
 

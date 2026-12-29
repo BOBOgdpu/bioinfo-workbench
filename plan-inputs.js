@@ -56,7 +56,7 @@ async function planTcgaSurvival(samples,project){
       {op:'in',content:{field:'submitter_id',value:batch}},
       {op:'in',content:{field:'project.project_id',value:[project]}}
     ]};
-    const params=new URLSearchParams({filters:JSON.stringify(filters),fields:'submitter_id,demographic.vital_status,demographic.days_to_death,diagnoses.days_to_last_follow_up',size:String(batch.length)});
+    const params=new URLSearchParams({filters:JSON.stringify(filters),fields:'submitter_id,demographic.vital_status,demographic.days_to_death,diagnoses.days_to_last_follow_up,follow_ups.days_to_follow_up',size:String(batch.length)});
     const res=await fetch('https://api.gdc.cancer.gov/cases?'+params,{signal:AbortSignal.timeout(25000)});
     if(!res.ok)throw Error('GDC clinical API HTTP '+res.status);
     const payload=await res.json();
@@ -64,12 +64,15 @@ async function planTcgaSurvival(samples,project){
     for(const row of payload.data.hits){
       const id=map.get(row.submitter_id);
       const status=row.demographic?.vital_status;
-      const follow=(row.diagnoses||[]).map(d=>d.days_to_last_follow_up).filter(v=>Number.isFinite(v)&&v>0);
+      const follow=[
+        ...(row.diagnoses||[]).map(d=>d.days_to_last_follow_up),
+        ...(row.follow_ups||[]).map(f=>f.days_to_follow_up)
+      ].filter(v=>Number.isFinite(v)&&v>0);
       const days=status==='Dead'?row.demographic?.days_to_death:status==='Alive'&&follow.length?Math.max(...follow):null;
       if(id&&Number.isFinite(days)&&days>0)survival.set(id,[days,Number(status==='Dead')]);
     }
   }
-  return {survival,eligible:map.size,source:'NCI GDC Cases API, '+project+', '+new Date().toISOString().slice(0,10)};
+  return {survival,eligible:map.size,source:'NCI GDC Cases API (vital status, death or latest positive follow-up in diagnoses and follow_ups), '+project+', '+new Date().toISOString().slice(0,10)};
 }
 
 function planDataChecklist(plan,inputs,tcga){

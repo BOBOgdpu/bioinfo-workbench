@@ -339,6 +339,43 @@ async function autoDock(hubs,opts,outputs){
   return personalDockingOutput(run,ligand,audit,outputs);
 }
 
+// Open Babel may renumber residues and relabel PDB chains. Compare the actual
+// heavy atoms in the unchanged receptor frame before accepting a new label.
+function receptorChainAudit(protein,receptor,chain){
+  const expected=new Map(),chains=chain.split('+'),mapping=new Map();
+  const key=(line,element)=>{
+    const xyz=[30,38,46].map(i=>line.slice(i,i+8).trim());
+    if(!element||xyz.some(v=>!v||!Number.isFinite(+v)))throw Error('Invalid receptor atom');
+    return element+' '+xyz.join(' ');
+  };
+  for(const line of protein.split('\n')){
+    if(!line.startsWith('ATOM  '))continue;
+    const atom=key(line,line.slice(76,78).trim());
+    if(!chains.includes(line[21])||expected.has(atom))throw Error('Ambiguous source receptor atom');
+    expected.set(atom,line[21]);
+  }
+  const count=expected.size;
+  const types={A:'C',OA:'O',NA:'N',SA:'S'};
+  for(const line of receptor.split('\n')){
+    if(!/^(ATOM  |HETATM)/.test(line))continue;
+    const type=line.slice(77).trim();
+    if(['H','HD','HS'].includes(type))continue;
+    const atom=key(line,types[type]||type);
+    const original=expected.get(atom),prepared=line[21];
+    if(!original)throw Error('Receptor element or coordinate mismatch after preparation');
+    expected.delete(atom);
+    // Unresolved sequence gaps can split one source chain into several
+    // fragments. Each prepared fragment must still belong to one source chain.
+    if(!prepared?.trim()||mapping.has(prepared)&&mapping.get(prepared)!==original)
+      throw Error('Inconsistent receptor chain after preparation');
+    mapping.set(prepared,original);
+  }
+  if(expected.size||new Set(mapping.values()).size!==chains.length)
+    throw Error('Incomplete or merged receptor chains after preparation');
+  const labels=[...mapping].map(([prepared,original])=>original+'→'+prepared).join(', ');
+  return 'PDB to PDBQT chains '+labels+'. All '+count+' heavy atoms matched by element and coordinates.';
+}
+
 async function dockStructure({structure,ligand,config,gene,symbol,drug,taxon,dataset,outputs}){
   const {protein,pdb,chain,residue,center,accession}=structure;
   const {sdf,cid,heavy}=ligand;
@@ -348,10 +385,10 @@ async function dockStructure({structure,ligand,config,gene,symbol,drug,taxon,dat
   const scores=parseVinaPoses(result.poses,{dockDrug:drug,dockTarget:gene,dockSource:label});
   const pose=structureAtoms(result.poses.split('ENDMDL')[0]);
   if(!pose.length)throw Error('No ligand coordinates');
+  let chainAudit;
   if(structure.screened){
-    const prepared=structureAtoms(result.receptor);
     if(pose.length!==heavy)throw Error('Ligand heavy atom count mismatch');
-    if(!chain.split('+').every(id=>prepared.some(a=>a.chain===id)))throw Error('Missing chain after preparation');
+    chainAudit=receptorChainAudit(protein,result.receptor,chain);
   }
   const contacts=residueContacts(structureAtoms(protein),pose).slice(0,12);
   const path='docking/'+gene+'-'+pdb+'-'+cid+'/';
@@ -360,7 +397,7 @@ async function dockStructure({structure,ligand,config,gene,symbol,drug,taxon,dat
     pocket:structure.prediction?'P2Rank predicted site (rank 1)':structure.blind?'Blind search over retained heavy atoms with 6 Å margin on each side':'Centroid of co-crystal ligand heavy atoms with ≥4 contacting residues within 5 Å',
     pdbRetrieval:structure.retrieved,pdbRead:new Date().toISOString(),
     structureURL:structure.url||'https://files.rcsb.org/download/'+pdb+'.pdb',
-    sdfURL:ligand.url,ligandRetrieval:ligand.retrieved,structureNotes:structure.notes,
+    sdfURL:ligand.url,ligandRetrieval:ligand.retrieved,structureNotes:[structure.notes,chainAudit].filter(Boolean).join(' '),
     cachedStructure:structure.local,cachedLigand:!!ligand.cached};
   outputs.resources?.('PDB',pdb+' chain '+chain,structure.retrieved);
   outputs.resources?.(ligand.source,'CID '+cid,ligand.retrieved||new Date().toISOString());

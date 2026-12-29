@@ -444,7 +444,7 @@ async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables,p
   }
   const os=await senClinical(state.samples,metadata,file,cohort.tcga&&!file?'auto':$('senUnit').value,cohort);
   const d={...os,endpoint:os.source,source:state.source,input:state.samples.length,samples:os.indices.map(i=>state.samples[i].id),
-    tcga:cohort.tcga,custom:cohort.custom,provider:cohort.tcga?state.tcgaProvider:null,inputScale:profile?.scale,
+    tcga:cohort.tcga,custom:cohort.custom,groupCap:state.gdcCap||undefined,provider:cohort.tcga?state.tcgaProvider:null,inputScale:profile?.scale,
     study:state.bundledStudy,features:state.matrix.rows.length,geoTitle:state.geoTitle,
     n:os.indices.length,k:0,cluster:[],pac:[],modules:[],shared:[],terms:[],immune:[],markers:[],plots:{},model:null,
     specimenLabels:[],specimenGroups:[]};

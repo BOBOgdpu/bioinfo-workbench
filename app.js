@@ -210,7 +210,7 @@ function setData(matrix,samples,source,annotation=null,metadata=[]) {
   resetResults();
   $('confirmGroups').checked=false;
   attachClinicalFields(samples,metadata);
-  Object.assign(state,{matrix,samples,source,annotation,metadata,gdcEligible:null,tcgaProvider:null,tcgaFailed:0,geoCounts:false,geoImport:null,geoTechnology:'unknown',tcga:false,bundledTcga:false,bundledGeo:false,bundledStudy:null,geoFiles:[],geoTitle:'',organism:source==='GSE15605'?'Homo sapiens':''});
+  Object.assign(state,{matrix,samples,source,annotation,metadata,gdcEligible:null,gdcCap:null,tcgaProvider:null,tcgaFailed:0,geoCounts:false,geoImport:null,geoTechnology:'unknown',tcga:false,bundledTcga:false,bundledGeo:false,bundledStudy:null,geoFiles:[],geoTitle:'',organism:source==='GSE15605'?'Homo sapiens':''});
   const publicId=/^(?:GSE\d+|TCGA-[A-Z0-9]+)$/i.test(source);
   $('exportFolderLabel').hidden=publicId;
   $('exportFolder').placeholder=safeFolderName(source.replace(/\.(?:tsv|txt|csv)(?:\.gz)?$/i,''))||'Transcriptome';
@@ -498,6 +498,16 @@ function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ell
     ctx.beginPath();ctx.arc(xp(p.x),yp(p.y),p.r,0,2*Math.PI);ctx.fill();
   }
   ctx.globalAlpha=1;
+  if(id==='pca'){
+    ctx.lineWidth=2.8;
+    ctx.strokeStyle='#21334b';
+    for(const point of points){
+      if(!point.flagged)continue;
+      ctx.beginPath();
+      ctx.arc(xp(point.x),yp(point.y),point.r+3.5,0,Math.PI*2);
+      ctx.stroke();
+    }
+  }
   ctx.setLineDash([10,8]);ctx.lineWidth=2.3;ctx.strokeStyle='#617185';
   for (const [axis,k] of thresholds) {
     ctx.beginPath();
@@ -506,7 +516,7 @@ function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ell
     ctx.stroke();
   }
   ctx.setLineDash([]);
-  const renderedLabels=square||id==='pca'?drawPointLabels(ctx,points.filter(p=>p.label),xp,yp,{left,right,top,bottom}):[];
+  const renderedLabels=square?drawPointLabels(ctx,points.filter(p=>p.label),xp,yp,{left,right,top,bottom}):[];
   ctx.restore();ctx.strokeStyle=clean?'#202020':'#486076';
   if(clean){
     ctx.beginPath();ctx.moveTo(left,top);ctx.lineTo(left,bottom);ctx.lineTo(right,bottom);ctx.stroke();
@@ -656,7 +666,7 @@ function drawPca(r,subtitle=`${r.test} (n=${r.nB}) vs ${r.ref} (n=${r.nA}) · ${
   const note=mode==='mean'?lng('表示组中心的不确定性，样本越多通常越小。','Uncertainty in each group mean typically shrinks with sample size.'):
     mode==='samples'?lng('根据组内协方差绘制的模型分布范围，用于查看样本分散程度。','Normal-theory contours describe within-group sample dispersion.'):'';
   message('ellipseNote',note+(mode!=='off'&&ellipses.length<2?lng(' 部分组样本少于 3 个或协方差退化，未绘制椭圆。',' Groups with fewer than three samples or singular covariance have no ellipse.'):''));
-  scatter('pca','Sample principal component analysis',subtitle+(ellipses.length?' · '+description:''),r.pca.map(([x,y],i)=>({x,y,id:i,label:r.pcaFlags?.[i]?state.samples[r.indices[i]].id:'',r:colors.radius,color:i<r.nA?colors.down:colors.up})),
+  scatter('pca','Sample principal component analysis',subtitle+(ellipses.length?' · '+description:''),r.pca.map(([x,y],i)=>({x,y,id:i,flagged:!!r.pcaFlags?.[i],r:colors.radius,color:i<r.nA?colors.down:colors.up})),
     `PC1 (${r.pct[0].toFixed(1)}%)`,`PC2 (${r.pct[1].toFixed(1)}%)`,[[r.ref,colors.down],[r.test,colors.up]],[],ellipses);
 }
 $('ellipseMode').onchange=()=>{
@@ -1032,7 +1042,7 @@ async function buildManuscript({download=true,pageExport,plan}={}){
   };
   const source=state.tcga?`Public STAR TPM expression for ${state.source} was obtained from ${state.tcgaProvider==='gdc'?'the NCI Genomic Data Commons STAR quantification files (https://api.gdc.cancer.gov)':'the UCSC Xena GDC Hub (https://gdc.xenahubs.net)'}. Protein-coding genes were retained. TCGA sample codes 01 and 11 identified primary tumor and solid normal tissue, respectively. Samples were linked by their participant barcode.`:isGeo?`Expression data and sample annotations were obtained from the Gene Expression Omnibus (${state.source}; ${geoUrl(state.source)}) ${cite('geo')}.`:
     'A user-provided tab-separated expression matrix and confirmed sample labels were used.';
-  const supplement=state.tcga?' Expression was supplied as log2(TPM + 1). The coefficient estimates the difference on that transformed scale.'+(state.tcgaProvider==='gdc'?' The GDC query prioritized complete pairs within a download limit of 20 samples per group.'+(state.tcgaFailed?` ${state.tcgaFailed} sample files failed to load and were excluded.`:''):''):state.geoFiles.length?' GEO input files: '+state.geoFiles.join(', ')+'.':'';
+  const supplement=state.tcga?' Expression was supplied as log2(TPM + 1). The coefficient estimates the difference on that transformed scale.'+(state.tcgaProvider==='gdc'?' The GDC query prioritized complete pairs within a download limit of '+state.gdcCap+' samples per group.'+(state.tcgaFailed?` ${state.tcgaFailed} sample files failed to load and were excluded.`:''):''):state.geoFiles.length?' GEO input files: '+state.geoFiles.join(', ')+'.':'';
   const cohort=r.cohort;
   const clinical=compositionAudit(r);
   const sensitivity=cohort.sensitivity;
@@ -1291,7 +1301,7 @@ async function buildManuscript({download=true,pageExport,plan}={}){
   }
   if(selected.has('mr')||selected.has('coloc'))discussion.push('Genetic estimates address a separate question about inherited variation and depend on tissue relevance, instrument validity, and locus coverage. Their interpretation should account for differences between the genetic study populations and the expression cohort.');
   discussion.push(`The exploratory analysis did not adjust for clinical covariates or batch effects.`+
-    (state.tcga&&state.tcgaProvider==='gdc'?' The GDC import sampled at most 20 samples per group; the estimates describe this subset.':'')+
+    (state.tcga&&state.tcgaProvider==='gdc'?' The GDC import sampled at most '+state.gdcCap+' samples per group; the estimates describe this subset.':'')+
     ' A separate cohort with comparable tissue and sampling is needed to assess reproducibility.');
   const title=state.tcga?'Differential transcriptomic profiles of '+r.test+' and '+r.ref+' ('+state.source+')':'Differential transcriptomic profiles of '+r.test+' and '+r.ref;
   const abstractResults=[mainResult,sensitivity?.summary||sensitivity?.result,r.flagSummary].filter(Boolean).join(' ')+' '+(state.planNotes?.find(note=>note.abstract)?.abstract||'')+(lead?' '+lead+'.':'');
@@ -1340,7 +1350,8 @@ const translations = new Map([
 
  ['TCGA 肿瘤转录组','TCGA cancer transcriptomics'],['GEO 转录组','GEO transcriptomics'],
  ['TCGA 项目编号','TCGA project ID'],['加载项目','Load project'],['更多导入方式','More import options'],
- ['LIHC 和 ESCA 使用站点内置的公开表达矩阵。其他项目从 GDC 获取，每组最多 20 个样本。','LIHC and ESCA use bundled public expression matrices. Other projects load up to 20 samples per group from GDC.'],
+ ['LIHC 和 ESCA 使用内置全队列。其他项目按下方上限从 GDC 导入，优先保留配对。增加上限后需重新加载项目。','LIHC and ESCA use the full bundled cohorts. Other projects prioritize pairs up to the GDC limit below. Reload the project after changing the limit.'],
+ ['GDC 每组样本上限','GDC samples per group (maximum)'],
  ['公开来源：UCSC Xena GDC Hub 的 STAR TPM 矩阵。加载肝癌队列，或下载其他癌种的原始 Xena 文件后导入。','Public STAR TPM matrices from the UCSC Xena GDC Hub. Load the liver cancer cohort or download and import another project’s Xena file.'],
  ['加载 TCGA-LIHC 肝癌','Load TCGA-LIHC liver cancer'],['其他 TCGA 项目','Other TCGA projects'],
  ['下载所选项目的 Xena 矩阵','Download the selected Xena matrix'],

@@ -178,7 +178,7 @@ function chineseManuscript({r,settings,rows,selected,figures,mapping,clinical,pl
   const methods=[{heading:'数据来源与比较设计'}];
   const origin=geo?'从基因表达综合数据库（GEO）获取 '+source+' 的表达矩阵和样本注释'+cite('geo')+'。'+(geoFiles?.length?'数据文件为 '+geoFiles.join('、')+'。':''):
     sourceType==='upload'?'使用研究者提供的表达矩阵和已核对的组别信息。':
-      '从 '+(sourceType==='gdc'?'NCI GDC':'UCSC Xena GDC Hub')+' 获取 '+source+' 的 STAR TPM 数据，保留蛋白编码基因。根据样本条码区分原发肿瘤组织和正常组织，并按受试者编号识别配对样本。表达值按 log₂(TPM + 1) 转换。'+(sourceType==='gdc'?'下载时优先纳入完整配对，每组至多 20 份样本。':'');
+      '从 '+(sourceType==='gdc'?'NCI GDC':'UCSC Xena GDC Hub')+' 获取 '+source+' 的 STAR TPM 数据，保留蛋白编码基因。根据样本条码区分原发肿瘤组织和正常组织，并按受试者编号识别配对样本。表达值按 log₂(TPM + 1) 转换。'+(sourceType==='gdc'?'下载时优先纳入完整配对，每组至多 '+(c.groupCap||20)+' 份样本。':'');
   methods.push(origin+geoMethodNote(geoImport,true)+'原始样本共 '+c.sourceN+' 份，依据本次比较设置排除 '+c.excluded+' 份。'+cohort+
     (c.identified&&c.identified<c.n?'缺少受试者编号的样本视为独立观测。':''));
   methods.push(chineseDesign(r,cite)+'各特征的 P 值采用 Benjamini–Hochberg（BH）法校正'+cite('bh')+'。'+threshold+

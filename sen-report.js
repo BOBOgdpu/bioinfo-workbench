@@ -295,7 +295,7 @@ async function senExport(d,groups,outputs,audit,tables,session,revision){
   saveEngineAudit(folder,'04_Audit');
   folder.file('04_Audit/settings.json',JSON.stringify({protocol:'senescence',engine:bulkLanguage(),source:d.source,endpoint:d.endpoint,unit:d.unit,release:releaseQuery,packages:d.versions,
     design:'single cohort',input:d.input,included:d.n,expressionSource:d.provider||(d.custom?'upload':'geo'),
-    tissueRule:d.tcga?'TCGA primary tumor 01 only':undefined,tissueExcluded:d.tissueExcluded,
+    groupCap:d.groupCap,tissueRule:d.tcga?'TCGA primary tumor 01 only':undefined,tissueExcluded:d.tissueExcluded,
     inputScale:d.scale,technology:d.technology,log2Converted:d.converted,attempted:d.model?.candidates.length??0,completeOOF:d.model?.completed??0,
     identifiedInInput:d.identified,retainedWithId:d.retainedWithId,duplicatesRemoved:d.duplicates,
     usableEndpoints:d.usableEndpoints,deaths:d.observedDeaths,survivalExclusion:d.reason,LM22:d.lmEstimator,
@@ -443,8 +443,8 @@ function senManuscript(d,figures,zh){
   const sourceInfo=d.tcga?t(
     d.source+' 的蛋白编码基因表达来自 '+provider+'，采用 STAR 定量的 log₂(TPM + 1)。',
     'We used STAR expression estimates for protein-coding genes from the '+provider+' ('+d.source+') on the log₂(TPM + 1) scale.')+
-    (d.provider==='gdc'?t('下载时优先选择配对标本，每组至多 '+TCGA_GROUP_CAP+' 份，分析范围限于已下载的子集。',
-      ' The download prioritized pairs and sampled up to '+TCGA_GROUP_CAP+' specimens per group. These estimates apply to the downloaded subset.'):''):
+    (d.provider==='gdc'?t('下载时优先选择配对标本，每组至多 '+(d.groupCap||TCGA_GROUP_CAP)+' 份，分析范围限于已下载的子集。',
+      ' The download prioritized pairs and sampled up to '+(d.groupCap||TCGA_GROUP_CAP)+' specimens per group. These estimates apply to the downloaded subset.'):''):
     d.custom?t('表达矩阵由研究者提供。','The investigators supplied the bulk expression matrix.'):d.study?t(
     '表达谱来自 '+d.study.platform+'。'+d.study.description.zh,
     'Expression was measured on the '+d.study.platform+' array. '+d.study.description.en):'';

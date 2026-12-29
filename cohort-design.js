@@ -66,7 +66,7 @@ function cohortRecord(r){
     'The smaller group ('+(r.nA<r.nB?r.ref:r.test)+') contributed '+minor+' samples ('+percent(minor,n)+').';
   const summary='Of '+sourceN+' input samples, '+(sourceN-n)+' were excluded and '+n+' were analyzed ('+r.ref+', n = '+r.nA+' and '+r.test+', n = '+r.nB+'). '+
     (design.known?design.paired+' participants contributed both groups. ':'Paired participants: 0 identified (participant IDs unavailable). ')+balance+(warnings?' '+warnings:'');
-  return {sourceN,loaded:state.samples.length,excluded:sourceN-n,n,paired:design.paired,repeated:design.repeated,identified:design.known,
+  return {sourceN,groupCap:state.gdcCap||undefined,loaded:state.samples.length,excluded:sourceN-n,n,paired:design.paired,repeated:design.repeated,identified:design.known,
     referenceN:r.nA,comparisonN:r.nB,minor,minorityPercentage:percent(minor,n),fit:r.fitInfo,warnings,summary};
 }
 
