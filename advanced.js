@@ -145,34 +145,11 @@ async function runPreranked(r,genes,criteria=null){
   const valid=defs.map(([name,members])=>[name,[...members].filter(g=>lookup.has(g)).map(g=>lookup.get(g)).sort((a,b)=>a-b)])
     .filter(([,hits])=>hits.length>=15&&hits.length<=500&&hits.length<ranked.length);
   if(!valid.length)throw Error(lng('没有 15–500 个可匹配基因的基因集。','No gene sets contained 15–500 mapped genes.'));
-  let seed=2026;
-  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  const nulls=new Map(), reports=[];
-  for(const [index,[name,hits]] of valid.entries()){
-    const k=hits.length,observed=enrichmentWalk(hits,weights);
-    if(!nulls.has(k)){
-      const positive=[],negative=[];
-      for(let j=0;j<999;j++){
-        const picked=new Set();
-        for(let i=ranked.length-k;i<ranked.length;i++){
-          const u=Math.floor(rand()*(i+1));
-          picked.add(picked.has(u)?i:u);
-        }
-        const {es}=enrichmentWalk([...picked].sort((a,b)=>a-b),weights);
-        (es>=0?positive:negative).push(Math.abs(es));
-      }
-      nulls.set(k,[positive,negative]);
-    }
-    const nullSet=nulls.get(k)[observed.es>=0?0:1];
-    const magnitude=Math.abs(observed.es);
-    const normal=nullSet.reduce((sum,value)=>sum+value,0)/(nullSet.length||1);
-    reports.push({name,hits,k,...observed,nes:normal?observed.es/normal:null,
-      p:(1+nullSet.filter(value=>value>=magnitude).length)/(1+nullSet.length)});
-    if(index%6===0){
-      message('gseaAdvancedStatus',lng(`正在计算基因集 ${index+1}/${valid.length}…`,`Testing gene set ${index+1}/${valid.length}…`));
-      await new Promise(resolve=>setTimeout(resolve,0));
-    }
-  }
+  const values=await (await analysisEngine()).geneSetTest(Array.from(weights),valid.map(x=>x[1]));
+  const reports=valid.map(([name,hits],i)=>{
+    const [es,nes,p]=values[i];
+    return {name,hits,k:hits.length,es,nes,p,leading:enrichmentWalk(hits,weights).leading};
+  });
   advAdjust(reports);
   reports.sort((a,b)=>a.q-b.q||Math.abs(b.nes)-Math.abs(a.nes));
   const top=reports[0];

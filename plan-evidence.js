@@ -122,7 +122,7 @@ async function scorePlanPathways(r,outputs){
     }
   }
   if(!pathways.length)throw Error('No pathways with 10–500 matched genes.');
-  const scores=empiricalGsva(vectors.map(row=>row.values),pathways.map(row=>row.ids));
+  const scores=await (await analysisEngine()).pathwayActivity(vectors.map(row=>row.values),pathways.map(row=>row.ids));
   const samples=r.indices.map(i=>state.samples[i].id);
   outputs.tsv('GSVA-scores',[['library','pathway',...samples],...pathways.map((path,i)=>[path.library,path.name,...scores[i]])]);
   return {vectors,position,pathways,scores,samples};

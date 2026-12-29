@@ -293,9 +293,9 @@ async function mountGeoMatrix(id,metadata,matrix,kind,annotation,files,extra=[])
       updateContrast();
     }
   }
-  const scale=state.geoCounts?lng('原始 counts · limma/voom','Raw counts · limma/voom'):
-    converted?lng('已转换为 log₂(x + 1) · limma','Converted to log₂(x + 1) · limma'):
-    kind==='log'?lng('已归一化对数值 · limma','Log-normalized · limma'):lng('请核对表达尺度','Check the input scale');
+  const scale=state.geoCounts?lng('原始 counts','Raw counts'):
+    converted?lng('已转换为 log₂(x + 1)','Converted to log₂(x + 1)'):
+    kind==='log'?lng('已归一化对数值','Log-normalized'):lng('请核对表达尺度','Check the input scale');
   const groupCounts=new Map();
   for(const sample of samples)if(sample.group)groupCounts.set(sample.group,(groupCounts.get(sample.group)||0)+1);
   const labels=[...groupCounts].map(([group,n])=>group+' n='+n).join(' / ');

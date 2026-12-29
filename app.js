@@ -10,7 +10,7 @@ const personalWorkspace = new URLSearchParams(location.search).get('workspace') 
 
 // Use the entry script's release for lazy-loaded analysis code and its cache manifest.
 const releaseQuery = document.currentScript?.src ? new URL(document.currentScript.src).search : '';
-const analysisEngine = () => import('./webr-engine.mjs'+releaseQuery);
+const analysisEngine = () => bulkEngine();
 
 const geoUrl = id => 'https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc='+id;
 const papers = {
@@ -76,7 +76,11 @@ function message(id,text,error=false) {
   $(id).classList.toggle('error',error);
 }
 async function response(url) {
-  const res = await fetch(url);
+  let res = await fetch(url);
+  if ([502,503,504].includes(res.status) && new URL(url,location.href).origin===location.origin) {
+    await new Promise(resolve=>setTimeout(resolve,900));
+    res=await fetch(url,{cache:'reload'});
+  }
   if (!res.ok) throw Error(`${res.status} — ${url}`);
   return res;
 }
@@ -345,7 +349,7 @@ async function runDifferential(options={}){
   if (state.geoImport && (state.geoImport.converted || state.geoImport.kind==='log') && method!=='limma') throw Error(lng('该 GEO 矩阵已在对数尺度上，请选择 limma。','Use limma for log-scale GEO expression.'));
   if (state.geoCounts && method==='limma') throw Error(lng('该数据为原始 counts，请选择 limma/voom 或 DESeq2。','Use limma/voom or DESeq2 for these raw counts.'));
   if (state.source==='GSE15605' && method!=='limma') throw Error(lng('示例为 log₂ 微阵列数据，请使用 limma。','This is a log₂ microarray dataset. Use limma.'));
-  if(!options.fold)message('runStatus',lng(`正在加载并运行 R / ${method}。首次下载依赖可能需要几分钟…`,`Loading and running R / ${method}. The first package download may take a few minutes…`));
+  if(!options.fold)message('runStatus',lng(`正在加载并运行 ${bulkLanguage()} / ${engineMethod(method)}。首次下载依赖可能需要几分钟…`,`Loading and running ${bulkLanguage()} / ${engineMethod(method)}. The first package download may take a few minutes…`));
   const positions=[...a,...b], indices=options.draw?positions.map(i=>options.draw[i].index):positions, labels=[...a.map(()=>0),...b.map(()=>1)];
   const sampleIds=positions.map(i=>samples[i].id);
   const renames=(/Homo sapiens/i.test(state.organism)||$('rpSpecies')?.value==='human')?await response('hgnc-previous-symbols.json').then(res=>res.json()).catch(()=>({})):{};
@@ -378,11 +382,11 @@ async function runDifferential(options={}){
     input=lines.join('\n');
     keys=asTsv([['feature','key'],...[...annotation].map(([id,symbols])=>[id,symbols.length===1?'gene:'+symbols[0]:'feature:'+id])]);
   }
-  const {runR} = await analysisEngine();
+  const {differential} = await analysisEngine();
   const design=participantDesign(positions.map(i=>samples[i]));
   let r;
   try{
-    r=await runR(input,labels,method,alpha,effect,keys,options.strict,design.repeated?design.ids:null,!options.training,!options.fold);
+    r=await differential(input,labels,method,alpha,effect,keys,options.strict,design.repeated?design.ids:null,!options.training,!options.fold);
   }catch(error){
     if(error.environment!=='DESeq2'||options.fold)throw error;
     const rows=[['dataset','stage','status','samples','message','detail'],
@@ -399,7 +403,7 @@ async function runDifferential(options={}){
   }).sort((a,b)=>a.p-b.p);
   const up=rows.filter(row=>row.call==='up').length, down=rows.filter(row=>row.call==='down').length;
   if(options.fold)return {ref,test,nA:a.length,nB:b.length,alpha,effect,method,rows,indices,design,sampleIds,fitInfo:r.fitInfo};
-  state.result={ref,test,nA:a.length,nB:b.length,alpha,effect,operator,method,version:r.version,runtime:r.runtime,rows,up,down,indices,design,fitInfo:r.fitInfo,deseqLocal:r.deseqLocal,
+  state.result={engine:bulkLanguage(),ref,test,nA:a.length,nB:b.length,alpha,effect,operator,method,version:r.version,runtime:r.runtime,rows,up,down,indices,design,fitInfo:r.fitInfo,deseqLocal:r.deseqLocal,
     pca:cells(r.pca).slice(1).map(row=>row.map(Number)),pct:r.pct.split('\n').map(Number),heat:cells(r.heat).slice(1)};
   state.result.cohort=cohortRecord(state.result);
   if(!options.planner&&design.repeated){
@@ -408,11 +412,11 @@ async function runDifferential(options={}){
   }
   resetFlow();
   const calledGenes=advancedGenes(state.result).filter(row=>row.call);
-  addFlow(['差异分析','Differential expression'],[method,ref+' → '+test,a.length+' / '+b.length+' samples','FDR '+operator+' '+alpha+' · |log₂FC| ≥ '+effect,rows.length+' '+lng('个检验特征','tested features')+' → '+calledGenes.length+' '+lng('个已注释差异基因','annotated DE genes')+' · '+lng('上调特征 ','Upregulated features ')+up+' / '+lng('下调特征 ','downregulated features ')+down].join(' · '));
+  addFlow(['差异分析','Differential expression'],[engineMethod(method),ref+' → '+test,a.length+' / '+b.length+' samples','FDR '+operator+' '+alpha+' · |log₂FC| ≥ '+effect,rows.length+' '+lng('个检验特征','tested features')+' → '+calledGenes.length+' '+lng('个已注释差异基因','annotated DE genes')+' · '+lng('上调特征 ','Upregulated features ')+up+' / '+lng('下调特征 ','downregulated features ')+down].join(' · '));
   remember();
   renderResults();
   renderWordChoices();
-  message('runStatus',lng(`R / ${method} ${r.version} 已完成。`,`R / ${method} ${r.version} completed.`));
+  message('runStatus',lng(`${bulkLanguage()} / ${engineMethod(method)} ${r.version} 已完成。`,`${bulkLanguage()} / ${engineMethod(method)} ${r.version} completed.`));
   if(!options.planner){
     const c=state.result.cohort;
     if(c.sensitivity||c.warnings)$('runStatus').textContent+=' '+(c.sensitivity?.result||'')+' '+c.warnings;
@@ -616,7 +620,7 @@ function renderResults() {
     n.textContent=size(count);caption.textContent=label;d.append(n,caption);return d;
   }));
   table('geneTable',[lng('特征','Feature'),lng('基因符号','Gene symbol'),'log₂FC','P','FDR'],r.rows.slice(0,30).map(row=>[row.id,displaySymbols(row.symbols?.join(' / '))||'–',fmt(row.fc),fmt(row.p),fmt(row.q)]));
-  const subtitle=`${r.test} (n=${r.nB}) vs ${r.ref} (n=${r.nA}) · ${r.method} ${r.version}`;
+  const subtitle=`${r.test} (n=${r.nB}) vs ${r.ref} (n=${r.nA}) · ${enginePlotLabel(r)}`;
   drawVolcano(r,subtitle);
   drawPca(r,subtitle);
   drawHeat(r);
@@ -626,7 +630,7 @@ function renderResults() {
     alpha.value=r.alpha;
   }
 }
-function drawVolcano(r,subtitle=r.test+' (n='+r.nB+') vs '+r.ref+' (n='+r.nA+') · '+r.method+' '+r.version){
+function drawVolcano(r,subtitle=r.test+' (n='+r.nB+') vs '+r.ref+' (n='+r.nA+') · '+enginePlotLabel(r)){
   const labels=new Map((state.volcanoLabels||[]).map(row=>[row.id,row.label]));
   const style=plotOptions('volcano');
   const volcanoColors={up:style.up,down:style.down,'':style.neutral};
@@ -637,7 +641,7 @@ function drawVolcano(r,subtitle=r.test+' (n='+r.nB+') vs '+r.ref+' (n='+r.nA+') 
 function ellipseDescription(mode){
   return mode==='mean'?'95% confidence region for group means':mode==='samples'?'95% normal-theory sample distribution ellipse':'';
 }
-function drawPca(r,subtitle=`${r.test} (n=${r.nB}) vs ${r.ref} (n=${r.nA}) · ${r.method} ${r.version}`){
+function drawPca(r,subtitle=`${r.test} (n=${r.nB}) vs ${r.ref} (n=${r.nA}) · ${enginePlotLabel(r)}`){
   const mode=$('ellipseMode').value;
   const colors=plotOptions('pca');
   const ellipses=mode==='off'?[]:[...pcaEllipse(r.pca.slice(0,r.nA),colors.ellipseDown,mode),...pcaEllipse(r.pca.slice(r.nA),colors.ellipseUp,mode)];
@@ -1032,7 +1036,10 @@ async function buildManuscript({download=true,pageExport,plan}={}){
     if(r.pcaFlags.some(Boolean))drawPca(r);
   }
   const design=`The log2 fold change was defined as ${r.test} relative to ${r.ref}.`;
-  const method=r.method==='voom'?`Raw integer counts were analyzed using limma ${r.version} ${cite('voom')}. ${countProtocol(r)} PCA and heatmaps used voom log2 counts per million.`:
+  const method=pythonPlan()?(r.method==='voom'?
+    `We fitted weighted linear models with empirical Bayes variance moderation in Python ${cite('voom')}. ${countProtocol(r)} PCA and heatmaps used log2 counts per million.`:
+    `We fitted linear models to normalized log2 expression with empirical Bayes variance moderation in Python ${cite('limma')}.`):
+    r.method==='voom'?`Raw integer counts were analyzed using limma ${r.version} ${cite('voom')}. ${countProtocol(r)} PCA and heatmaps used voom log2 counts per million.`:
     r.method==='limma'?`Differential expression was tested using limma ${r.version} linear models and empirical Bayes moderation ${cite('limma')}. The input consisted of normalized log2 expression.`:
     `DESeq2 ${r.version} was applied to raw integer counts with a negative binomial model ${cite('DESeq2')}. Features with total counts below 10 were excluded before fitting. PCA and heatmaps used log2 normalized counts plus one.`;
   const stats=`Benjamini–Hochberg correction was applied ${cite('bh')}. Features met the analysis threshold when adjusted P ${r.operator||"≤"} ${r.alpha} and absolute log2 fold change ≥ ${r.effect}. Rows missing finite measurements in selected samples or finite test statistics were excluded from the reported table.`;
@@ -1282,7 +1289,7 @@ async function buildManuscript({download=true,pageExport,plan}={}){
   const title=state.tcga?'Differential transcriptomic profiles of '+r.test+' and '+r.ref+' ('+state.source+')':'Differential transcriptomic profiles of '+r.test+' and '+r.ref;
   const abstractResults=[mainResult,sensitivity?.summary||sensitivity?.result,r.flagSummary].filter(Boolean).join(' ')+' '+(state.planNotes?.find(note=>note.abstract)?.abstract||'')+(lead?' '+lead+'.':'');
   const planMethods=state.planNotes?.find(note=>note.abstractMethods)?.abstractMethods||'';
-  const sections=[[title],['Abstract',`Objective. To characterize transcriptomic differences between ${r.test} and ${r.ref}.`,`Methods. We used ${r.method}${r.design.repeated?' with participant effects':''}. The analysis used an adjusted P cutoff of ${r.alpha} and an absolute log2 fold-change cutoff of ${r.effect}.${planMethods}`,`Results. ${abstractResults}`,'Conclusion. This single-cohort exploratory analysis had no external validation. '+(r.modelCaution||'Independent assessment is required.')],
+  const sections=[[title],['Abstract',`Objective. To characterize transcriptomic differences between ${r.test} and ${r.ref}.`,`Methods. We used ${engineMethod(r.method)}${r.design.repeated?' with participant effects':''}. The analysis used an adjusted P cutoff of ${r.alpha} and an absolute log2 fold-change cutoff of ${r.effect}.${planMethods}`,`Results. ${abstractResults}`,'Conclusion. This single-cohort exploratory analysis had no external validation. '+(r.modelCaution||'Independent assessment is required.')],
     ['Methods',...methods],['Results',...result],['Discussion',...discussion],...declarationSections(r,isGeo||state.tcga,Boolean(state.planNotes)),
     ...(supplemental.length?[['Supplementary analyses',...supplemental]]:[]),...(figs.length?[['Figure Legends',...figs]]:[])];
   const papersList=new Map();

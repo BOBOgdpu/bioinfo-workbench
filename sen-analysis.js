@@ -110,24 +110,13 @@ async function senNetwork(d,genes,related,outputs){
 }
 
 async function senFit(d,related,outputs){
-  const worker=new Worker('sen-worker.js'+releaseQuery);
-  try{
-    d.model=await new Promise((resolve,reject)=>{
-      worker.onerror=e=>reject(Error(e.message));
-      worker.onmessage=({data})=>{
-        if(data.progress){
-          const {step,total}=data.progress;
-          const phase=step===total?lng('全队列重拟合','Full-cohort refit'):
-            lng('外层交叉验证','Outer fold')+' '+step+' / '+(total-1);
-          outputs.progress(lng('正在比较 117 种生存模型组合','Comparing 117 survival specifications')+' · '+phase);
-          return;
-        }
-        if(data.error)reject(Error(data.error));
-        else resolve(data.model);
-      };
-      worker.postMessage({matrix:d.indices.map((_,i)=>related.map(row=>row.values[i])),names:related.map(r=>r.name),time:d.time,event:d.event,clinical:d.clinical});
-    });
-  }finally{worker.terminate();}
+  const progress=({step,total})=>{
+    const phase=step===total?lng('全队列重拟合','Full-cohort refit'):
+      lng('外层交叉验证','Outer fold')+' '+step+' / '+(total-1);
+    outputs.progress(bulkLanguage()+' · '+lng('正在比较 117 种生存模型组合','Comparing 117 survival specifications')+' · '+phase);
+  };
+  d.model=await senNativeSurvival(d.indices.map((_,i)=>related.map(row=>row.values[i])),
+    d.time,d.event,related.map(row=>row.name),d.clinical,progress,await analysisEngine(),bulkLanguage());
   const m=d.model;
   const gridNames=new Set(m.candidates.map(c=>c.name));
   outputs.tsv('candidate-models',[
@@ -162,10 +151,10 @@ async function senFit(d,related,outputs){
 }
 
 async function senExpressionFit(d,genes,order,includeVisual){
-  const {runR}=await analysisEngine();
+  const {differential}=await analysisEngine();
   const tsv=asTsv([['feature',...order.map(i=>d.samples[i])],...genes.map(g=>[g.name,...order.map(i=>g.raw[i])])]);
   const keys=asTsv([['feature','key'],...genes.map(g=>[g.name,'gene:'+g.name])]);
-  const fit=await runR(tsv,order.map(i=>d.groups[i]),d.assay,.05,1,keys,true,null,false,includeVisual);
+  const fit=await differential(tsv,order.map(i=>d.groups[i]),d.assay,.05,1,keys,true,null,false,includeVisual);
   const rows=cells(fit.results).slice(1).map(([gene,f,p,q])=>{
     const fc=+f,call=+q<.05&&Math.abs(fc)>=1?(fc>0?'up':'down'):'';
     return {gene,id:gene,symbols:[gene],fc,p:+p,q:+q,call};
@@ -181,7 +170,7 @@ async function senDifferential(d,genes,contrast,outputs){
   outputs.tsv('risk-or-subtype-expression',[['gene','log2FC','P','BH_adjusted_P','direction','in_clustering_panel'],...rows.map(x=>[x.gene,x.fc,x.p,x.q,x.call,d.clusterGenes.has(x.gene)])]);
   const r={...contrast,rows,up,down,method:d.assay,version:fit.version,alpha:.05,effect:1,
     pca:cells(fit.pca).slice(1).map(row=>row.map(Number)),pct:fit.pct.split('\n').map(Number),heat:cells(fit.heat).slice(1)};
-  const subtitle=contrast.test+' vs '+contrast.ref+'   ·   '+(d.assay==='voom'?'limma–voom':'limma');
+  const subtitle=contrast.test+' vs '+contrast.ref+'   ·   '+enginePlotLabel({method:d.assay},false);
   drawPca(r,subtitle);
   drawVolcano(r,subtitle);
   if(r.heat.length)drawHeat(r);
@@ -196,7 +185,7 @@ async function senFunctional(d,r,outputs,step){
       const library=key==='bp'?'GO BP':'KEGG';
       await step(library,r.rows.length+' genes','BH < 0.05',libraries[key][0],'Descriptive functional context',async()=>{
         const gmt=await response(libraries[key][1]).then(x=>x.text());
-        const {terms}=overrepresentation(r.rows,gmt,'all');
+        const {terms}=await bulkOra(r.rows,gmt,'all');
         const direction=new Map(r.rows.map(x=>[x.gene.toUpperCase(),x.call]));
         for(const term of terms){
           const calls=term.overlap.map(g=>direction.get(g.toUpperCase()));
@@ -224,7 +213,7 @@ async function senFunctional(d,r,outputs,step){
     const positions=new Map(genes.map((x,j)=>[x,j]));
     const sets=defs.map(([name,members])=>[name,[...members].filter(x=>positions.has(x)).map(x=>positions.get(x))])
       .filter(([,v])=>v.length>=10&&v.length<=500&&v.length<genes.length);
-    const scores=empiricalGsva(genes.map(x=>r.expressionByGene.get(x)),sets.map(x=>x[1]));
+    const scores=await (await analysisEngine()).pathwayActivity(genes.map(x=>r.expressionByGene.get(x)),sets.map(x=>x[1]));
     const rows=sets.map(([name],j)=>({name,values:scores[j]})).filter(x=>x.values.every(Number.isFinite));
     if(!rows.length)return {status:'empty',summary:'No eligible gene sets'};
     d.gsva=await senScores(rows,r,'Hallmark-GSVA',outputs);
@@ -435,7 +424,7 @@ async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables})
   const {genes,related,probes}=await senExpression(d,outputs);
   d.clusterGenes=new Set(related.map(g=>g.name));
   resetResults();
-  mark('CellAge','completed',d.input+' samples',d.assay,d.panel.version,d.n+' samples · '+d.matched+'/'+d.panel.genes.length+' genes','Variable unambiguous human symbols');
+  mark('CellAge','completed',d.input+' samples',engineMethod(d.assay),d.panel.version,d.n+' samples · '+d.matched+'/'+d.panel.genes.length+' genes','Variable unambiguous human symbols');
   mark('Specimen identity','completed',d.input+' profiles','Explicit participant ID only','Metadata',
     d.identified+' with ID · '+d.duplicates+' repeated records removed · '+(d.n-d.retainedWithId)+' analyzed without ID','Unit of analysis');
   mark('Overall survival',d.time.length?'completed':'dependency',d.endpoint,'n ≥ 20 · deaths ≥ 8','OS',d.reason||d.n+' records · '+d.event.filter(Boolean).length+' deaths','First usable record per known participant');

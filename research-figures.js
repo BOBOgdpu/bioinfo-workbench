@@ -76,7 +76,7 @@ async function moduleSensitivity(eigengenes,r,outputs,module){
 
 async function differentialPathways(genes,library,outputs){
   const [label,path]=libraries[library];
-  const result=overrepresentation(genes,await response(path).then(res=>res.text()),'all');
+  const result=await bulkOra(genes,await response(path).then(res=>res.text()),'all');
   result.library=library;
   result.strict=true;
   const {size,count,terms}=result,cut=outputs.cuts.oraQ;
@@ -243,7 +243,7 @@ function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
     const items=[
       ['Samples',r.ref+' (n='+r.nA+') vs '+r.test+' (n='+r.nB+')'],
       ['Quality control',c.sourceN+' input · '+c.excluded+' excluded · '+c.paired+' paired · PCA flags: '+flagged],
-      [r.method+' · BH P '+r.operator+' '+r.alpha+' · |log₂FC| ≥ '+r.effect,mapping.n+' DEGs · '+mapping.up+' up · '+mapping.down+' down'],
+      [enginePlotLabel(r,false)+' · BH P '+r.operator+' '+r.alpha+' · |log₂FC| ≥ '+r.effect,mapping.n+' DEGs · '+mapping.up+' up · '+mapping.down+' down'],
       ...context.map(([label,key])=>[label,highlights.get(key)]),
       ['WGCNA ∩ DEG',highlights.get('WGCNA module ∩ DEG')||'Unavailable'],
       ['STRING ≥ '+protocol.network/1000+' · '+protocol.algorithms+' metrics · Top '+protocol.top,highlights.get('STRING and topology intersection')||highlights.get('STRING / topology')||'No eligible genes'],
@@ -296,7 +296,7 @@ function studyWorkflow(r,protocol,highlights,hubs,flagged,outputs){
     }
   }
   label('Study workflow and findings',w/2,75,'bold 53',ink,'center');
-  label(state.source+'    ·    '+r.indices.length+' samples    ·    '+r.method+'    ·    '+size(r.rows.length)+' tested features',w/2,128,'34',blue,'center');
+  label(state.source+'    ·    '+r.indices.length+' samples    ·    '+enginePlotLabel(r,false)+'    ·    '+size(r.rows.length)+' tested features',w/2,128,'34',blue,'center');
   box(margin,158,w-2*margin,214,'#f3f7fa','#c8d7e3');
   label(r.ref+'  (n = '+r.nA+')     vs     '+r.test+'  (n = '+r.nB+')',w/2,204,'bold 35',ink,'center');
   const c=r.cohort,s=c.sensitivity;

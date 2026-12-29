@@ -84,7 +84,7 @@ function chinesePlan({rows,settings,ref,test,cite}) {
   if(lm.length) {
     design.push('估算 LM22 免疫细胞组成');
     const scale=settings.method!=='limma'?'原始计数':({log1:'2ˣ − 1 反变换值',log:'2ˣ 反变换值',linear:'线性表达量'})[profile.scale]||'线性表达量';
-    methods.push('按 CIBERSORT 的思路，使用 e1071 线性 ν-SVR 和 LM22 特征矩阵估计相对组成'+cite('cibersort')+'。输入为 '+scale+'，同一标记基因的多个特征先取均值。比较 ν 为 0.25、0.50、0.75 时的拟合，将负权重置零并归一化后，保留均方根误差最小者。未使用分位数归一化或原始 CIBERSORT 置换检验。');
+    methods.push('按 CIBERSORT 的思路，使用 '+(pythonPlan()?'scikit-learn':'e1071')+' 线性 ν-SVR 和 LM22 特征矩阵估计相对组成'+cite('cibersort')+'。输入为 '+scale+'，同一标记基因的多个特征先取均值。比较 ν 为 0.25、0.50、0.75 时的拟合，将负权重置零并归一化后，保留均方根误差最小者。未使用分位数归一化或原始 CIBERSORT 置换检验。');
     const count='LM22 的 '+lm.length+' 类细胞中有 '+hits(lm,cuts.immQ)+' 类相对比例存在组间差异（校正 P < '+cuts.immQ+'）。';
     const paired=lm[0].test==='Participant CR2'&&lm.some(x=>finite(x.pair_BH))?
       '限于 '+lm[0].paired_participants+' 对样本时，有 '+hits(lm,cuts.immQ,'pair_BH')+' 类通过相同阈值。':'';
@@ -112,7 +112,7 @@ function chinesePlan({rows,settings,ref,test,cite}) {
     design.push('识别正相关共表达模块');
     methods.push(heading('共表达网络与枢纽基因筛选'));
     results.push(heading('从共表达模块到候选基因'));
-    methods.push('选取方差居前的 '+d.variable_genes+' 个基因构建有符号加权共表达网络（WGCNA）'+cite('wgcna','dynamicTree')+'。要求双对数拟合斜率为负且 R² ≥ '+cuts.fit+'，以 1 减去有符号拓扑重叠度作为基因间的相异度，进行平均连接聚类。动态剪枝参数 deepSplit 为 '+d.deepSplit+'，最小模块含 '+d.minModuleSize+' 个基因，模块合并高度为 '+d.mergeCutHeight+'。');
+    methods.push('选取方差居前的 '+d.variable_genes+' 个基因构建有符号加权共表达网络（WGCNA）'+cite('wgcna','dynamicTree')+'。要求双对数拟合斜率为负且 R² ≥ '+cuts.fit+'，以 1 减去有符号拓扑重叠度作为基因间的相异度，进行平均连接聚类。'+(pythonPlan()?'在 SciPy 聚类树上进行自适应剪枝':'动态剪枝参数 deepSplit 为 '+d.deepSplit)+'，最小模块含 '+d.minModuleSize+' 个基因，模块合并高度为 '+d.mergeCutHeight+'。');
     if(modules.length) {
       methods.push('以'+test+'为 1、'+ref+'为 0，从双侧原始 P < '+cuts.moduleP+' 的模块中选择与组别正相关最强者，同时报告跨模块 BH 校正结果。将模块成员度 |MM| > '+cuts.mm+' 且基因显著性 |GS| > '+cuts.gs+' 的基因与差异基因取交集。通路和免疫结果仅用于解释生物学背景。');
       const selected=modules.find(x=>yes(x.selected));
@@ -306,7 +306,7 @@ function chinesePlan({rows,settings,ref,test,cite}) {
     '利用 GDCRNATools 注释，以共享 miRNA 连接 lncRNA 和枢纽基因，每条边至少需 '+cuts.ceSources+' 个数据库支持'+cite('cerna')+'。预测得到 '+ce.length+' 条三元组，覆盖 '+countDistinct(ce,'hub')+'/'+hubs.length+' 个枢纽基因。仅凭共同注释无法确认竞争关系。');
   const clustering=rows('CCP-metrics').find(x=>yes(x.selected));
   if(clustering)supplement.push(heading('探索性共识聚类'),
-    '对'+(profile.extras.clusterScope==='case'?test:'全队列')+'的 '+rows('CCP-samples').length+' 份样本，选取 '+rows('CCP-features').length+' 个高变基因，经行标准化后用 ConsensusClusterPlus 进行 '+cuts.clusterReps+' 次重抽样（每次 80% 样本，欧氏距离，Ward.D2）'+cite('consensus')+'。按最大平均轮廓系数选取聚类数，并列时优先选择模糊配对比例（PAC）较低的方案。选定 k = '+clustering.k+'，平均轮廓系数为 '+fmt(clustering.silhouette)+'，PAC 为 '+fmt(clustering.PAC)+'。'+(+clustering.PAC>.2?'模糊比例超过 20%，聚类边界仍有不确定性。':''));
+    '对'+(profile.extras.clusterScope==='case'?test:'全队列')+'的 '+rows('CCP-samples').length+' 份样本，选取 '+rows('CCP-features').length+' 个高变基因，经行标准化后用 '+(pythonPlan()?'NumPy/SciPy 共识聚类':'ConsensusClusterPlus')+' 进行 '+cuts.clusterReps+' 次重抽样（每次 80% 样本，欧氏距离，Ward.D2）'+cite('consensus')+'。按最大平均轮廓系数选取聚类数，并列时优先选择模糊配对比例（PAC）较低的方案。选定 k = '+clustering.k+'，平均轮廓系数为 '+fmt(clustering.silhouette)+'，PAC 为 '+fmt(clustering.PAC)+'。'+(+clustering.PAC>.2?'模糊比例超过 20%，聚类边界仍有不确定性。':''));
   const focus=rows('Focused-phenotype-test')[0];
   if(focus)supplement.push(heading('预设表型评分'),
     '以 Hallmark 的 '+focus.signature+' 基因集计算样本 GSVA 评分'+cite('hallmark','gsva')+'。本次匹配 '+focus.matched+' 个基因，组间比较的校正 P '+probability(focus.BH)+'。');

@@ -2,20 +2,6 @@
 
 // xCell 2017 reference: percentile ranks, unnormalized ssGSEA, signature aggregation,
 // assay-specific calibration and nonnegative least-squares spillover compensation.
-function xcellNnls(matrix,target){
-  const n=target.length,result=new Float64Array(n),residual=Float64Array.from(target);
-  const norm=matrix[0].map((_,j)=>matrix.reduce((s,row)=>s+row[j]**2,0));
-  for(let iter=0;iter<2000;iter++){
-    let shift=0;
-    for(let j=0;j<n;j++){
-      const next=Math.max(0,result[j]+matrix.reduce((s,row,i)=>s+row[j]*residual[i],0)/norm[j]);
-      const d=next-result[j]; result[j]=next; shift=Math.max(shift,Math.abs(d));
-      if(d)for(let i=0;i<n;i++)residual[i]-=matrix[i][j]*d;
-    }
-    if(shift<1e-9)return Array.from(result);
-  }
-  throw Error('xCell spillover compensation failed to converge.');
-}
 async function cohortXcell(r,profile,outputs){
   const reference=JSON.parse(await unzip(await response('xcell-reference.json.gz'+releaseQuery)));
   const allowed=new Set(reference.genes);
@@ -23,26 +9,18 @@ async function cohortXcell(r,profile,outputs){
   if(vectors.length<5000)throw Error('xCell requires at least 5,000 measured reference genes; found '+vectors.length+'.');
   const lookup=new Map(vectors.map((x,i)=>[x.name,i]));
   const sets=reference.signatures.map(([name,genes])=>({name,cell:name.split('%')[0],members:genes.flatMap(g=>lookup.has(g)?[lookup.get(g)]:[])})).filter(s=>s.members.length>0&&s.members.length<vectors.length);
-  const n=vectors.length,raw=sets.map(s=>({...s,values:[]}));
-  for(let j=0;j<r.indices.length;j++){
-    const order=vectors.map((_,i)=>i).sort((a,b)=>vectors[b].values[j]-vectors[a].values[j]||a-b);
-    const ranks=new Int32Array(n),weights=new Float64Array(n);
-    for(let i=0;i<n;){let end=i+1;while(end<n&&vectors[order[end]].values[j]===vectors[order[i]].values[j])end++;
-      const w=(n-(i+end-1)/2)**.25;for(;i<end;i++){ranks[order[i]]=i;weights[order[i]]=w;}}
-    for(const s of raw){let hit=0,total=0,area=0;for(const k of s.members){const a=n-ranks[k];hit+=a*weights[k];total+=weights[k];area+=a;}s.values.push(hit/total-(n*(n+1)/2-area)/(n-s.members.length));}
-    if(j%25===24)await new Promise(resolve=>setTimeout(resolve,0));
-  }
+  const engine=await analysisEngine();
+  const scores=await engine.signatureScores(vectors.map(v=>v.values),sets.map(s=>s.members),'raw');
   const calibration=reference[profile.type==='rna'?'rna':'array'];
   const names=calibration.names;
-  const aggregated=names.map(name=>{
-    const ss=raw.filter(s=>s.cell===name);if(!ss.length)throw Error('No measured signature for '+name);
-    const shifted=ss.map(s=>{const lo=Math.min(...s.values);return s.values.map(v=>v-lo);});
-    const values=r.indices.map((_,i)=>avg(shifted.map(v=>v[i]))),lo=Math.min(...values),[,power,scale]=calibration.fit[names.indexOf(name)];
-    return values.map(v=>(Math.max(0,v-lo)/5000)**power/(2*scale));
+  const byCell=names.map(name=>{
+    const matches=sets.flatMap((s,i)=>s.cell===name?[i]:[]);
+    if(!matches.length)throw Error('No measured signature for '+name);
+    return matches;
   });
-  const K=calibration.matrix.map((row,i)=>row.map((v,j)=>i===j?1:.5*v));
-  const adjusted=r.indices.map((_,i)=>xcellNnls(K,aggregated.map(v=>v[i])));
-  const rows=names.map((name,i)=>({name,values:adjusted.map(v=>v[i])}));
+  const coefficients=calibration.fit.map(([,power,scale],i)=>[power,scale,...calibration.matrix[i]]);
+  const adjusted=await engine.xcellAdjust(scores,byCell,coefficients);
+  const rows=names.map((name,i)=>({name,values:adjusted[i]}));
   const score=(labels,divisor)=>r.indices.map((_,i)=>labels.reduce((s,name)=>s+(rows.find(x=>x.name===name)?.values[i]||0),0)/divisor);
   const immune=score(['B-cells','CD4+ T-cells','CD8+ T-cells','DC','Eosinophils','Macrophages','Monocytes','Mast cells','Neutrophils','NK cells'],1.5);
   const stroma=score(['Adipocytes','Endothelial cells','Fibroblasts'],2);
@@ -51,7 +29,7 @@ async function cohortXcell(r,profile,outputs){
   const test=await testParticipantScores(rows,r,true);const hits=rows.filter(x=>x.q<outputs.cuts.immQ);
   outputs.tsv('xCell-scores',[['signature',...r.indices.map(i=>state.samples[i].id)],...rows.map(x=>[x.name,...x.values])]);
   outputs.tsv('xCell-groups',[['signature','difference','p','BH',...test.header],...rows.map(x=>[x.name,x.delta,x.p,x.q,...test.fields(x)])]);
-  outputs.tsv('xCell-coverage',[['signature','measured_genes'],...raw.map(s=>[s.name,s.members.length])]);
+  outputs.tsv('xCell-coverage',[['signature','measured_genes'],...sets.map(s=>[s.name,s.members.length])]);
   await outputs.figure(effectPlot('xCell cell-type enrichment',test.method+' · BH < '+outputs.cuts.immQ,rows.slice().sort((a,b)=>a.p-b.p).map(x=>({...x,label:x.name,value:x.delta,pass:x.q<outputs.cuts.immQ})),'Mean enrichment score difference'),'immune-xCell','Top 14 xCell cell-type or composite contrasts ordered by P. Asterisks indicate BH-adjusted significance. Full scores and coverage are exported.');
   const summary=hits.length+'/'+rows.length+' xCell signatures or composite scores passed BH; '+vectors.length+' reference genes mapped.';
   outputs.resources?.('xCell',reference.source+' · '+reference.blob,reference.retrieved);
@@ -62,8 +40,6 @@ async function cohortXcell(r,profile,outputs){
 async function cohortCollectri(r,outputs,hubs){
   const ref=JSON.parse(await unzip(await response('collectri-reference.json.gz'+releaseQuery)));
   const vectors=planExpression(r,r.indices,advancedGenes(r).map(x=>x.gene));
-  const z=new Map();
-  for(const {name,values} of vectors){const m=avg(values),sd=Math.sqrt(avg(values.map(v=>(v-m)**2)));if(sd>0&&Number.isFinite(sd))z.set(name,values.map(v=>(v-m)/sd));}
   const records=new Map();
   for(const [tf,gene,sign,source,pmid] of ref.rows){
     if(!tf||!gene)continue;const key=tf+'\t'+gene;
@@ -72,9 +48,13 @@ async function cohortCollectri(r,outputs,hubs){
   }
   const edges=[...records.values()].map(v=>({...v,sign:v.signs.size===1?[...v.signs][0]:0}));
   const factors=new Map();
-  for(const v of edges){if(!v.sign||!z.has(v.gene))continue;if(!factors.has(v.tf))factors.set(v.tf,[]);factors.get(v.tf).push(v);}
-  const rows=[];
-  for(const [name,targets] of factors){if(targets.length<outputs.cuts.minTargets)continue;const values=r.indices.map((_,i)=>avg(targets.map(v=>v.sign*z.get(v.gene)[i])));rows.push({name,values,targets,delta:avg(values.slice(r.nA))-avg(values.slice(0,r.nA))});}
+  for(const edge of edges){
+    if(!edge.sign)continue;
+    if(!factors.has(edge.tf))factors.set(edge.tf,[]);
+    factors.get(edge.tf).push(edge);
+  }
+  const rows=await cohortRegulonScores(vectors,factors,outputs.cuts.minTargets);
+  for(const row of rows)row.delta=avg(row.values.slice(r.nA))-avg(row.values.slice(0,r.nA));
   if(!rows.length)throw Error('No eligible CollecTRI regulons.');
   const test=await testParticipantScores(rows,r,true);rows.sort((a,b)=>a.p-b.p);
   const stats=new Map(rows.map(x=>[x.name,x]));const linked=edges.filter(v=>hubs.includes(v.gene));
@@ -109,7 +89,7 @@ async function cohortFullBootstrap(r,protocol,outputs,retainedHubs){
       const training=await runDifferential({draw,strict:true,fold:true,training:true,alpha:r.alpha,effect:r.effect});
       const genes=advancedGenes(training);const out={fold:true,cuts:outputs.cuts,notes:[],tsv(){},figure(){}};
       const screen=await planWgcnaScreen(training,genes,out);let intersection=[],selected=[];
-      if(screen.hubs.length>=3){const pool=new Set(screen.hubs),network=await planNetworkEdges(genes.filter(x=>pool.has(x.gene)),protocol.network);const valid=network.edges.filter(x=>x[2]>=protocol.network/1000);if(valid.length){const ranked=cohortTopology(valid,protocol);intersection=ranked.intersection;selected=ranked.selected;}}
+      if(screen.hubs.length>=3){const pool=new Set(screen.hubs),network=await planNetworkEdges(genes.filter(x=>pool.has(x.gene)),protocol.network);const valid=network.edges.filter(x=>x[2]>=protocol.network/1000);if(valid.length){const ranked=await cohortTopology(valid,protocol);intersection=ranked.intersection;selected=ranked.selected;}}
       intersection.forEach(g=>rankFrequency.set(g,(rankFrequency.get(g)||0)+1));selected.forEach(g=>frequency.set(g,(frequency.get(g)||0)+1));
       completed++;
       audit.push([b+1,'completed',training.indices.length,genes.filter(x=>x.call).length,screen.module||'none',

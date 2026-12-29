@@ -119,8 +119,8 @@ async function toxEvidence(scope){
     origin:'CTD '+item.id+' · '+item.en+' · '+version+' · '+toxCTDLink(item.id),version,records:scopes[scope],scopes};
 }
 
-function toxOverlap(d,genes,degs,r,evidence,outputs){
-  const test=upperOverlapTest(genes.length);
+async function toxOverlap(d,genes,degs,r,evidence,outputs){
+  const {overlapTests}=await analysisEngine();
   const nominal=genes.filter(x=>x.fc!==0&&Math.abs(x.fc)>=r.effect&&x.p<r.alpha);
   // Use one measured background across the primary and secondary screens.
   d.screens=[];
@@ -130,7 +130,7 @@ function toxOverlap(d,genes,degs,r,evidence,outputs){
     for(const [screen,hits] of [['BH',degs],['nominal',nominal]]){
       const shared=hits.filter(x=>map.has(x.gene));
       const expected=measured*hits.length/genes.length;
-      const p=expected>0&&genes.length>=MIN_ORA_BACKGROUND?test(measured,hits.length,shared.length):null;
+      const p=expected>0&&genes.length>=MIN_ORA_BACKGROUND?(await overlapTests([[genes.length,measured,hits.length,shared.length]]))[0]:null;
       const primary=scope===d.scope&&screen==='BH';
       rows.push([scope,screen,map.size,genes.length,measured,hits.length,shared.length,expected,p??'NA',primary,shared.map(x=>x.gene).join(';')]);
       if(primary)Object.assign(d,{targetCount:measured,overlap:shared,expected,p,sourceCount:map.size});
@@ -154,7 +154,7 @@ async function toxNetwork(d,outputs){
   outputs.tsv('STRING',[['protein_a','protein_b','score'],...edges]);
   if(!edges.length)return {status:'empty',summary:'No edges at the selected cutoff.'};
   const stats=new Map(d.overlap.map(g=>[g.gene,g]));
-  const [header,...ranks]=rankModel1Hubs(edges,d.cuts.top,2,1000000).table;
+  const [header,...ranks]=(await planRankHubs(edges,d.cuts.top,2,1000000)).table;
   const eligible=ranks.filter(row=>row[1]===2).sort((x,y)=>(x[4]+x[5])-(y[4]+y[5])||x[4]-y[4]);
   d.candidates=eligible.map(row=>row[0]);
   d.hubs=eligible.slice(0,8).map(([gene,,degree])=>({...stats.get(gene),degree}));
@@ -173,15 +173,18 @@ async function toxMcp(r,genes,outputs){
   }
   const all=new Set([...byName.values()].flatMap(s=>[...s]));
   const values=planExpression(r,r.indices,genes.map(g=>g.gene).filter(g=>all.has(g)));
-  const lookup=new Map(values.filter(x=>x.values.every(Number.isFinite)).map(x=>[x.name,x.values]));
+  const measured=values.filter(x=>x.values.every(Number.isFinite));
+  const lookup=new Map(measured.map((x,i)=>[x.name,i]));
   const stats=[];
   for(const [name,set] of byName){
     const found=[...set].filter(g=>lookup.has(g));
     if(found.length<5||found.length<set.size*.2)continue;
-    const scores=r.indices.map((_,j)=>avg(found.map(g=>lookup.get(g)[j])));
-    stats.push({name,values:scores,genes:found});
+    stats.push({name,genes:found});
   }
   if(!stats.length)throw Error('Insufficient MCP-counter marker coverage.');
+  const scores=await (await analysisEngine()).signatureScores(measured.map(x=>x.values),
+    stats.map(row=>row.genes.map(g=>lookup.get(g))),'mean');
+  stats.forEach((row,i)=>row.values=scores[i]);
   const test=await testParticipantScores(stats,r,true);
   outputs.tsv('MCP-scores',[['signature','genes',...r.indices.map(i=>state.samples[i].id)],...stats.map(x=>[x.name,x.genes.join(';'),...x.values])]);
   return {value:stats,summary:stats.length+' marker scores · '+test.method};
@@ -189,18 +192,18 @@ async function toxMcp(r,genes,outputs){
 
 // Match effect directions to the contrast. In partially paired data the marginal
 // effect is descriptive. Its group P value comes from the participant-aware model.
-function toxEffect(values,r){
-  const design=scoreDesign(r);
-  const pairs=design.blocks.map(pair=>pair.map(ix=>ix.length?avg(ix.map(i=>values[i])):null));
-  if(design.complete){
-    const delta=pairs.map(([a,b])=>b-a).filter(x=>x!==0);
-    const ranks=cohortRanks(delta.map(Math.abs));
-    return delta.length?ranks.reduce((s,n,i)=>s+n*Math.sign(delta[i]),0)/ranks.reduce((s,n)=>s+n,0):0;
-  }
-  const [a,b]=[0,1].map(g=>pairs.map(p=>p[g]).filter(v=>v!==null));
-  const ranks=cohortRanks(a.concat(b)).slice(a.length);
-  const u=ranks.reduce((s,x)=>s+x,0)-b.length*(b.length+1)/2;
-  return 2*u/(a.length*b.length)-1;
+async function toxEffects(rows,r){
+  const subjects=[];
+  const groups=[];
+  scoreDesign(r).blocks.forEach((pair,subject)=>pair.forEach((indices,group)=>{
+    for(const index of indices){
+      subjects[index]=subject;
+      groups[index]=group;
+    }
+  }));
+  const matrix=[subjects,groups,...rows.map(row=>row.values)];
+  const effects=await (await analysisEngine()).rankDiagnostics(matrix,'effects');
+  return effects.map(([value])=>value);
 }
 
 async function toxSupplement(id,fields){
@@ -222,7 +225,8 @@ async function toxQuality(d,r,rows,outputs){
   scoreDesign(sub);
   const subset=rows.map(({name,values})=>({name,values:ix.map(i=>values[i])}));
   const test=await testParticipantScores(subset,sub,true);
-  for(const [i,row] of subset.entries())rows[i].sensitivity=toxEffect(row.values,sub);
+  const effects=await toxEffects(subset,sub);
+  effects.forEach((effect,i)=>rows[i].sensitivity=effect);
   outputs.tsv('LM22-quality-filtered',[['cell','effect','p','BH',...test.header],...subset.map((x,i)=>[x.name,rows[i].sensitivity,x.p,x.q,...test.fields(x)])]);
   outputs.tsv('sample-quality',[['sample','permutation_P'],...data]);
   d.quality={n:ix.length,count:subset.filter(x=>x.q<.05).length};
@@ -232,14 +236,13 @@ async function toxQuality(d,r,rows,outputs){
 async function toxCorrelations(d,r,lm22,outputs){
   const rows=[];
   const blocks=[...r.design.blocks.values()];
-  const ranked=values=>cohortRanks(blocks.map(ix=>avg(ix.map(i=>values[i]))));
   if(blocks.length<4)throw Error('Spearman requires at least four independent participants.');
-  for(const hub of d.expression){
-    const x=ranked(hub.values);
-    for(const cell of lm22){
-      const y=ranked(cell.values);
-      const rho=new Set(x).size>1&&new Set(y).size>1?pearson(x,y):NaN;
-      rows.push({gene:hub.name,name:cell.name,rho});
+  const matrix=[...d.expression,...lm22].map(row=>blocks.map(ix=>avg(ix.map(i=>row.values[i]))));
+  const correlations=await (await analysisEngine()).rankDiagnostics(matrix,'spearman');
+  for(const [i,hub] of d.expression.entries()){
+    for(const [j,cell] of lm22.entries()){
+      const rho=correlations[i][d.expression.length+j];
+      rows.push({gene:hub.name,name:cell.name,rho:Number.isFinite(rho)?rho:'NA'});
     }
   }
   const df=blocks.length-2;
@@ -309,7 +312,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   const hits=universe.filter(g=>g.call);
   d.degCount=hits.length;
   if(!universe.length)throw Error(lng('当前队列与参考集没有共同受检基因，请检查 ID 和物种。','No shared tested symbols. Check IDs and species.'));
-  toxOverlap(d,universe,hits,r,evidence,outputs);
+  await toxOverlap(d,universe,hits,r,evidence,outputs);
   mark('Chemical gene overlap',d.p==null?'empty':'completed',d.background,'BH < '+r.alpha+' · |log₂FC| ≥ '+r.effect,d.origin,
     d.overlap.length+' shared, '+d.targetCount+' measured targets, '+(d.p==null?'enrichment not estimable':'P '+reportP(d.p)),'Primary');
   if(!d.targetCount)throw Error(lng('基因集与矩阵没有可比符号，请检查物种、平台和 ID。','No gene-set symbols matched. Check species, platform and identifiers.'));
@@ -319,7 +322,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     for(const key of ['bp','cc','mf','kegg']){
       const [name,file]=libraries[key];
       await step(name,d.overlap.length,'Upper tail · BH < 0.05',file,'Shared genes',async()=>{
-        const {terms}=overrepresentation(input,await response(file).then(res=>res.text()),'all');
+        const {terms}=await bulkOra(input,await response(file).then(res=>res.text()),'all');
         if(!terms.length)throw Error('No terms matched the measured background.');
         const library=key.toUpperCase();
         outputs.tsv(library,[['term','measured_in_term','shared','P','BH','genes'],...terms.map(t=>[t.name,t.size,t.overlap.length,t.p,t.q,t.overlap.join(';')])]);
@@ -350,7 +353,8 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   if(lm&&$('toxQuality').files.length)await step('LM22 quality sensitivity',lm.length,'Permutation P < 0.05','Supplied QC','Secondary analysis',()=>toxQuality(d,r,lm,outputs));
   for(const [method,rows] of [['LM22',lm],['MCP-counter',mcp]]){
     if(!rows)continue;
-    for(const row of rows)d.immune.push({...row,method,effect:toxEffect(row.values,r)});
+    const effects=await toxEffects(rows,r);
+    rows.forEach((row,i)=>d.immune.push({...row,method,effect:effects[i]}));
   }
   if(d.immune.length){
     d.immuneTest??=r.design.repeated?scoreDesign(r).label:'Wilcoxon rank sum';
@@ -400,8 +404,8 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     for(const {canvas,name} of changes)await savePlot(canvas,name);
     message('researchRunStatus',lng('正在核对中英文手稿和图件…','Checking both manuscripts and figures…'));
     const release=new URLSearchParams(releaseQuery).get('v');
-    const settings={workflow:release,release,protocol:'toxicology',design:'single cohort',source:d.source,profile:d.profile,reference:r.ref,comparison:r.test,
-      method:r.method,version:r.version,runtime:r.runtime,design:r.fitInfo,cuts:d.cuts,alpha:r.alpha,effect:r.effect,
+    const settings={workflow:release,release,engine:bulkLanguage(),protocol:'toxicology',design:'single cohort',source:d.source,profile:d.profile,reference:r.ref,comparison:r.test,
+      method:r.method,estimator:engineMethod(r.method),version:r.version,runtime:r.runtime,design:r.fitInfo,cuts:d.cuts,alpha:r.alpha,effect:r.effect,
       origin:d.origin,chemical:d.chemical,chemicalId:d.chemicalId,reportDate:d.reportDate,overlapScreens:d.screens,ellipse:$('ellipseMode').value,cleanFigures:state.cleanFigures,
       plots:Object.fromEntries(previews.map(({canvas,name})=>[name,plotOptions(canvas.id||canvas.dataset.figureKey)]))};
     const composites=await toxCompositeFigures(d,previews);
@@ -445,8 +449,9 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     }
     folder.file('00_Index.tsv',resultTable(index));
     folder.file('04_Audit/research-step-audit.tsv',resultTable([['step','status','input','criteria','version','output','role'],...audit]));
+    saveEngineAudit(folder,'04_Audit');
     folder.file('04_Audit/run-settings.json',JSON.stringify(settings,null,2));
-    const stem=d.chemicalId?'CTD-'+d.chemicalId+'-'+d.scope+'-Network-toxicology':'Network-toxicology';
+    const stem=bulkLanguage()+'-'+(d.chemicalId?'CTD-'+d.chemicalId+'-'+d.scope+'-Network-toxicology':'Network-toxicology');
     const name=datasetFilename(stem+'.docx');
     for(const [filename,doc] of [[name,drafts.en],[chineseWordName(name),drafts.zh]]){
       const data=await doc.arrayBuffer(),check=await JSZip.loadAsync(data,{checkCRC32:true});

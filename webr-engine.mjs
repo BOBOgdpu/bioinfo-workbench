@@ -651,12 +651,17 @@ export async function planAnnotationTests(tsv){
 // Uploaded identifiers never enter R code. All model inputs below are numeric matrices.
 async function numericAnalysis(matrix,script) {
   const r=await ready();
-  const values=matrix.map(row=>row.join('\t')).join('\n')+'\n';
-  const file='/tmp/plan-numeric.tsv';
-  await r.FS.writeFile(file,new TextEncoder().encode(values));
+  const width=matrix[0].length;
+  const values=new Float64Array(matrix.length*width);
+  matrix.forEach((row,i)=>{
+    if(row.length!==width)throw Error('Inconsistent numeric matrix dimensions');
+    values.set(row,i*width);
+  });
+  const file='/tmp/plan-numeric.bin';
+  await r.FS.writeFile(file,new Uint8Array(values.buffer));
   try{
     await r.evalRVoid(`local({
-      x <- as.matrix(read.table("/tmp/plan-numeric.tsv",sep="\t",header=FALSE))
+      x <- matrix(readBin("/tmp/plan-numeric.bin",double(),n=${values.length},endian="little"),ncol=${width},byrow=TRUE)
       stopifnot(all(is.finite(x)))
       ${script}
       write.table(result,"/tmp/plan-estimates.tsv",quote=FALSE,sep="\t",row.names=FALSE,col.names=FALSE)
@@ -664,7 +669,7 @@ async function numericAnalysis(matrix,script) {
     const data=await r.FS.readFile('/tmp/plan-estimates.tsv');
     return new TextDecoder().decode(data).trim().split('\n').map(line=>line.split('\t').map(Number));
   }finally{
-    await r.evalRVoid('unlink(c("/tmp/plan-numeric.tsv","/tmp/plan-estimates.tsv"))');
+    await r.evalRVoid('unlink(c("/tmp/plan-numeric.bin","/tmp/plan-estimates.tsv"))');
   }
 }
 
@@ -728,4 +733,150 @@ export async function contrastTails(pairs) {
   const result=await r.evalR('2 * stats::pt(-c('+ts.join(',')+'), df=c('+dfs.join(',')+'))');
   try{return await result.toArray();}
   finally{await r.destroy(result);}
+}
+
+export const differential = runR;
+const scripts = new Map();
+async function bulkProgram(name) {
+  if (!scripts.has(name)) {
+    const res = await fetch(name + new URL(import.meta.url).search);
+    if (!res.ok) throw Error(name + ' HTTP ' + res.status);
+    scripts.set(name, await res.text());
+  }
+  return scripts.get(name);
+}
+
+export async function fitRidge(train, labels, held) {
+  const size = train.length;
+  const k = train[0].length;
+  const data = train.concat(held).map((row, i) => [labels[i] ?? 0, ...row]);
+  const fit = await numericAnalysis(data, (await bulkProgram('workbench-models.R')) + `
+    training <- seq_len(${size})
+    result <- matrix(fit_ridge(x[training,-1,drop=FALSE],x[training,1],x[-training,-1,drop=FALSE]),1)`);
+  const [values] = fit;
+  return {mean:values.slice(0,k),sd:values.slice(k,2*k),w:values.slice(2*k,3*k),
+    bias:values[3*k],probabilities:values.slice(3*k+1)};
+}
+
+export async function bootstrapEffects(expression, draws) {
+  const n = expression.length;
+  return numericAnalysis(expression.concat(draws), (await bulkProgram('workbench-models.R')) +
+    `\nresult <- bootstrap_effects(x[seq_len(${n}),,drop=FALSE],x[-seq_len(${n}),,drop=FALSE])`);
+}
+
+export async function overlapTests(tests) {
+  const values = await numericAnalysis(tests, (await bulkProgram('workbench-models.R')) +
+    '\nresult <- matrix(overlap_tests(x),ncol=1)');
+  return values.map(row => row[0]);
+}
+
+export async function participantContrasts(scores, blocks) {
+  const group = [], subject = [];
+  blocks.forEach((arms, id) => arms.forEach((ids, arm) => ids.forEach(i => {
+    group[i] = arm;
+    subject[i] = id + 1;
+  })));
+  const values = await numericAnalysis([subject,group,...scores], (await bulkProgram('workbench-contrasts.R')) +
+    '\nresult <- participant_contrasts(x[-(1:2),,drop=FALSE],t(x[1:2,,drop=FALSE]))');
+  const fields = ['reference','comparison','delta','r','df','se','within','withinR','pairSE'];
+  return values.map(row => Object.fromEntries(fields.map((key,i) => [key,row[i]])));
+}
+
+async function setAnalysis(matrix, sets, script, command) {
+  const r = await ready();
+  const inputs = '/tmp/analysis-values.bin', setsFile = '/tmp/analysis-sets.tsv';
+  const columns = matrix[0].length;
+  const bytes = new Float64Array(columns * matrix.length);
+  matrix.forEach((row,i) => bytes.set(row,i*columns));
+  try {
+    await r.FS.writeFile(inputs, new Uint8Array(bytes.buffer));
+    await r.FS.writeFile(setsFile, new TextEncoder().encode(sets.map(set => set.join('\t')).join('\n')+'\n'));
+    const output = await r.evalR(`local({
+      ${await bulkProgram(script)}
+      values <- readBin("${inputs}",double(),n=${bytes.length},endian="little")
+      sets <- lapply(strsplit(readLines("${setsFile}"),"\\t",fixed=TRUE),as.integer)
+      as.numeric(t(${command}))
+    })`);
+    try {
+      const values = await output.toArray();
+      const width = values.length / sets.length;
+      if (!Number.isInteger(width)) throw Error('Incorrect set analysis dimensions');
+      return sets.map((_,i) => values.slice(i*width, (i+1)*width));
+    } finally { await r.destroy(output); }
+  } finally { await r.evalRVoid(`unlink(c("${inputs}","${setsFile}"))`); }
+}
+
+export function pathwayActivity(matrix, sets) {
+  return setAnalysis(matrix,sets,'workbench-contrasts.R',
+    `empirical_gsva(matrix(values,ncol=${matrix[0].length},byrow=TRUE),sets)`);
+}
+
+export function geneSetTest(weights, sets) {
+  return setAnalysis([weights],sets,'workbench-gsea.R','run_gsea(values,sets)');
+}
+
+export async function rankHubs(edges, top, methodCount, maxVisits) {
+  const r = await ready();
+  const path = '/tmp/wb-topology.tsv';
+  if (![top,methodCount,maxVisits].every(Number.isInteger)) throw Error('Invalid network settings');
+  try {
+    const text = edges.map(([a,b]) => a+'\t'+b).join('\n')+'\n';
+    await r.FS.writeFile(path, new TextEncoder().encode(text));
+    return await r.evalRString(`local({top <- ${top}; methodCount <- ${methodCount}; maxVisits <- ${maxVisits}
+      ${await bulkProgram('workbench-topology.R')}
+    })`);
+  } finally { await r.evalRVoid(`unlink("${path}")`); }
+}
+
+export function signatureScores(matrix, sets, method) {
+  if (!['signed','mean','ssgsea','raw'].includes(method)) throw Error('Invalid scoring method');
+  return setAnalysis(matrix,sets,'workbench-contrasts.R',
+    `signature_scores(matrix(values,ncol=${matrix[0].length},byrow=TRUE),sets,"${method}")`);
+}
+
+export function xcellAdjust(matrix, sets, calibration) {
+  const values=calibration.flat();
+  if (!values.every(Number.isFinite)||values.length!==sets.length*(sets.length+2)) throw Error('Invalid xCell calibration');
+  return setAnalysis(matrix,sets,'workbench-contrasts.R',
+    `xcell_adjust(matrix(values,ncol=${matrix[0].length},byrow=TRUE),sets,matrix(c(${values.join(',')}),nrow=length(sets),byrow=TRUE))`);
+}
+
+export async function permutationTest(scores, weights) {
+  const n=scores.length;
+  return numericAnalysis(scores.concat(weights),(await bulkProgram('workbench-models.R'))+
+    '\nresult <- permutation_test(x[seq_len('+n+'),,drop=FALSE],x[-seq_len('+n+'),,drop=FALSE])');
+}
+
+export async function rankDiagnostics(matrix, mode) {
+  if (!['spearman','partial','effects','panel'].includes(mode)) throw Error('Invalid association test');
+  return numericAnalysis(matrix,(await bulkProgram('workbench-contrasts.R'))+
+    '\nresult <- rank_diagnostics(x,"'+mode+'")');
+}
+
+export async function survivalSplit(data, grid, p, seed) {
+  if (!Number.isSafeInteger(p)||p<1||!Number.isSafeInteger(seed)) throw Error('Invalid survival settings');
+  const r=await ready();
+  const writer=new TextEncoder();
+  try {
+    await r.FS.writeFile('/tmp/wb-surv-data.tsv', writer.encode(data+'\n'));
+    await r.FS.writeFile('/tmp/wb-surv-grid.tsv', writer.encode(grid+'\n'));
+    return await r.evalRString(`local({p <- ${p}; seed <- ${seed}
+      ${await bulkProgram('workbench-survival-trees.R')}
+      ${await bulkProgram('workbench-survival.R')}
+    })`);
+  } finally { await r.evalRVoid('unlink(c("/tmp/wb-surv-data.tsv","/tmp/wb-surv-grid.tsv"))'); }
+}
+
+export async function tideScores(matrix) {
+  return numericAnalysis(matrix,(await bulkProgram('workbench-extra.R'))+'\nresult <- tide_scores(x)');
+}
+
+export async function cmapScores(matrix) {
+  return numericAnalysis(matrix,(await bulkProgram('workbench-extra.R'))+'\nresult <- cmap_scores(x)');
+}
+
+export async function cvMetrics(prob, labels, decision=0.5) {
+  if (!Number.isFinite(decision)) throw Error('Invalid threshold');
+  return numericAnalysis([prob,labels],(await bulkProgram('workbench-contrasts.R'))+
+    '\nresult <- cv_metrics(x[1,],x[2,],'+decision+')');
 }

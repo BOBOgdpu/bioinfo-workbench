@@ -159,7 +159,7 @@ function toxManuscript(d,r,composites,zh){
   ].filter(Boolean).join(t('',' ')));
   section(t('引言','Introduction'),t('组织表达谱同时反映细胞组成和细胞内状态。将化学物相关基因与临床或实验分组的差异表达结果进行比较，可用于提出共同通路假设。由于热门基因的文献记录较多，单纯列出共有基因难以判断关联强度。','Tissue expression profiles reflect both cell composition and cell state. A comparison with chemical-associated genes can suggest shared processes, but extensively studied genes are more likely to have annotations. The length of a shared gene list alone is therefore difficult to interpret.'),
     t('借鉴 Zhang 等的网络毒理学研究设计，本研究检验'+chem+'相关基因与差异基因的交集是否超过随机期望。预设的次要分析包括共有基因的网络排序和样本免疫组成评估。','Adapting the network toxicology design of Zhang et al., we asked whether genes associated with '+chem+' overlapped the differential gene set more often than expected by chance. We prespecified network prioritization and immune profiling as secondary analyses.'));
-  const model=r.method==='voom'?'limma–voom':r.method;
+  const model=modelLabel(r.method,zh);
   const fixed=r.method==='DESeq2'||/Fixed participant/i.test(r.fitInfo);
   const pair=r.design.repeated?t('共有 '+r.design.paired+' 名参与者贡献两组样本。'+(fixed?'模型纳入参与者固定效应，以同一参与者内的组间差异估计对比。':'limma 以参与者为区组估计组内相关性，保留单次及重复取样。'),
     fixed?'The model included participant fixed effects and estimated the contrast within participants.':r.fitInfo):

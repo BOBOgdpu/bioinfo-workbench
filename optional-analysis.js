@@ -86,8 +86,7 @@ async function tideScores(r,genes,profile,outputs){
     if(!values.every(Number.isFinite))continue;
     const id=model.symbols[name];
     if(!map.has(id))map.set(id,[]);
-    const ctr=avg(values);
-    map.get(id).push(values.map(v=>v-ctr));
+    map.get(id).push(values);
   }
   const ctl=[925,926,3001,3002,5551];
   const missing=['CD8A','CD8B','GZMA','GZMB','PRF1'].filter((_,j)=>!map.has(ctl[j]));
@@ -95,16 +94,22 @@ async function tideScores(r,genes,profile,outputs){
   const expr=new Map([...map].map(([id,rows])=>[id,rows.length===1?rows[0]:rows[0].map((_,j)=>avg(rows.map(v=>v[j])))]));
   const cancer=profile.extras.cancer;
   const scale=model.scales[cancer==='NSCLC'?'NSCLC':'Other'];
-  const terms=['Dysfunction','Exclusion'].map(label=>{
-    const ids=[...expr.keys()].filter(id=>Number.isFinite(model.weights[id]?.[label]));
-    if(ids.length<1000)throw Error(lng('TIDE 基因覆盖不足，请使用完整人类表达矩阵。','Insufficient TIDE gene coverage. Supply the complete human matrix.'));
-    return {weights:ids.map(id=>model.weights[id][label]),values:ids.map(id=>expr.get(id))};
-  });
+  let dysfunction=0,exclusion=0;
+  const matrix=[];
+  for(const [id,values] of expr){
+    const {Dysfunction:d,Exclusion:e}=model.weights[id]||{};
+    const hasD=Number.isFinite(d),hasE=Number.isFinite(e),isCTL=ctl.includes(id);
+    if(!hasD&&!hasE&&!isCTL)continue;
+    if(hasD)dysfunction++;
+    if(hasE)exclusion++;
+    matrix.push([+isCTL,+hasD,hasD?d:0,+hasE,hasE?e:0,...scale,...values]);
+  }
+  if(Math.min(dysfunction,exclusion)<1000)throw Error(lng('TIDE 基因覆盖不足，请使用完整人类表达矩阵。','Insufficient TIDE gene coverage. Supply the complete human matrix.'));
+  const scores=await (await analysisEngine()).tideScores(matrix);
   const samples=r.indices.slice(r.nA).map((id,j)=>{
-    const high=ctl.every(g=>expr.get(g)[j]>0);
-    const [d,e]=terms.map(({weights,values},i)=>pearson(values.map(row=>row[j]),weights)/scale[i]);
+    const [high,d,e,value]=scores[j];
     if(!Number.isFinite(d)||!Number.isFinite(e))throw Error(lng('TIDE 相关系数无法计算，请检查恒定表达样本。','Check for constant samples in TIDE.'));
-    return {name:state.samples[id].id,high,d,e,value:high?d:e};
+    return {name:state.samples[id].id,high:Boolean(high),d,e,value};
   }).sort((a,b)=>a.value-b.value);
   const threshold=outputs.cuts.tideCut;
   outputs.tsv('TIDE-scores',[['sample','CTL_high','dysfunction','exclusion','TIDE','below_cutoff'],...samples.map(x=>[x.name,x.high,x.d,x.e,x.value,x.value<threshold])]);
@@ -131,7 +136,7 @@ async function tideScores(r,genes,profile,outputs){
   await outputs.figure(canvas,'TIDE','Tumor TIDE scores colored by the cytotoxic T lymphocyte (CTL) marker rule. The dashed line is the specified cutoff.');
   const below=samples.filter(x=>x.value<threshold).length;
   const summary=below+' of '+samples.length+' tumors had a predicted immune escape score below '+threshold+' (median TIDE '+cohortMedian(samples.map(x=>x.value)).toFixed(3)+').';
-  outputs.notes.push({supplement:true,label:'Predicted immune escape',references:['tide'],methods:'Using TIDEpy reference coefficients ('+cancer+' setting), we centered log-scale expression across comparison tumors by gene. We correlated tumor profiles with the dysfunction and exclusion signatures over '+terms[0].values.length+' and '+terms[1].values.length+' matched genes, respectively, and divided by reference standard deviations. For the untreated setting, tumors with positive centered CD8A, CD8B, GZMA, GZMB and PRF1 used the dysfunction score. Other tumors used exclusion.',
+  outputs.notes.push({supplement:true,label:'Predicted immune escape',references:['tide'],methods:'Using TIDEpy reference coefficients ('+cancer+' setting), we centered log-scale expression across comparison tumors by gene. We correlated tumor profiles with the dysfunction and exclusion signatures over '+dysfunction+' and '+exclusion+' matched genes, respectively, and divided by reference standard deviations. For the untreated setting, tumors with positive centered CD8A, CD8B, GZMA, GZMB and PRF1 used the dysfunction score. Other tumors used exclusion.',
     results:summary+' The CTL-high rule applied to '+samples.filter(x=>x.high).length+' tumors.',
     discussion:'TIDE summarizes predicted immune escape scores. These exploratory scores require independent assessment in the selected tumor type.'});
   return {summary,brief:below+' / '+samples.length+' below score '+threshold};
@@ -168,7 +173,6 @@ async function cmapReversal(genes,outputs){
   outputs.tsv('CMap-query',[['gene','direction','log2FC','FDR'],...up.concat(dn).map(x=>[x.gene,x.call,x.fc,x.q])]);
   if(Math.min(up.length,dn.length)<5)throw Error(lng('LINCS 共有上调 '+up.length+' 个、下调 '+dn.length+' 个基因。每个方向至少需 5 个。',
     'Only '+up.length+' up and '+dn.length+' down genes mapped to LINCS. Each direction requires at least five.'));
-  const test=upperOverlapTest(measured.length);
   const rows=[];
   for(const [index,drug] of names.entries()){
     if(outputs.progress&&index%100===0){outputs.progress(lng('正在匹配 LINCS 药物 ','Matching LINCS compounds ')+index+' / '+names.length);await new Promise(resolve=>setTimeout(resolve,0));}
@@ -188,12 +192,12 @@ async function cmapReversal(genes,outputs){
       }
     }
     if(!induced||!repressed)continue;
-    const value=(same-reverseUp-reverseDown)/Math.sqrt((up.length+dn.length)*(induced+repressed));
-    const pUp=test(repressed,up.length,reverseUp),pDown=test(induced,dn.length,reverseDown);
-    rows.push({drug,value,induced,repressed,reverseUp,reverseDown,same,pUp,pDown,p:Math.max(pUp,pDown)});
+    rows.push({drug,induced,repressed,reverseUp,reverseDown,same});
   }
   if(!rows.length||offset!==buf.byteLength)throw Error('Check LINCS data coverage or reload the signature library.');
-  advAdjust(rows);
+  const matrix=rows.map(row=>[measured.length,up.length,dn.length,row.induced,row.repressed,row.reverseUp,row.reverseDown,row.same]);
+  const scores=await (await analysisEngine()).cmapScores(matrix);
+  scores.forEach(([value,pUp,pDown,p,q],i)=>Object.assign(rows[i],{value,pUp,pDown,p,q}));
   rows.sort((a,b)=>a.value-b.value||a.q-b.q||a.drug.localeCompare(b.drug));
   const hit=x=>x.q<cmapQ&&x.value<0;
   outputs.tsv('CMap-LINCS',[['drug','signed_cosine','measured_drug_up','measured_drug_down','reversed_query_up','reversed_query_down','concordant','p_up','p_down','joint_p','BH','hit','cell_line'],
@@ -365,7 +369,8 @@ async function clusterSamples(r,indices,outputs){
   await outputs.figure(consensusHeatmap(matrix,order,groups,k),'CCP','Rows and columns are samples in dendrogram order. Color bars denote exploratory subtypes. Darker matrix cells indicate more frequent co-clustering.');
   await outputs.figure(clusterMetrics(metrics,k),'CCP-metrics','Mean silhouette on consensus distances and proportion of ambiguous clustering (PAC). Shading indicates the chosen k. Silhouette was omitted for partitions with fewer than three members per cluster.');
   const summary='Consensus clustering of '+ids.length+' samples identified '+k+' clusters (n = '+sizes.join(', ')+'). Mean silhouette was '+s.toFixed(3)+' and PAC was '+pac.toFixed(3)+'.';
-  outputs.notes.push({supplement:true,label:'Exploratory consensus clustering',references:['consensus'],methods:'ConsensusClusterPlus clustered '+(indices.length===r.indices.length?'both groups':r.test+' samples')+' on the '+features.length+' most variable annotated genes (highest-variance feature per symbol within the clustering subset) after row standardization (Ward.D2, Euclidean distance, seed 2026). Each of '+clusterReps+' iterations sampled 80% of individuals and all selected genes. Among k = 2 to '+metrics.at(-1)[0]+' with at least three members per cluster, we maximized mean silhouette on consensus distances and broke ties by lower PAC (0.1–0.9).',
+  const clustering=pythonPlan()?'NumPy and SciPy in Python':'ConsensusClusterPlus in R';
+  outputs.notes.push({supplement:true,label:'Exploratory consensus clustering',references:['consensus'],methods:'We used '+clustering+' to perform consensus clustering of '+(indices.length===r.indices.length?'both groups':r.test+' samples')+' on the '+features.length+' most variable annotated genes (highest-variance feature per symbol within the clustering subset) after row standardization (Ward.D2, Euclidean distance, seed 2026). Each of '+clusterReps+' iterations sampled 80% of samples and all selected genes. Among k = 2 to '+metrics.at(-1)[0]+' with at least three members per cluster, we maximized mean silhouette on consensus distances and broke ties by lower PAC (0.1–0.9).',
     results:summary+' The fraction of ambiguous sample pairs was '+(pac*100).toFixed(1)+'%.'+(pac>.2?' This exceeded the descriptive 20% ambiguity flag.':''),discussion:'These within-cohort clusters may reflect batch effects or differences in cell composition. Their reproducibility requires testing in an independent cohort.'});
   return {summary,brief:k+' clusters, PAC '+pac.toFixed(3)};
 }
@@ -428,7 +433,7 @@ async function dockingEvidence(hubs,profile,file,outputs){
 async function runOptionalStudies({r,genes,hubs,profile,files,outputs,step,mark}){
   const o=profile.extras,c=outputs.cuts;
   if(!Object.keys(optionalStudies).some(k=>o[k]))return;
-  outputs.archive.file('optional-sources.txt',optionalSources);
+  outputs.archive.file('optional-sources.txt',optionalSources());
   const report=async(name,input,cut,version,purpose,missing,fn)=>{
     if(missing)mark(name,'dependency',input,cut,version,missing,purpose);
     else await step(name,input,cut,version,purpose,fn);
@@ -461,12 +466,13 @@ function extraSteps(profile){
   return Object.keys(optionalStudies).filter(k=>profile.extras[k]).map(k=>[...optionalStudies[k],details[k]]);
 }
 
-const optionalSources=[
+const optionalSources=()=>[
   'References for optional studies. See research-step-audit.tsv for the analyses performed.',
   'TIDEpy. Jingxin Fu et al. Reference weights, gene aliases and scaling factors converted from tidepy/data/model.pkl and Gene_Ref.pkl. Reimplemented score calculation for pretreat=false. Other uses the melanoma scale. https://github.com/jingxinfu/TIDEpy/tree/594d483cc847fc17975c1bf2224fdf175f906f87',
   'CMap. Harmonizome LINCS L1000 chemical perturbation consensus signatures. Local bidirectional signed cosine and overlap tests. Compound identifiers and coverage reflect this release. https://maayanlab.cloud/static/hdfs/harmonizome/data/l1000chempert/gene_set_library_up_crisp.gmt.gz and https://maayanlab.cloud/static/hdfs/harmonizome/data/l1000chempert/gene_set_library_dn_crisp.gmt.gz',
   'ceRNA. GDCRNATools 1.11.1. Filtered to miRNA interactions supported by at least two annotation sources per edge. https://github.com/Jialab-UCR/GDCRNATools/blob/master/R/sysdata.rda',
-  'Clustering. ConsensusClusterPlus in WebR. https://bioconductor.org/packages/ConsensusClusterPlus/',
+  pythonPlan()?'Clustering. NumPy and SciPy consensus clustering in Python. https://docs.scipy.org/doc/scipy/reference/cluster.hierarchy.html':
+    'Clustering. ConsensusClusterPlus in WebR. https://bioconductor.org/packages/ConsensusClusterPlus/',
   'PDBe best structures by UniProt accession. RCSB PDB structures and PubChem SDF conformers. See docking/*/parameters.json for source URLs and search settings. https://www.ebi.ac.uk/pdbe/api/mappings/best_structures/ https://www.rcsb.org/ https://pubchem.ncbi.nlm.nih.gov/',
   'Open Babel 3.1.1 and AutoDock Vina 1.2.7. Browser-mode inputs and poses are archived per pair. Uploaded results use their stated provenance.'
 ].join('\n');

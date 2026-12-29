@@ -1,0 +1,22 @@
+.bulkEngineChoice {
+  display:grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.35fr);
+  align-items:center;
+  gap:.4rem .8rem;
+  padding:.7rem .85rem;
+  border:1px solid #dedbf6;
+  background:#f7f6fe;
+  border-radius:12px;
+  margin:.6rem 0 .85rem;
+}
+.bulkEngineChoice label {margin:0; color:#363063; font-weight:650;}
+.bulkEngineChoice select {margin:0; min-width:0; font-weight:600; color:#473cbc; background-color:#fff;}
+.bulkEngineChoice small {grid-column:1/-1; font-size:.8rem; color:#576079; line-height:1.55;}
+@media (max-width:400px) {
+  .bulkEngineChoice {grid-template-columns:1fr;}
+}
+
+.bulkEngineChoice details {grid-column:1/-1; margin:0; border:0; padding:0; background:transparent;}
+.bulkEngineChoice summary {font-size:.8rem; color:#5146bc; font-weight:550; padding:0;}
+.bulkEngineChoice details small {display:block; margin:.4rem 0;}
+.bulkEngineChoice a {font-size:.8rem;}

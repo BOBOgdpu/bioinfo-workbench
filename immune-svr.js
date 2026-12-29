@@ -59,10 +59,10 @@ async function runImmuneSvr(r,planScale=null){
     matched.push([...values.map(Number),...record.values.map(x=>x/record.n)]);
   }
   if(matched.length<100)throw Error(lng(`仅匹配 ${matched.length} 个 LM22 基因，至少需要 100 个。`,`Only ${matched.length} LM22 genes matched; at least 100 are required.`));
-  message('immuneAdvancedStatus',lng('正在用站点内置的 e1071 运行 LM22 ν-SVR…','Running LM22 ν-SVR with bundled e1071…'));
+  message('immuneAdvancedStatus',lng('正在运行 LM22 ν-SVR…','Running LM22 ν-SVR …'));
   // The key covers every reference and expression value, including row and sample order.
   let saved;
-  if(!file&&globalThis.crypto?.subtle){
+  if(!pythonPlan()&&!file&&globalThis.crypto?.subtle){
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(matched)));
     const key=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
     const cache=await response('lm22-cache.json').then(res=>res.json()).catch(()=>null);
@@ -89,8 +89,8 @@ async function runImmuneSvr(r,planScale=null){
   const elevated=hits.filter(row=>row.delta>0).length;
   const detailZh=hits.slice(0,3).map(row=>row.name+'（差值 '+fmt(row.delta)+'，BH '+reportP(row.q)+'）').join('、');
   const detailEn=hits.slice(0,3).map(row=>row.name+' (difference '+fmt(row.delta)+', BH '+reportP(row.q)+')').join(', ');
-  const estimator=saved?'CIBERSORT-style LM22 nu-SVR / e1071 (exact-input estimates, original package version unrecorded)':'CIBERSORT-style LM22 nu-SVR / e1071';
-  return {estimator,test,flow:matched.length+' LM22 genes → 22 cell types',figureData,reference:'cibersort',method:`Relative CIBERSORT-style deconvolution used ${matched.length} shared human LM22 genes. Linear ν-SVR was fitted at ν = 0.25, 0.50 and 0.75. Negative weights were clipped and the normalized fit with minimum RMSE was retained. We used an independent ν-SVR implementation with e1071. Quantile normalization and the original CIBERSORT deconvolution permutation test were omitted. Multiple unambiguous features for the same LM22 marker were averaged on the linear scale. ${test.detail.trim()||"We compared fractions using two-sided Wilcoxon rank-sum tests."} We applied BH correction across all 22 cell types.`,
+  const estimator=pythonPlan()?'CIBERSORT-style LM22 nu-SVR / scikit-learn':saved?'CIBERSORT-style LM22 nu-SVR / e1071 (exact-input estimates, original package version unrecorded)':'CIBERSORT-style LM22 nu-SVR / e1071';
+  return {estimator,test,flow:matched.length+' LM22 genes → 22 cell types',figureData,reference:'cibersort',method:`Relative CIBERSORT-style deconvolution used ${matched.length} shared human LM22 genes. Linear ν-SVR was fitted at ν = 0.25, 0.50 and 0.75. Negative weights were clipped and the normalized fit with minimum RMSE was retained. We used an independent ν-SVR implementation with ${pythonPlan()?'scikit-learn':'e1071'}. Quantile normalization and the original CIBERSORT deconvolution permutation test were omitted. Multiple unambiguous features for the same LM22 marker were averaged on the linear scale. ${test.detail.trim()||"We compared fractions using two-sided Wilcoxon rank-sum tests."} We applied BH correction across all 22 cell types.`,
     caption:'Between-group differences in mean relative fractions within the LM22 immune compartment.',
     rows:[['cell_type','mean_reference','mean_comparison','fraction_difference','P','BH_adjusted_P',...test.header],...stats.map(row=>[row.name,row.reference,row.comparison,row.delta,row.p,row.q,...test.fields(row)])],
     extra:[['cell_type','sample','group','relative_fraction','fit_RMSE_standardized'],...detailed],

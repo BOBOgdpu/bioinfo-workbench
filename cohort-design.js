@@ -251,6 +251,9 @@ async function testParticipantScores(rows,r,immune=false) {
   const method=r.design.repeated?design.label:immune?'Wilcoxon rank sum':'Pearson';
   const pairs=[];
   const labels=r.indices.map((_,i)=>Number(i>=r.nA));
+  const estimates=r.design.repeated&&rows.length
+    ?await (await analysisEngine()).participantContrasts(rows.map(row=>Array.from(row.values)),design.blocks):null;
+  let estimateIndex=0;
   for(const row of rows){
     if(row.values.length!==r.indices.length||!row.values.every(Number.isFinite))throw Error('Scores and samples must match exactly.');
     row.rawR=immune?NaN:pearson(row.values,labels);
@@ -260,7 +263,7 @@ async function testParticipantScores(rows,r,immune=false) {
       if(!immune)pairs.push([row.r*Math.sqrt(row.df/Math.max(1-row.r**2,1e-14)),row.df]);
       continue;
     }
-    Object.assign(row,participantContrast(row.values,design));
+    Object.assign(row,estimates[estimateIndex++]);
     pairs.push([row.se>0?row.delta/row.se:NaN,row.df]);
     if(paired>1)pairs.push([row.pairSE>0?row.within/row.pairSE:NaN,paired-1]);
   }

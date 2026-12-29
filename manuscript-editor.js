@@ -2,7 +2,7 @@
 
 // Assemble the two languages from one run. The same code also handles reports
 // reconstructed from an earlier archive with the original figure bytes.
-const reportingRelease='bulk-2.21.3-r2';
+const reportingRelease='bulk-2.22.0';
 const sourceRepository='https://github.com/BOBOgdpu/bioinfo-workbench/tree/pages-v63';
 
 function manuscriptContext(study,zh){
@@ -51,7 +51,7 @@ function studyAbstract(c){
       'We assessed how well expression profiles distinguished the two groups and examined errors at the prespecified threshold.'):
       say('比较两组的表达差异'+(linked?'，并识别与表型相关的网络枢纽':'')+'。',
         'We characterized differences in gene expression'+(linked?' and prioritized network hubs associated with the phenotype':'')+'.');
-  const model=settings.method==='voom'?'limma-voom':settings.method;
+  const model=modelLabel(settings.method,zh);
   const pair=paired?say('，其中 '+k.paired+' 名受试者提供了配对样本',', including pairs from '+k.paired+' participants'):'';
   const methods=[say('使用 '+model+' 比较'+test+'与'+ref+'，共纳入 '+k.n+' 份样本'+pair+'。',
     'We compared '+test+' with '+ref+' using '+model+' in '+k.n+' samples'+pair+'.')];
@@ -137,6 +137,8 @@ function articleMethods(original,c){
     if(item.heading){methods.push(item);continue;}
     const paragraph=item
       .replace('We used differential expression and phenotype-associated co-expression to define the candidate set for network analysis. Pathway and cell-composition analyses provided biological context and did not determine eligibility. Multiplicity adjustments were applied within the reported test families. All follow-up analyses used the same cohort and were exploratory. ','')
+      .replace(/分析环境为 Python [^。]+。/g,'')
+      .replace(/Statistical environment: Python [^)]*\)\./g,'')
       .replace(/分析环境为 R [^。]+。/g,'')
       .replace(/Statistical environment: R [^.]*?(?:\d[\d.]+)(?: \([^)]*\))?\.(?=\s|$)/g,'')
       .replace(/using R version [\d.]+ with dynamicTreeCut [\d.]+(?=\. )/g,'with dynamic tree cutting')

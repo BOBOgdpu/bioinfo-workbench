@@ -42,7 +42,7 @@ function upperOverlapTest(size) {
   };
 }
 
-function overrepresentation(rows, gmt, direction) {
+function overrepresentation(rows, gmt, direction, deferTests=false) {
   const symbols = new Map();
   for (const row of rows) if (row.gene && !symbols.has(row.gene)) symbols.set(row.gene, row);
   const hits = new Set([...symbols].filter(([, row]) => row.call && (direction === 'all' || row.call === direction)).map(([gene]) => gene));
@@ -55,8 +55,8 @@ function overrepresentation(rows, gmt, direction) {
     const members = [...new Set(genes)].filter(gene => symbols.has(gene));
     if (!members.length || members.length > size) continue;
     const overlap = members.filter(gene => hits.has(gene));
-    terms.push({name, size: members.length, overlap, p:test(members.length,hits.size,overlap.length)});
+    terms.push({name, size: members.length, overlap, p:deferTests ? NaN : test(members.length,hits.size,overlap.length)});
   }
-  return {size, count: hits.size, terms: adjust(terms), direction};
+  return {size, count: hits.size, terms: deferTests ? terms : adjust(terms), direction};
 }
 if (typeof module !== 'undefined') module.exports = {parseMatrix, overrepresentation};

@@ -136,6 +136,8 @@ async function runResearchProtocol(id,profile,files){
     }
   };
   const mark=(step,status,input,threshold,version,output,evidence)=>{
+    if (pythonPlan() && step==='ConsensusClusterPlus') step='Python consensus clustering';
+    version=engineText(version);
     audit.push([step,status,input,threshold,version,output,evidence]);
     if(status==='empty'&&!highlights.has(step))highlights.set(step,'No eligible input');
     if(!['completed','empty'].includes(status))highlights.set(step,({dependency:'Prerequisite unmet',partial:'Partial result',unavailable:'Unavailable'})[status]||status);
@@ -151,7 +153,7 @@ async function runResearchProtocol(id,profile,files){
   };
   const step=async(name,input,threshold,version,evidence,work)=>{
     const firstNote=notes.length;
-    message('researchRunStatus',lng('正在运行 ','Running ')+name);
+    message('researchRunStatus',lng('正在运行 ','Running ')+engineText(name));
     await new Promise(resolve=>setTimeout(resolve,20));
     try{
       const result=await work();
@@ -176,7 +178,7 @@ async function runResearchProtocol(id,profile,files){
   const mapping=symbolAudit(r,outputs);
   r.mapping=mapping;
   await recordCohort(r,outputs,mark);
-  mark('Differential expression','completed',r.rows.length,'padj < '+alpha+'; |log2FC| ≥ '+effect,r.method+' '+r.version,degs.length+' mapped DEGs ('+degs.filter(row=>row.call==='up').length+' up / '+degs.filter(row=>row.call==='down').length+' down); '+r.up+' up / '+r.down+' down features','Differential expression');
+  mark('Differential expression','completed',r.rows.length,'padj < '+alpha+'; |log2FC| ≥ '+effect,engineMethod(r.method)+' '+r.version,degs.length+' mapped DEGs ('+degs.filter(row=>row.call==='up').length+' up / '+degs.filter(row=>row.call==='down').length+' down); '+r.up+' up / '+r.down+' down features','Differential expression');
   mark('Feature → symbol','completed',mapping.features+' significant features','Unique mappings, minimum nominal P per symbol','Annotation and representative selection',
     mapping.n+' DEGs ('+mapping.up+' up / '+mapping.down+' down). Excluded: '+mapping.counts.unmapped+' unmapped, '+mapping.counts.ambiguous+' ambiguous and '+mapping.counts.redundant+' nonrepresentative features.','Gene-level counts');
   outputs.tsv('DEG',[['gene','feature','log2fc','p','padj','direction'],...r.rows.map(x=>[x.gene,x.id,x.fc,x.p,x.q,x.call])]);
@@ -190,7 +192,7 @@ async function runResearchProtocol(id,profile,files){
   drawPca(r);
   for(const id of ['volcano','pca','heat']){
     if(id==='heat'&&!r.heat.length)continue;
-    await step('Figure '+id,r.indices.length,autoContrast||'Confirmed two-group contrast',r.method+' '+r.version,'Visualization',async()=>{
+    await step('Figure '+id,r.indices.length,autoContrast||'Confirmed two-group contrast',engineMethod(r.method)+' '+r.version,'Visualization',async()=>{
       await outputs.figure($(id),id,id,false);
       return {summary:'PNG/PDF/TIFF/SVG generated'};
     });
@@ -247,7 +249,7 @@ async function runResearchProtocol(id,profile,files){
       }
       const report=await runPpi(candidates,{limit:candidates.length,score:protocol.network,type:'functional',edges});
       outputs.tsv('STRING-edges',report.extra);
-      const ranking=cohortTopology(report.extra.slice(1),protocol);
+      const ranking=await cohortTopology(report.extra.slice(1),protocol);
       outputs.tsv('topology-rankings',ranking.table);
       const {intersection,selected}=ranking;
       const selectionText=reportIntersection(ranking,protocol,outputs);
@@ -299,7 +301,7 @@ async function runResearchProtocol(id,profile,files){
   if(protocol.stars>=2||profile.association){
     if(!hubs.length)needsHub('Hub–immune association');
     else if(!immune)mark('Hub–immune association','dependency',hubs.length,'LM22 required','—','Immune data unavailable','Interpretation');
-    else await step('Hub–immune association',hubs.length+' × '+immune.length,'|ρ| > '+cuts.rho+' · BH < '+cuts.immP,'Partial Spearman / R','Adjusted correlations',()=>cohortAssociation(r,hubs,immune,estimate,profile,outputs));
+    else await step('Hub–immune association',hubs.length+' × '+immune.length,'|ρ| > '+cuts.rho+' · BH < '+cuts.immP,'Partial Spearman / '+bulkLanguage(),'Adjusted correlations',()=>cohortAssociation(r,hubs,immune,estimate,profile,outputs));
   }
   if(protocol.stars>=2)await step('Global inferred TF activity differences (DoRothEA)',genes.length,'Targets ≥ '+cuts.minTargets+' · BH < '+cuts.tfQ,'DoRothEA 1.7.4 A/B','Computational prediction',()=>cohortActivity(r,outputs,hubs));
   if(protocol.stars>=2)await step('CollecTRI TF activity and Hub annotation',genes.length,'Signed target mean · BH < '+cuts.tfQ,'OmniPath CollecTRI','Computational prediction',()=>cohortCollectri(r,outputs,hubs));
@@ -335,7 +337,7 @@ async function runResearchProtocol(id,profile,files){
     if(record[0]==='Immune composition'&&record[4].endsWith('e1071')&&loggedPackages.has('e1071'))record[4]+=' '+loggedPackages.get('e1071');
   }
   outputs.tsv('data-provenance',[['database','source','documented_source_date','used_at_UTC'],...sources]);
-  outputs.tsv('runtime',[['dataset','started_UTC','R','loaded_packages'],[state.source,startedAt,r.runtime,software]]);
+  outputs.tsv('runtime',[['dataset','started_UTC',bulkLanguage(),'loaded_packages'],[state.source,startedAt,r.runtime,software]]);
   if(sources.length){
     const details=sources.map(([name,origin,date,used])=>name+' ('+(/^(PDB|PubChem)$/.test(name)?origin+', ':'')+
       (date==='unreported'?'original acquisition date unavailable':/GraphQL|saved response/.test(origin)?'response saved '+date:'retrieved '+date)+', analyzed '+used.slice(0,10)+')');
@@ -368,8 +370,8 @@ async function runResearchProtocol(id,profile,files){
     message('researchRunStatus',lng('正在编排组合图与中英文手稿…','Composing figures and both drafts…'));
     await new Promise(resolve=>setTimeout(resolve,20));
     const settings={
-      workflow:'bulk-2.8',release:new URLSearchParams(releaseQuery).get('v'),startedAt,cohort:r.cohort,software,runtime:r.runtime,sources,protocol:id,algorithms:protocol.algorithms,hubLimit:protocol.max,profile,cuts,source:state.source,reference:r.ref,comparison:r.test,
-      method:r.method,version:r.version,alpha:r.alpha,effect:r.effect,adjustedP:r.operator,
+      workflow:'bulk-2.8',engine:bulkLanguage(),release:new URLSearchParams(releaseQuery).get('v'),startedAt,cohort:r.cohort,software,runtime:r.runtime,sources,protocol:id,algorithms:protocol.algorithms,hubLimit:protocol.max,profile,cuts,source:state.source,reference:r.ref,comparison:r.test,
+      method:r.method,estimator:engineMethod(r.method),version:r.version,alpha:r.alpha,effect:r.effect,adjustedP:r.operator,
       ellipse:$('ellipseMode').value,cleanFigures:!!state.cleanFigures,
       volcanoLabels:state.volcanoLabels.filter(label=>state.renderedVolcanoLabels.includes(label.id)),
       plots:Object.fromEntries(previews.map(({canvas,name})=>[name,plotOptions(canvas.id||canvas.dataset.figureKey)])),
@@ -388,8 +390,8 @@ async function runResearchProtocol(id,profile,files){
       canvas.width=0;
     }});
     const folder=$('exportFolderLabel').hidden?'':state.exportPrefix;
-    const wordName=datasetFilename('Research-'+id+'-draft.docx');
-    const zipName=datasetFilename('Research-'+id+'-results.zip');
+    const wordName=datasetFilename(bulkLanguage()+'-Research-'+id+'-draft.docx');
+    const zipName=datasetFilename(bulkLanguage()+'-Research-'+id+'-results.zip');
     const zhName=chineseWordName(wordName);
     const [content,zhContent]=await Promise.all([drafts.en.arrayBuffer(),drafts.zh.arrayBuffer()]);
     if(state.planExport!==session||revision!==session.revision)return;
@@ -423,6 +425,7 @@ async function runResearchProtocol(id,profile,files){
     const bundle=new JSZip();
     const destination=folder?bundle.folder(folder):bundle;
     indexResearchFiles(archive,destination,tableStages,previews,panelLabels);
+    saveEngineAudit(destination,"03_Audit");
     destination.file(wordName,content);
     destination.file(zhName,zhContent);
     const zip=await bundle.generateAsync({type:'blob',compression:'DEFLATE'});
@@ -456,7 +459,7 @@ function protocolDetail(text,id){
     referenceN:state.samples.filter(s=>s.group===$('reference').value).length,
     comparisonN:state.samples.filter(s=>s.group===$('case').value).length})===3;
   c.ranks='Degree ∩ MCC ∩ MNC'+(small?'':' ∩ EPC ∩ Betweenness ∩ Closeness');
-  return text.replace(/\{(\w+)\}/g,(_,name)=>c[name]);
+  return engineText(text).replace(/\{(\w+)\}/g,(_,name)=>c[name]);
 }
 
 function installResearchPlanner(){
@@ -465,6 +468,16 @@ function installResearchPlanner(){
   section.className='plan-panel research-planner';
   section.innerHTML=`
     <h2 id="researchTitle"></h2>
+    <div class="bulkEngineChoice">
+      <label for="rpEngine" id="rpEngineTitle"></label>
+      <select id="rpEngine" aria-describedby="rpEngineHelp"><option value="r">R · WebR</option><option value="python">Python · Pyodide</option></select>
+      <small id="rpEngineHelp"></small>
+      <details>
+        <summary id="rpEngineInfo"></summary>
+        <small id="rpEngineScope"></small>
+        <a id="rpEngineSource" target="_blank" rel="noopener"></a>
+      </details>
+    </div>
     <div id="rpCatalog" role="group" aria-labelledby="researchTitle"></div>
     <div id="toxOptions" hidden></div>
     <div id="senOptions" hidden></div>
@@ -555,8 +568,8 @@ function installResearchPlanner(){
     rpAssociationLabel:['Hub 与免疫细胞相关性','Hub–immune associations'],
     rpInventory:['非肿瘤样本按组别校正。RNA 测序采用 ESTIMATE 混合评分作为协变量。可变剪接需原始读段或剪接计数。','Non-tumor analyses adjust for group. RNA-seq uses the ESTIMATE admixture score as a covariate. Splicing requires raw reads or junction counts.'],
     rpRuntimeTitle:['运行环境与依赖检查','Runtime and dependency check'],
-    rpRuntimeHelp:['检查浏览器 R 环境的实际软件包加载状态。检查可能需要下载依赖；失败会显示具体报错。','Check whether required R packages actually load in the browser. This can download dependencies; failures are displayed.'],
-    rpCheckPackages:['检查当前方案所需 R 包','Check required R packages'],
+    rpRuntimeHelp:['检查所选计算环境的实际软件包加载状态。检查可能需要下载依赖；失败会显示具体报错。','Check whether required packages actually load in the browser. This can download dependencies; failures are displayed.'],
+    rpCheckPackages:['检查当前方案所需依赖','Check required packages'],
     rpDrugLabel:['DGIdb 官方互作表（可选）','DGIdb curated interaction TSV (optional)'],
     auditLabel:['运行记录与参数','Run log and parameters'],
     layoutLabel:['Figure 1 · 流程图样式','Figure 1 · Workflow layout'],
@@ -706,6 +719,7 @@ function installResearchPlanner(){
   }
 
   function translate(){
+    renderBulkEngine();
     for(const [id,pair] of Object.entries(texts))$(id).textContent=lng(...pair);
     for(const [id,values] of Object.entries(choiceSets)){
       const selected=$(id).value;
@@ -763,7 +777,7 @@ function installResearchPlanner(){
       tumor:$('rpTumor').checked,affy:$('rpAffy').checked&&$('rpTech').value==='array'&&$('method').value==='limma'&&!state.tcga&&!state.geoCounts,
       groupGsva:$('rpGroupGsva').checked,association:$('rpAssociation').checked,estimate:$('rpEstimate').checked,pathways:$('rpPathways').checked};
     for (const id of ['rpContrast','rpDataSettings','rpEvidence','rpActions','rpRuntime','rpCutoffs']) $(id).hidden=!profile.hasMatrix;
-    $('researchSummary').textContent=profile.hasMatrix?state.source+'  ·  '+$('method').value+'\n'+
+    $('researchSummary').textContent=profile.hasMatrix?state.source+'  ·  '+engineMethod($('method').value)+'\n'+
       lng('参照组  ','Reference  ')+(ref||'—')+' (n='+profile.referenceN+')\n'+
       lng('比较组  ','Comparison  ')+(test||'—')+' (n='+profile.comparisonN+')':'';
     $('rpConfirmGroups').checked=profile.confirmed;
@@ -876,6 +890,7 @@ function installResearchPlanner(){
     if($('rpScale').disabled)$('rpScale').value='linear';
     if(tox)for(const key of ['rpTumor','rpPathways','rpGroupGsva','rpAssociation','rpAffy'])$(key).closest('label').hidden=true;
     $('rpCheckPackages').disabled = running || checking;
+    $('rpEngine').disabled=running||checking;
     $('rpRun').disabled = running || checking || !available&&!importing;
     $('rpSave').disabled = running || checking || !available;
     $('rpReuse').disabled=running||checking||!profile.hasMatrix;
@@ -904,6 +919,11 @@ function installResearchPlanner(){
     $('confirmGroups').checked=$('rpConfirmGroups').checked;
     $('confirmGroups').dispatchEvent(new Event('change',{bubbles:true}));
   });
+  try{$('rpEngine').value=localStorage.getItem('bulk-language')==='python'?'python':'r';}catch{}
+  $('rpEngine').addEventListener('change',()=>{
+    changeBulkEngine();
+    message('rpPackageStatus','');
+  });
   section.addEventListener('change',event=>{
     if(running||checking||event.target===$('rpReuse'))return;
     if(event.target.closest('#stageCutoffs')&&!commitStageCuts())return;
@@ -924,11 +944,11 @@ function installResearchPlanner(){
     const id=selection,plan=researchProtocols[id];
     if(!plan)return;
     const panel=$('rpPackageStatus');
-    checking=true;drawProtocol();panel.textContent=lng('正在检查 R 依赖…','Checking R dependencies…');
+    checking=true;drawProtocol();panel.textContent=lng('正在检查计算环境…','Checking dependencies…');
     try{
       const {checkAnalysisPackages}=await analysisEngine();
       const packages=id==='toxicology'?['limma','e1071']:['limma','dynamicTreeCut','e1071'];
-      if(id!=='toxicology'&&latest.profile.extras.consensus)packages.push('ConsensusClusterPlus','cluster');
+      if(id==='senescence'||(id!=='toxicology'&&latest.profile.extras.consensus))packages.push('ConsensusClusterPlus','cluster');
       if($('method').value==='DESeq2')packages.push('DESeq2');
       let reports;
       await action('research','rpPackageStatus',async()=>{reports=await checkAnalysisPackages(packages);});
@@ -956,6 +976,8 @@ function installResearchPlanner(){
       const styles=readProtocolStyles(saved.plots);
       const cuts=checkStageCuts(researchProtocols[saved.protocol],saved.cuts);
       if(saved.protocol==='toxicology')await restoreToxSettings(saved.profile);
+      $('rpEngine').value=saved.engine==='Python'?'python':'r';
+      changeBulkEngine();
       savedStageCuts.set(saved.protocol,cuts);
       delete $('stageCutoffs').dataset.plan;
       // Data, cohort evidence, annotations and credentials must belong to this run.
@@ -991,10 +1013,10 @@ function installResearchPlanner(){
     if(!latest?.finding.eligible.includes(selection)||!$('rpAlpha').reportValidity()||!$('rpEffect').reportValidity()||!commitStageCuts())return;
     const {profile}=latest,plan=researchProtocols[selection];
     const tox=selection==='toxicology';
-    const data={protocol:plan.name[1],stars:plan.stars,profile:tox?toxSettings(profile):profile,cuts:planCuts(selection),...protocolThresholds(),steps:plan.steps.concat(plan.stars?extraSteps(profile):[]).map(([zh,en,threshold])=>({zh,en,threshold:protocolDetail(threshold,selection)})),
+    const data={engine:bulkLanguage(),protocol:plan.name[1],stars:plan.stars,profile:tox?toxSettings(profile):profile,cuts:planCuts(selection),...protocolThresholds(),steps:plan.steps.concat(plan.stars?extraSteps(profile):[]).map(([zh,en,threshold])=>({zh,en,threshold:protocolDetail(threshold,selection)})),
       scope:'Single human bulk cohort. Immune, pathway and regulatory scores are exploratory.',
       status:'Check the execution audit for completed stages.'};
-    const link=downloadLink(new File([JSON.stringify(data,null,2)],datasetFilename('Research-'+selection+'-protocol.json'),{type:'application/json'}));
+    const link=downloadLink(new File([JSON.stringify(data,null,2)],datasetFilename(bulkLanguage()+'-Research-'+selection+'-protocol.json'),{type:'application/json'}));
     document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
   };
   $('runLihcExample').onclick=async()=>{
@@ -1095,7 +1117,7 @@ function installResearchPlanner(){
     const controls=['data','design','language','outputNav','results','figureStylePicker'].map($).filter(Boolean);
     const previous=controls.map(element=>element.inert);
     controls.forEach(element=>element.inert=true);
-    try{await new Promise(resolve=>setTimeout(resolve,30));await action('research','researchRunStatus',()=>runResearchProtocol(id,profile,files));}
+    try{await new Promise(resolve=>setTimeout(resolve,30));await action('research','researchRunStatus',()=>withBulkEngine(id,()=>runResearchProtocol(id,profile,files)));}
     finally{
       finishProgress();
       controls.forEach((element,i)=>element.inert=previous[i]);

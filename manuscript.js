@@ -133,7 +133,10 @@ function chineseFigureLegends(figures,context){
 
 function chineseDesign(r,cite){
   const fit=r.fitInfo||'';
-  const model=r.method==='voom'?
+  const model=pythonPlan()?(r.method==='voom'?
+    '在 Python 中对总计数至少为 10 的特征拟合加权线性模型，采用经验贝叶斯方差收缩。使用过滤前文库总量，未另行实施 TMM 缩放。根据均值与方差的关系估计各观测的精度权重'+cite('voom')+'。':
+    '在 Python 中对归一化的 log₂ 表达值拟合线性模型，以经验贝叶斯法调整方差估计'+cite('limma')+'。'):
+    r.method==='voom'?
     '对总计数至少为 10 的特征采用 limma-voom '+r.version+' 拟合。分析使用过滤前的文库总量，未另行实施 TMM 缩放，voom 根据均值与方差的关系估计各观测的精度权重'+cite('voom')+'。':
     r.method==='DESeq2'?
       '采用 DESeq2 '+r.version+' 对原始计数进行大小因子归一化，以负二项模型分析总计数至少为 10 的特征'+cite('DESeq2')+'。':
@@ -208,7 +211,7 @@ function chineseManuscript({r,settings,rows,selected,figures,mapping,clinical,pl
   const discussion=[...analysis.discussion,limitations+'本研究未校正其他临床协变量和批次效应，仍需在独立队列中验证。'];
   if(customReference)discussion.push('可结合相关研究'+cite('custom')+'对照样本构成、组织来源及比较方向。');
   const abstract=['摘要','目的　比较'+test+'与'+ref+'的表达谱，评估两组转录组差异。',
-    '方法　'+cohort+'采用 '+(r.method==='voom'?'limma-voom':r.method)+(c.repeated?' 进行差异分析，并校正同一受试者内的相关性':' 进行差异分析')+'。'+threshold+analysis.abstractMethods,
+    '方法　'+cohort+'采用 '+modelLabel(r.method,true)+(c.repeated?' 进行差异分析，并校正同一受试者内的相关性':' 进行差异分析')+'。'+threshold+analysis.abstractMethods,
     '结果　'+de+sensitivity+flagged+analysis.abstractResults,
     '结论　'+(mapping.n?'两组存在达到预设阈值的表达差异。':'在预设阈值下未检出差异表达基因。')+caution+'本研究为单队列探索性分析，尚缺乏外部验证。'];
   const declarations=['声明',{heading:'数据可用性'},publicData?'原始表达数据可通过 '+source+' 获取。':'[数据获取方式待作者补充]',

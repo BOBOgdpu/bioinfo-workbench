@@ -268,14 +268,15 @@ async function senExport(d,groups,outputs,audit,tables,session,revision){
     folder.file('04_Audit/final-model.json',JSON.stringify({model,features,weights,cutoff,baseline,parameter,lambda,
       transform,estimator,link,seed,timeUnit:'months',scale:d.scale},null,2));
   }
-  folder.file('04_Audit/settings.json',JSON.stringify({protocol:'senescence',source:d.source,endpoint:d.endpoint,unit:d.unit,release:releaseQuery,packages:d.versions,
+  saveEngineAudit(folder,'04_Audit');
+  folder.file('04_Audit/settings.json',JSON.stringify({protocol:'senescence',engine:bulkLanguage(),source:d.source,endpoint:d.endpoint,unit:d.unit,release:releaseQuery,packages:d.versions,
     design:'single cohort',log2Converted:d.converted,attempted:d.model?.candidates.length??0,completeOOF:d.model?.completed??0,
     identifiedInInput:d.identified,retainedWithId:d.retainedWithId,duplicatesRemoved:d.duplicates,
     usableEndpoints:d.usableEndpoints,survivalExclusion:d.reason,LM22:d.lmEstimator,
     specimenGroups:d.specimenGroups,sensitivity:d.sensitivity&&{label:d.sensitivity.label,arms:d.sensitivity.arms,selection:'Largest labeled stratum with at least 5 specimens per arm. Full-cohort labels and scores fixed.'},
     model:d.model?.methods,warnings:d.model?.warnings,logrank:d.model?.logrank,subtypeK:d.k,subsampling:.8,reps:100,clusteringSeed:2026,
     platformAudit:d.platformAudit,networkPower:d.beta,networkFallback:d.fallback,groupOrder:d.labels,panels:composites.map(x=>x.keys)},null,2));
-  const stem=d.model?'CellAge-ML-survival':'CellAge-subtypes';
+  const stem=bulkLanguage()+'-'+(d.model?'CellAge-ML-survival':'CellAge-subtypes');
   const name=datasetFilename(stem+'.docx');
   for(const [file,doc] of [[name,drafts.en],[chineseWordName(name),drafts.zh]]){
     const data=await doc.arrayBuffer(),check=await JSZip.loadAsync(data,{checkCRC32:true});
@@ -401,14 +402,14 @@ function senManuscript(d,figures,zh){
       t('同一基因的多个特征在对数尺度取平均。',' We averaged multiple features per symbol on the log scale.'))+
     t('最终保留 '+d.total+' 个具有表达变异的基因，其中 '+d.matched+' 个属于该基因集。',
       ' This left '+d.total+' variable genes, including '+d.matched+' panel members.');
-  const cluster=t('按基因标准化后，ConsensusClusterPlus 进行 100 次重采样，每次抽取 80% 的标本做欧氏距离 K 均值聚类。采用 Ward.D2 对共识距离（1 减共聚类频率）进行最终聚类。候选 K 为 2 至 '+Math.min(9,Math.floor(d.n/5))+'，每簇至少 3 份标本。选择共识距离平均轮廓系数最大的解，并列时依次选模糊配对比例（PAC，共识值在 0.1 和 0.9 之间）较低者和较小的 K。另用标准化表达谱的欧氏距离描述簇间分离程度。',
-    'After standardizing each gene, we ran ConsensusClusterPlus with Euclidean k-means on 100 subsamples of 80% of specimens. Ward.D2 linkage on one minus the co-clustering frequency defined the final partitions. We examined K from 2 to '+Math.min(9,Math.floor(d.n/5))+' and required at least three specimens per cluster. We maximized mean silhouette on consensus distances, breaking ties by lower PAC (the proportion of sample pairs with consensus strictly between 0.1 and 0.9) and then smaller K. A second silhouette on Euclidean distances between standardized expression profiles described separation in expression space.');
+  const cluster=t('按基因标准化后，'+(pythonPlan()?'使用 Python 共识聚类':'ConsensusClusterPlus')+' 进行 100 次重采样，每次抽取 80% 的标本做欧氏距离 K 均值聚类。采用 Ward.D2 对共识距离（1 减共聚类频率）进行最终聚类。候选 K 为 2 至 '+Math.min(9,Math.floor(d.n/5))+'，每簇至少 3 份标本。选择共识距离平均轮廓系数最大的解，并列时依次选模糊配对比例（PAC，共识值在 0.1 和 0.9 之间）较低者和较小的 K。另用标准化表达谱的欧氏距离描述簇间分离程度。',
+    'After standardizing each gene, we ran '+(pythonPlan()?'consensus clustering in Python':'ConsensusClusterPlus')+' with Euclidean k-means on 100 subsamples of 80% of specimens. Ward.D2 linkage on one minus the co-clustering frequency defined the final partitions. We examined K from 2 to '+Math.min(9,Math.floor(d.n/5))+' and required at least three specimens per cluster. We maximized mean silhouette on consensus distances, breaking ties by lower PAC (the proportion of sample pairs with consensus strictly between 0.1 and 0.9) and then smaller K. A second silhouette on Euclidean distances between standardized expression profiles described separation in expression space.');
   const network=d.networkReady?t(
     '用方差最高的 '+d.networkN+' 个基因构建有符号共表达网络。'+(d.fallback?'无候选软阈值达到 R² ≥ 0.85，使用备用值 6 和 deepSplit = 2，省略合并步骤。':'首个达到有符号拟合 R² ≥ 0.85 的软阈值为 '+d.beta+'，采用 deepSplit = 3，按特征向量相关距离在高度 0.25 迭代合并模块。')+'以 1 减拓扑重叠矩阵为距离，按平均连接法聚类、动态剪切，最小模块为 30 个基因。将 C1 编码为 0，其余表达簇编码为 1，按模块第一主成分与此指示变量的 Pearson 相关系数绝对值排序，统计首位模块与 CellAge 的重叠。',
     'We built a signed co-expression network from the '+d.networkN+' most variable genes. '+(d.fallback?'No power reached R² ≥ 0.85. We used the fallback power of 6, deepSplit = 2 and no module merging.':'The first power attaining a signed fit R² ≥ 0.85 was '+d.beta+'. We used deepSplit = 3 and iteratively merged modules at a height of 0.25 on eigengene correlation distance.')+' Average-linkage clustering on one minus topological overlap and dynamic tree cutting required at least 30 genes per module. We ranked modules by absolute Pearson correlation between the first principal component and cluster indicator (C1 = 0, all others = 1) and counted CellAge genes in the leading module.'):'';
   const survival=m?t(
     '按生存结局分层，设外层 '+m.outer+' 折、内层 '+m.inner+' 折，随机种子为 '+m.seed+'。在每个训练集内按单基因 Cox 得分统计量绝对值排序，保留至多 min(30, max(3, floor(死亡数/4))) 个可用基因，按训练集均值和标准差标准化。并列死亡时间采用 Breslow 法。'+
-    '按 Xu 等补充数据 6 [1]，使用 JavaScript 在单队列中实现 117 种组合，其中 20 种直接建模，97 种增加特征筛选。逐步 Cox 按 AIC 前进、后退或双向搜索。岭回归 λ 取 4、1 或 0.25。弹性网 α 从 0.1 至 0.9，步长 0.1。弹性网和 Lasso 的 λ 取最大值的 75%、45% 或 20%，部分似然损失按死亡数取均值。'+
+    '按 Xu 等补充数据 6 [1]，使用 '+bulkLanguage()+' 在单队列中拟合 117 种组合，其中 20 种直接建模，97 种增加特征筛选。逐步 Cox 按 AIC 前进、后退或双向搜索。岭回归 λ 取 4、1 或 0.25。弹性网 α 从 0.1 至 0.9，步长 0.1。弹性网和 Lasso 的 λ 取最大值的 75%、45% 或 20%，部分似然损失按死亡数取均值。'+
     'CoxBoost 最多更新 100 次，惩罚为死亡数的 9 倍。SuperPC 取 Cox 得分绝对值排名前半基因的第一主成分，偏最小二乘 Cox 最多取两个成分。随机生存森林使用 64 棵自助抽样树和对数秩分裂，梯度提升 Cox 使用 60 棵深度为 2 的树，学习率 0.05。线性生存支持向量机采用成对平方合页损失和 L2 正则化（C = 1）。'+
     '两阶段组合先取逐步 Cox、Lasso（最大 λ 的 45%）或 CoxBoost 的非零系数特征，或按森林分裂重要性保留正值且排名前半的特征。内层按可比样本对数加权的 Harrell C 选择组合和参数。记录拟合失败原因，只有折外预测完整的组合才计算汇总 C。'+
     (clinical?'相同折次独立比较临床和临床联合基因的岭 Cox 模型，临床变量为 '+clinicalNames+'。':'')+
@@ -423,7 +424,7 @@ function senManuscript(d,figures,zh){
   methods.push(heading('次要分析与多重检验','Secondary comparisons and multiplicity'),
     (!m&&d.k>2?t('为进行预设二分类比较，将 C2 至 C'+d.k+' 合并记为 C2+。','For the binary contrast, we pooled C2 through C'+d.k+' as C2+. '):'')+
     t('以 '+a+' 为参照，比较 '+b+' 的表达与免疫特征。','We compared '+b+' with '+a+' as the reference group. ')+
-    (de?t('差异分析使用 '+d.assay+'，阈值为 |log₂FC| ≥ 1 且 BH 校正 P < 0.05。','Differential expression used '+d.assay+' with |log₂FC| ≥ 1 and BH-adjusted P < 0.05. '):'')+
+    (de?t('差异分析使用 '+modelLabel(d.assay,true)+'，阈值为 |log₂FC| ≥ 1 且 BH 校正 P < 0.05。','Differential expression used '+modelLabel(d.assay,false)+' with |log₂FC| ≥ 1 and BH-adjusted P < 0.05. '):'')+
     (d.terms.length?t('以实际检验基因为背景，对差异基因做 GO 生物过程和 KEGG 单侧超几何检验。','We tested GO biological processes and KEGG pathways by one-sided hypergeometric tests against the genes tested for differential expression. '):'')+
     (d.gsea?t('Hallmark GSEA 按带方向的 −log₁₀ P 排序，纳入 15–500 个基因的集合。各集合大小随机抽样 999 次，正负富集分别标准化。','Hallmark GSEA ranked genes by signed −log₁₀ P and tested sets of 15–500 genes using 999 size-matched random gene sets and sign-specific normalization. '):'')+
     (d.gsva?t('GSVA 使用经验累积分布函数，纳入匹配 10–500 个基因的 Hallmark 集合。','GSVA used empirical cumulative distributions for Hallmark sets with 10–500 mapped genes.'):''),

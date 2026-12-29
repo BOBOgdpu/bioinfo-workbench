@@ -16,7 +16,7 @@ function cohortShuffle(indices,random){
 
 async function networkFiles(tsv,labels,fit){
   // Cached public computations are valid only for identical input, parameters and code.
-  if(globalThis.crypto?.subtle&&fit===.85){
+  if(!pythonPlan()&&globalThis.crypto?.subtle&&fit===.85){
     const script=await response('wgcna-online.R').then(res=>res.text());
     const input=script+'|30|'+fit+'|'+labels.join(',')+'|'+tsv;
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input));
@@ -42,7 +42,7 @@ async function cohortImmune(r,profile,outputs){
   const hits=stats.filter(x=>x.q<outputs.cuts.immQ);
   outputs.compositionSignal=hits.length>0;
   const scale=r.method!=='limma'?'raw integer counts on the linear scale':({log:'normalized log2(x), back-transformed as 2^x',log1:'log2(x + 1), back-transformed as 2^x − 1',linear:'linear expression'})[profile.scale];
-  outputs.tsv('LM22-input',[['technology','expression_method','input_scale','marker_collapse','estimator'],[profile.type,r.method,scale,'linear arithmetic mean',report.estimator]]);
+  outputs.tsv('LM22-input',[['technology','expression_method','input_scale','marker_collapse','estimator'],[profile.type,engineMethod(r.method),scale,'linear arithmetic mean',report.estimator]]);
   const lead=stats[0];
   const summary='Relative fractions differed for '+hits.length+' of 22 LM22 cell types at BH-adjusted P < '+outputs.cuts.immQ+'.';
   const pairedNote=report.test.clustered&&r.design.paired>=2?
@@ -81,24 +81,17 @@ async function cohortPermutation(scores,groups,pathways,repeats,cutoff,blocks=nu
       }
       return selected;
     }
-    const tests=scores.map((values,i)=>{
-      let sum=0,positive=0;
-      for(let j=0;j<labels.length;j++){
-        sum+=values[j];
-        if(labels[j])positive+=values[j];
-      }
-      return {path:pathways[i],gene:group.gene,values,sum,value:positive/high-(sum-positive)/low,extreme:0};
-    }).filter(row=>!row.path.genes.has(group.gene)&&Number.isFinite(row.value));
+    const tests=scores.map((values,i)=>({path:pathways[i],gene:group.gene,values}))
+      .filter(row=>!row.path.genes.has(group.gene)&&row.values.every(Number.isFinite));
+    if(!tests.length)continue;
+    const weights=[Array.from(labels,x=>x?1/high:-1/low)];
     for(let b=0;b<repeats;b++){
-      const permuted=permute();
-      for(const row of tests){
-        let positive=0;
-        for(let j=0;j<high;j++)positive+=row.values[permuted[j]];
-        if(Math.abs(positive/high-(row.sum-positive)/low)>=Math.abs(row.value)-1e-12)row.extreme++;
-      }
-      if(b%100===0)await new Promise(resolve=>setTimeout(resolve,0));
+      const permuted=permute(),draw=Array(labels.length).fill(-1/low);
+      for(let j=0;j<high;j++)draw[permuted[j]]=1/high;
+      weights.push(draw);
     }
-    for(const row of tests)row.p=(row.extreme+1)/(repeats+1);
+    const contrasts=await (await analysisEngine()).permutationTest(tests.map(row=>Array.from(row.values)),weights);
+    tests.forEach((row,i)=>[row.value,row.p]=contrasts[i]);
     results.push(...tests);
   }
   advAdjust(results);
@@ -114,7 +107,7 @@ async function cohortBootstrap(r,hubs,outputs){
   const comparison=r.indices.map((_,i)=>i).slice(r.nA);
   const difference=(x,a,b)=>avg(b.map(i=>x[i]))-avg(a.map(i=>x[i]));
   const rows=vectors.map(({name,values})=>({name,values,original:difference(values,reference,comparison),effects:[]}));
-  const strata=[[],[],[]];
+  const strata=[[],[],[]],draws=[];
   for(const rows of r.design.blocks.values()){
     const nRef=rows.filter(i=>i<r.nA).length;
     strata[nRef===0?1:nRef===rows.length?0:2].push(rows);
@@ -127,8 +120,13 @@ async function cohortBootstrap(r,hubs,outputs){
         for(const i of block)(i<r.nA?a:c).push(i);
       }
     }
-    for(const row of rows)row.effects.push(difference(row.values,a,c));
+    const weights=Array(r.indices.length).fill(0);
+    for(const i of a)weights[i]-=1/a.length;
+    for(const i of c)weights[i]+=1/c.length;
+    draws.push(weights);
   }
+  const effects=await (await analysisEngine()).bootstrapEffects(rows.map(row=>Array.from(row.values)),draws);
+  rows.forEach((row,i)=>row.effects=effects[i]);
   for(const row of rows){
     row.effects.sort((a,b)=>a-b);
     row.low=row.effects[Math.floor(.025*repeats)];
@@ -149,27 +147,40 @@ async function cohortBootstrap(r,hubs,outputs){
   return {summary,brief:repeats+' resamples, '+Math.min(...frequencies).toFixed(1)+'–'+Math.max(...frequencies).toFixed(1)+'% retention'};
 }
 
+// Signed one-based indices keep the direction and the target in one transfer.
+async function cohortRegulonScores(vectors,factors,minTargets){
+  const features=new Map(vectors.filter(row=>row.values.every(Number.isFinite)&&row.values.some(x=>x!==row.values[0])).map(row=>[row.name,row.values]));
+  const genes=new Map(),expression=[],sets=[],included=[];
+  for(const [name,targets] of factors){
+    const available=targets.filter(t=>features.has(t.gene)&&Math.abs(t.sign)===1);
+    if(available.length<minTargets)continue;
+    sets.push(available.map(({gene,sign})=>{
+      if(!genes.has(gene)){
+        expression.push(features.get(gene));
+        genes.set(gene,expression.length);
+      }
+      return sign*genes.get(gene);
+    }));
+    included.push({name,targets:available});
+  }
+  if(!included.length)return [];
+  const values=await (await analysisEngine()).signatureScores(expression,sets,'signed');
+  return included.map((entry,i)=>({...entry,values:values[i]}));
+}
+
 async function cohortActivity(r,outputs,hubs){
   const targets=cells(await response('dorothea-ab.tsv').then(res=>res.text())).slice(1);
   const vectors=planExpression(r,r.indices,advancedGenes(r).map(x=>x.gene));
-  const z=new Map();
-  for(const {name,values} of vectors){
-    const center=avg(values);
-    const sd=Math.sqrt(avg(values.map(v=>(v-center)**2)));
-    if(sd>0)z.set(name,values.map(v=>(v-center)/sd));
-  }
   const factors=new Map();
   for(const [tf,,gene,sign] of targets){
-    if(!z.has(gene))continue;
     if(!factors.has(tf))factors.set(tf,[]);
-    factors.get(tf).push([gene,+sign]);
+    factors.get(tf).push({gene,sign:+sign});
   }
-  const rows=[];
-  for(const [tf,genes] of factors){
-    if(genes.length<outputs.cuts.minTargets)continue;
-    const values=r.indices.map((_,i)=>avg(genes.map(([gene,sign])=>z.get(gene)[i]*sign)));
-    rows.push({tf,genes,values,value:avg(values.slice(r.nA))-avg(values.slice(0,r.nA))});
-  }
+  const scores=await cohortRegulonScores(vectors,factors,outputs.cuts.minTargets);
+  const rows=scores.map(({name,targets,values})=>({
+    tf:name,genes:targets.map(({gene,sign})=>[gene,sign]),values,
+    value:avg(values.slice(r.nA))-avg(values.slice(0,r.nA))
+  }));
   if(!rows.length)throw Error('Too few mapped, variable DoRothEA targets.');
   const participantTest=await testParticipantScores(rows,r,true);
   if(!participantTest){
@@ -197,8 +208,8 @@ async function cohortActivity(r,outputs,hubs){
 }
 
 
-function cohortTopology(edges,protocol){
-  const ranked=rankModel1Hubs(edges,protocol.top,protocol.algorithms);
+async function cohortTopology(edges,protocol){
+  const ranked=await planRankHubs(edges,protocol.top,protocol.algorithms);
   const hits=new Set(ranked.hubs);
   const sum=row=>row.slice(-protocol.algorithms).reduce((a,b)=>a+b,0);
   const intersection=ranked.table.slice(1).filter(row=>hits.has(row[0]))
@@ -250,6 +261,30 @@ async function cohortCrossValidate(r,protocol,outputs){
   }
 }
 
+// The two runtimes return the same four-column table. After the summary
+// and section sizes, each threshold uses three rows, then come the curves.
+async function cohortCvMetrics(prob,labels,decision=.5){
+  const table=await (await analysisEngine()).cvMetrics(prob,labels,decision);
+  const [auc,brier,ap,prevalence]=table[0];
+  const [nCutoffs,nPoints,nBins,nDca]=table[1];
+  if(table.length!==2+3*nCutoffs+nPoints+nBins+nDca)throw Error('Incomplete pooled CV metrics.');
+  const names=['prespecified','exploratory_Youden_same_OOF','user_sensitivity'];
+  const thresholds=[];
+  let start=2;
+  for(let i=0;i<nCutoffs;i++){
+    const [cutoff,accuracy,sensitivity,specificity]=table[start++];
+    const [ppv,f1,mcc,balanced]=table[start++];
+    const counts=table[start++];
+    const values=[auc,accuracy,sensitivity,specificity,Number.isFinite(ppv)?ppv:'NA',f1,brier,...counts];
+    thresholds.push({name:names[i],cutoff,values,mcc,balanced});
+  }
+  const curves=table.slice(start,start+nPoints);
+  start+=nPoints;
+  const bins=table.slice(start,start+nBins).map(row=>row.slice(0,3));
+  return {...thresholds[0],thresholds,ap,prevalence,bins,dca:table.slice(start+nBins),
+    points:curves.map(row=>row.slice(0,2)),pr:curves.map(row=>row.slice(2))};
+}
+
 async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
   const folds=cohortFolds(r,seed),prob=[],y=r.indices.map((_,i)=>+(i>=r.nA));
   for(let f=0;f<5;f++)if(new Set(y.filter((_,i)=>folds[i]===f)).size!==2||new Set(y.filter((_,i)=>folds[i]!==f)).size!==2)throw Error('Both classes must be represented in each held-out and training fold.');
@@ -272,7 +307,7 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
       source=network.source;
       outputs.resources?.('STRING',network.source,network.releaseDate);
       if(edges.length){
-        const topology=cohortTopology(edges,protocol);
+        const topology=await cohortTopology(edges,protocol);
         selected=topology.selected;
         count=topology.intersection.length;
       }
@@ -283,8 +318,8 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
       const features=planExpression(training,r.indices,selected);
       const matrix=r.indices.map((_,i)=>features.map(x=>x.values[i]));
       if(matrix.some(row=>!row.every(Number.isFinite)))throw Error('Missing predictor value in fold '+(fold+1)+'.');
-      const fit={};
-      const estimates=classify(matrix.filter((_,i)=>folds[i]!==fold),labels,hold.map(i=>matrix[i]),true,fit);
+      const fit=await (await analysisEngine()).fitRidge(matrix.filter((_,i)=>folds[i]!==fold),labels,hold.map(i=>matrix[i]));
+      const estimates=fit.probabilities;
       features.forEach(({name},j)=>weights.push([fold+1,name,genes.find(g=>g.gene===name).id,fit.mean[j],fit.sd[j],fit.w[j],fit.bias]));
       hold.forEach((id,j)=>{prob[id]=estimates[j];});
     }else{
@@ -295,48 +330,20 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
     outputs.tsv(primary?'CV-training-audit':'CV-repeat-training-audit',logs);
   }
   if(!r.indices.every((_,i)=>Number.isFinite(prob[i])))throw Error('Incomplete out-of-fold predictions.');
-  const cutoff=0.5;
-  const {points,values}=rocStats(prob,y,cutoff);
+  const {cutoff,values,points,thresholds,ap,prevalence,pr,balanced,mcc,bins,dca}=await cohortCvMetrics(prob,y,outputs.cuts.decision);
   if(!primary){
     outputs.tsv('CV-repeat-probabilities',[['sample','fold','comparison','out_of_fold_probability'],...r.indices.map((id,i)=>[state.samples[id].id,folds[i]+1,y[i],prob[i]])]);
     return {auc:values[0]};
   }
-  const positives=y.reduce((a,b)=>a+b,0),ranked=prob.map((p,i)=>({p,y:y[i]})).sort((a,b)=>b.p-a.p);
-  let prTP=0,prFP=0,ap=0,lastRecall=0;
-  const pr=[[0,1]];
-  ranked.forEach((v,i)=>{prTP+=v.y;prFP+=1-v.y;if(v.p===ranked[i+1]?.p)return;const recall=prTP/positives,precision=prTP/(prTP+prFP);ap+=(recall-lastRecall)*precision;lastRecall=recall;pr.push([recall,precision]);});
-  const [TP,FP,TN,FN]=values.slice(7),mccDen=Math.sqrt((TP+FP)*(TP+FN)*(TN+FP)*(TN+FN));
-  const mcc=mccDen?(TP*TN-FP*FN)/mccDen:0,balanced=(values[2]+values[3])/2;
-  outputs.tsv('CV-additional-metrics',[['PR_AUC_average_precision','MCC','balanced_accuracy','positive_prevalence'],[ap,mcc,balanced,positives/y.length]]);
+  const [TP,FP,TN,FN]=values.slice(7);
+  const bothPredicted=TP+FP>0&&TN+FN>0;
+  outputs.tsv('CV-additional-metrics',[['PR_AUC_average_precision','MCC','balanced_accuracy','positive_prevalence'],[ap,mcc,balanced,prevalence]]);
   outputs.tsv('CV-PR',[['recall','precision'],...pr]);
-  await outputs.figure(planChart('Internal precision–recall','Average precision = '+ap.toFixed(3),[{label:'Ridge logistic',points:pr},{label:'Prevalence',points:[[0,positives/y.length],[1,positives/y.length]]}],'Recall','Precision'),'CV-PR','Precision–recall curve from the primary pooled out-of-fold predictions. Area summarized by average precision.');
-  const bins=[];
-  for(let i=0;i<5;i++){
-    const ids=prob.flatMap((v,k)=>Math.min(4,Math.floor(v*5))===i?[k]:[]);
-    if(ids.length)bins.push([avg(ids.map(k=>prob[k])),avg(ids.map(k=>y[k])),ids.length]);
-  }
-  const dca=Array.from({length:19},(_,i)=>{
-    const t=(i+1)/20,odds=t/(1-t);
-    return [t,avg(prob.map((p,j)=>p<t?0:y[j]?1:-odds)),avg(y)-(1-avg(y))*odds,0];
-  });
+  await outputs.figure(planChart('Internal precision–recall','Average precision = '+ap.toFixed(3),[{label:'Ridge logistic',points:pr},{label:'Prevalence',points:[[0,prevalence],[1,prevalence]]}],'Recall','Precision'),'CV-PR','Precision–recall curve from the primary pooled out-of-fold predictions. Area summarized by average precision.');
   const metricNames=['AUC','accuracy','sensitivity','specificity','PPV','F1','Brier','TP','FP','TN','FN'];
   outputs.tsv('CV-metrics',[['cutoff',...metricNames],[cutoff,...values]]);
-  // The maximum Youden index is descriptive. Equal optima use the highest cutoff.
-  const sorted=prob.map((p,i)=>({p,y:y[i]})).sort((a,b)=>b.p-a.p);
-  let tp=0,fp=0,best=-Infinity,youden=cutoff;
-  sorted.forEach(({p,y},i)=>{
-    if(y)tp++;else fp++;
-    if(p===sorted[i+1]?.p)return;
-    const score=tp*r.nA-fp*r.nB;
-    if(score>best){best=score;youden=p;}
-  });
-  const thresholds=[['prespecified',cutoff],['exploratory_Youden_same_OOF',youden]];
-  if(outputs.cuts.decision!==cutoff)thresholds.push(['user_sensitivity',outputs.cuts.decision]);
   outputs.tsv('CV-threshold-sensitivity',[['analysis','cutoff',...metricNames,'Youden_J'],
-    ...thresholds.map(([name,t])=>{
-      const result=rocStats(prob,y,t).values;
-      return [name,t,...result,result[2]+result[3]-1];
-    })]);
+    ...thresholds.map(({name,cutoff,values})=>[name,cutoff,...values,values[2]+values[3]-1])]);
   outputs.notes.push({supplement:true,label:'Exploratory probability thresholds',
     methods:'The primary threshold was 0.5. CV-threshold-sensitivity.tsv also reports the cutoff maximizing sensitivity plus specificity minus one (Youden index) on the same pooled out-of-fold predictions. This post hoc threshold is exploratory and may overestimate performance.'});
   outputs.tsv('CV-probability',[['sample','fold','comparison','out_of_fold_probability'],...r.indices.map((id,i)=>[state.samples[id].id,folds[i]+1,y[i],prob[i]])]);
@@ -350,7 +357,7 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
   const calibration=planChart('Internal calibration',binText+'   ·   Brier score = '+brier,[{label:'Observed',points:bins},{label:'Ideal',points:[[0,0],[1,1]]}],'Mean predicted probability','Observed fraction');
   await outputs.figure(calibration,'CV-calibration','Observed fractions of '+r.test+' samples versus mean predicted probabilities ('+binText+', n = '+bins.map(row=>row[2]).join(', ')+' in increasing probability order).');
   const bottom=Math.min(-.05,...dca.map(row=>row[1]));
-  const decision=planChart('Decision curve analysis','Out-of-fold predictions   ·   observed sample prevalence '+(100*avg(y)).toFixed(1)+'%',
+  const decision=planChart('Decision curve analysis','Out-of-fold predictions   ·   observed sample prevalence '+(100*prevalence).toFixed(1)+'%',
     ['Model','Treat all','Treat none'].map((label,i)=>({label,points:dca.map(row=>[row[0],row[i+1]])})),'Threshold probability','Net benefit',bottom,1);
   await outputs.figure(decision,'CV-DCA','Exploratory net benefit at thresholds of 0.05 to 0.95. Values below the displayed range are provided in the table.');
   const selection=await modelWeights(weights,outputs);
@@ -358,7 +365,7 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
   if(outputs.flags?.some(Boolean)){
     const keep=(_,i)=>!outputs.flags[i];
     if(new Set(y.filter(keep)).size===2){
-      const adjusted=rocStats(prob.filter(keep),y.filter(keep),cutoff);
+      const adjusted=await cohortCvMetrics(prob.filter(keep),y.filter(keep),cutoff);
       sensitivity=' Excluding flagged observations from the fixed held-out predictions yielded AUC '+adjusted.values[0].toFixed(3)+' (n = '+y.filter(keep).length+').';
       const delta=adjusted.values[0]-values[0];
       const change=delta!==0&&Math.abs(delta)<.001?delta.toExponential(2):delta.toFixed(3);
@@ -373,7 +380,7 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
   const minorityErrors=r.nA<r.nB?values[8]:values[10];
   const warning=r.nA===r.nB?' Classes had equal sample counts.':' The minority class comprised '+minority+' of '+y.length+' samples ('+(100*minority/y.length).toFixed(1)+'%); '+minorityErrors+' were misclassified.'+(minority<.2*y.length?' Class imbalance limits precision for '+(r.nA<r.nB?'specificity':'sensitivity')+'.':'');
   outputs.tsv('CV-minority-class',[['group','n','fraction','errors','sensitivity','specificity'],[r.nA===r.nB?'equal sizes':r.nA<r.nB?r.ref:r.test,minority,minority/y.length,r.nA===r.nB?'NA':minorityErrors,values[2],values[3]]]);
-  if(!mccDen){
+  if(!bothPredicted){
     const predicted=TP+FP?r.test:r.ref;
     r.modelCaution='At the prespecified threshold of 0.5, the model assigned every sample to the '+predicted+' group. It failed to distinguish the two groups at this threshold.';
   }else if(values[0]>=.9&&values[r.nA<r.nB?3:2]<.8&&r.nA!==r.nB){
@@ -384,23 +391,12 @@ async function cohortCrossValidateRound(r,protocol,outputs,seed,primary){
   const sparse=nulls?' For '+nulls+' training folds with no eligible genes, predictions used the corresponding training prevalence.':'';
   const limited=y.length<100||Math.min(r.nA,r.nB)<20?' The small sample size limits precision'+(values[0]>=.9?' despite high apparent discrimination':'')+'.':'';
   outputs.notes.push({references:['prediction','resample','dca'],methods:(r.design.repeated?'All observations from a participant were assigned together, balancing classes across folds. ':'')+'Fold-specific feature selection was repeated within each training fold. The primary round of stratified five-fold cross-validation (seed 2026) included differential testing, probe selection, module construction, STRING filtering and topology ranking within each training fold. Up to '+protocol.max+' fold-specific features were standardized with training means and population standard deviations. Ridge logistic regression used mean log loss and penalty 0.1 × ‖β‖²/2 with an unpenalized intercept (180 gradient updates). Empty selections predicted training prevalence. The primary probability cutoff was 0.5 with '+r.test+' coded as positive. We used pooled out-of-fold probabilities for ROC analysis, precision–recall (average precision), MCC, balanced accuracy, calibration, the Brier score and decision curves from 0.05 to 0.95 in increments of 0.05. This design used internal validation only, with no external validation and no bootstrap optimism correction.',
-    results:summary+(mccDen?'':' All predictions fell in one class. The Matthews correlation coefficient had a zero denominator and was reported as zero by convention.')+sparse+selection,
+    results:summary+(bothPredicted?'':' All predictions fell in one class. The Matthews correlation coefficient had a zero denominator and was reported as zero by convention.')+sparse+selection,
     discussion:'This is an internal estimate with no external validation. Clinical performance remains unknown. Internal validation evaluates the selection and modeling procedure. Full-cohort hubs can differ from fold-specific features. Calibration and decision curves reflect the sampled class proportions and require independent assessment before application to other populations.'+limited+imbalance});
   if(sensitivityNote)outputs.notes.push(sensitivityNote);
   return {summary,auc:values[0]};
 }
 
-
-function cohortRanks(values){
-  const indices=values.map((_,i)=>i).sort((a,b)=>values[a]-values[b]),rank=[];
-  for(let i=0;i<indices.length;){
-    let end=i+1;
-    while(end<indices.length&&values[indices[end]]===values[indices[i]])end++;
-    for(let j=i;j<end;j++)rank[indices[j]]=(i+1+end)/2;
-    i=end;
-  }
-  return rank;
-}
 
 async function cohortEstimate(r,profile,outputs){
   const common=new Set((await response('estimate-common.txt').then(res=>res.text())).trim().split('\n'));
@@ -412,19 +408,9 @@ async function cohortEstimate(r,profile,outputs){
     return new Set(vectors.flatMap((x,i)=>names.has(x.name)?[i]:[]));
   });
   if(vectors.length<5000||sets.some(set=>set.size<70))throw Error('Insufficient ESTIMATE coverage (need ≥ 5,000 common genes and ≥ 70 per signature).');
+  const signatures=await (await analysisEngine()).signatureScores(vectors.map(row=>row.values),sets.map(ids=>[...ids]),'raw');
   const scores=r.indices.map((_,j)=>{
-    const rank=cohortRanks(vectors.map(row=>row.values[j]));
-    const order=rank.map((_,i)=>i).sort((a,b)=>rank[b]-rank[a]);
-    const [stromal,immune]=sets.map(hits=>{
-      let weight=0;
-      for(const i of hits)weight+=rank[i]**.25;
-      let sum=0,cumulative=0;
-      for(const i of order){
-        cumulative+=hits.has(i)?rank[i]**.25/weight:-1/(order.length-hits.size);
-        sum+=cumulative;
-      }
-      return sum;
-    });
+    const stromal=signatures[0][j],immune=signatures[1][j];
     const combined=stromal+immune;
     const eligible=profile.tumor&&profile.affy&&profile.type==='array'&&r.method==='limma'&&j>=r.nA;
     const purity=eligible?Math.cos(.6049872018+.0001467884*combined):null;
@@ -456,22 +442,18 @@ async function cohortAssociation(r,hubs,immune,estimate,profile,outputs){
   const indices=r.indices.flatMap((_,j)=>(!profile.tumor||j>=r.nA)&&Number.isFinite(covariate[j])?[j]:[]);
   if(indices.length<10)throw Error('At least 10 eligible samples are required for adjusted correlations.');
   if([...r.design.blocks.values()].some(block=>block.filter(j=>indices.includes(j)).length>1))throw Error('Adjusted associations need independent participants within the selected scope; repeated specimens remain.');
-  const z=cohortRanks(indices.map(j=>covariate[j])),mean=avg(z);
-  if(!z.some(x=>x!==z[0]))throw Error('The adjustment variable has zero variance.');
-  const residual=values=>{
-    const rank=cohortRanks(indices.map(j=>values[j])),center=avg(rank);
-    const slope=avg(rank.map((v,i)=>(v-center)*(z[i]-mean)))/avg(z.map(v=>(v-mean)**2));
-    return rank.map((v,i)=>v-center-slope*(z[i]-mean));
-  };
   const features=planExpression(r,r.indices,hubs);
+  const vectors=[...features,...immune];
+  const selected=values=>indices.map(j=>values[j]);
+  const matrix=[selected(covariate),...vectors.map(row=>selected(row.values))];
+  const correlations=await (await analysisEngine()).rankDiagnostics(matrix,'partial');
   const tests=[];
-  for(const x of features){
-    const a=residual(x.values);
-    for(const cell of immune){
-      const b=residual(cell.values);
-      const value=pearson(a,b);
-      if(Number.isFinite(value))tests.push({gene:x.name,cell:cell.name,value,
-        raw:pearson(cohortRanks(indices.map(j=>x.values[j])),cohortRanks(indices.map(j=>cell.values[j]))) });
+  for(const [i,feature] of features.entries()){
+    for(const [j,cell] of immune.entries()){
+      const position=features.length+j;
+      const raw=correlations[i][position];
+      const value=correlations[i][vectors.length+position];
+      if(Number.isFinite(value)&&Number.isFinite(raw))tests.push({gene:feature.name,cell:cell.name,value,raw});
     }
   }
   if(!tests.length)throw Error('No variable adjusted gene and cell pairs.');
@@ -529,7 +511,8 @@ async function cohortGsea(r,genes,library,outputs){
 // The two scores use the same published marker definitions but different scoring rules.
 async function cohortOrthogonalImmune(r,immune,outputs){
   const vectors=planExpression(r,r.indices,advancedGenes(r).map(x=>x.gene)).filter(x=>x.values.every(Number.isFinite));
-  const lookup=new Map(vectors.map(x=>[x.name,x.values]));
+  vectors.sort((a,b)=>a.name.localeCompare(b.name));
+  const lookup=new Map(vectors.map((x,i)=>[x.name,i]));
   const sets=new Map();
   for(const [gene,cell] of cells(await response('mcpcounter-markers.tsv').then(x=>x.text())).slice(1)){
     const name=cell.replaceAll('"',''),symbol=gene.replaceAll('"','').toUpperCase();
@@ -538,15 +521,20 @@ async function cohortOrthogonalImmune(r,immune,outputs){
   }
   const eligible=[...sets].map(([name,genes])=>({name,size:genes.size,genes:[...genes].filter(g=>lookup.has(g))})).filter(x=>x.genes.length>=5&&x.genes.length/x.size>=.2);
   if(!eligible.length)throw Error('Insufficient MCP-counter marker coverage (≥5 and ≥20%).');
-  const matrix=[['gene',...r.indices.map(i=>state.samples[i].id)],...vectors.map(x=>[x.name,...x.values])];
-  const ssgsea=planSsGsea(matrix,eligible.flatMap(x=>x.genes.map(g=>[x.name,g])));
-  const mcp=eligible.map(x=>[x.name,...r.indices.map((_,j)=>avg(x.genes.map(g=>lookup.get(g)[j])))]);
+  const engine=await analysisEngine();
+  const members=eligible.map(set=>set.genes.map(g=>lookup.get(g)));
+  const ss=await engine.signatureScores(vectors.map(row=>row.values),members,'ssgsea');
+  const markerGenes=[...new Set(eligible.flatMap(set=>set.genes))];
+  const markerIndex=new Map(markerGenes.map((gene,i)=>[gene,i]));
+  const means=await engine.signatureScores(markerGenes.map(g=>vectors[lookup.get(g)].values),
+    eligible.map(set=>set.genes.map(g=>markerIndex.get(g))),'mean');
   const stats=[];
-  for(const [method,table] of [['MCP-counter marker mean',mcp],['ssGSEA',ssgsea.slice(1)]]){
+  for(const [method,scores] of [['MCP-counter marker mean',means],['ssGSEA',ss]]){
+    const table=scores.map((values,i)=>[eligible[i].name,...values]);
     const rows=table.map(([name,...values])=>({name,values,delta:avg(values.slice(r.nA))-avg(values.slice(0,r.nA))}));
     const test=await testParticipantScores(rows,r,true);
     const key=method==='ssGSEA'?'ssGSEA':'MCP';
-    outputs.tsv(key+'-scores',[matrix[0].map((x,i)=>i?x:'signature'),...table]);
+    outputs.tsv(key+'-scores',[['signature',...r.indices.map(i=>state.samples[i].id)],...table]);
     outputs.tsv(key+'-groups',[['signature','matched','total','difference','p','BH',...test.header],...rows.map(x=>[x.name,eligible.find(y=>y.name===x.name).genes.length,eligible.find(y=>y.name===x.name).size,x.delta,x.p,x.q,...test.fields(x)])]);
     await outputs.figure(effectPlot(method+' immune scores',test.method+' · BH < '+outputs.cuts.immQ,rows.slice().sort((a,b)=>a.p-b.p).map(x=>({...x,label:x.name,value:x.delta,pass:x.q<outputs.cuts.immQ})), 'Mean score difference'), 'immune-'+key,method+' signature group effects; BH correction within method.');
     stats.push({method,rows,test});
@@ -558,30 +546,20 @@ async function cohortOrthogonalImmune(r,immune,outputs){
   return {summary,brief:paired.filter(x=>x[5]&&x[6]).length+'/'+paired.length+' concordant significant signatures'};
 }
 
-// Invert the standardized expression correlation matrix for VIF; singular designs are reported explicitly.
-function correlationVif(matrix){
-  const n=matrix.length;
-  const a=matrix.map((row,i)=>[...row,...Array.from({length:n},(_,j)=>+(i===j))]);
-  for(let i=0;i<n;i++){
-    let pivot=i;
-    for(let j=i+1;j<n;j++)if(Math.abs(a[j][i])>Math.abs(a[pivot][i]))pivot=j;
-    if(!Number.isFinite(a[pivot][i])||Math.abs(a[pivot][i])<1e-10)return Array(n).fill('singular');
-    [a[i],a[pivot]]=[a[pivot],a[i]];
-    const d=a[i][i];a[i]=a[i].map(x=>x/d);
-    for(let j=0;j<n;j++)if(j!==i){const f=a[j][i];a[j]=a[j].map((x,k)=>x-f*a[i][k]);}
-  }
-  return a.map((row,i)=>row[n+i]);
-}
 async function cohortCollinearity(r,ranking,outputs){
   const groups=[['all_strict',ranking.intersection],['top10',ranking.intersection.slice(0,10)],['retained',ranking.selected]];
   const all=planExpression(r,r.indices,ranking.intersection).filter(x=>x.values.every(Number.isFinite));
   const pairs=[['scope','gene_a','gene_b','spearman_rho']],vifs=[['scope','gene','VIF']],summaries=[['scope','n','max_abs_spearman','max_VIF','genes']];
+  const engine=await analysisEngine();
   for(const [scope,names] of groups){
-    const rows=all.filter(x=>names.includes(x.name)),ranks=rows.map(x=>cohortRanks(x.values));
-    const pearsons=rows.map(x=>rows.map(y=>pearson(x.values,y.values)));
-    const vif=correlationVif(pearsons),correlations=[];
+    const rows=all.filter(x=>names.includes(x.name));
+    const metrics=rows.length?await engine.rankDiagnostics(rows.map(row=>row.values),'panel'):[];
+    const vif=metrics.map(row=>Number.isFinite(row[rows.length])?row[rows.length]:'singular');
+    const correlations=[];
     for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){
-      const rho=pearson(ranks[i],ranks[j]);correlations.push(Math.abs(rho));pairs.push([scope,rows[i].name,rows[j].name,rho]);
+      const rho=metrics[i][j];
+      if(Number.isFinite(rho))correlations.push(Math.abs(rho));
+      pairs.push([scope,rows[i].name,rows[j].name,Number.isFinite(rho)?rho:'NA']);
     }
     rows.forEach((x,i)=>vifs.push([scope,x.name,vif[i]]));
     summaries.push([scope,rows.length,correlations.length?Math.max(...correlations):'NA',!vif.length?'NA':vif.every(Number.isFinite)?Math.max(...vif):'singular',rows.map(x=>x.name).join(';')]);
