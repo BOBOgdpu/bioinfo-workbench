@@ -45,6 +45,10 @@ figureNames.spectral='谱嵌入';
 plotNames.spectral='Neighborhood graph · spectral embedding';
 figureNames.diversity=tables.diversity='细胞多样性';
 tables.diversity_tests='多样性组间置换检验';
+tables.author_markers='原文标记 · 检出情况';
+tables.author_panel='原文标记 · 各簇表达';
+figureNames.author_panel='原文标记复核';
+plotNames.author_panel='Published lineage markers across clusters';
 plotNames.diversity='Cell diversity across sampling units';
 const enrichmentNames={module_GO:'Gene Ontology · biological processes',module_KEGG:'KEGG pathways'};
 function expressionEffect(r){return browserStudy()?r.difference:r.log2FC}
@@ -385,6 +389,7 @@ function setPlan(id){
   study.figures=[
     ...(d.qc?.length&&d.qc.every(r=>valid(r.input)&&valid(r.retained))?['qc']:[]),
     ...(hasPCA?['pca']:[]),embedding,
+    ...(d.author_panel?.length?['author_panel']:[]),
     ...(d.lineage_panel?.length||d.marker_expression?.length?['marker_expression']:[]),
     ...(Object.keys(study.markerMap).length?['feature']:[]),'composition',
     ...(plan===1&&getRows('diversity').length?['diversity']:[]),
@@ -421,6 +426,7 @@ function describe(){
   el('analysisTitle').textContent=browserStudy()?browserPlans[plan]:plans[plan];
   el('story').replaceChildren(...zh.map(s=>{const p=document.createElement('p');p.textContent=s;return p}));
   const steps=[['细胞质控','qc'],['降维和聚类','cells'],['簇标记','markers'],['CellMarker 评分','marker_evidence'],['细胞组成','composition_tests']];
+  if(d.author_markers?.length)steps.splice(3,0,['原文标记复核','author_panel']);
   if(plan===1)steps.push(['细胞多样性','diversity'],['多样性检验','diversity_tests']);
   if(browserStudy()){
     steps.push(['注释来源复核','annotation'],['样本均值差异','de']);
@@ -474,6 +480,10 @@ function draw(canvas,key,color,group){
   const c=study.core;
   const heading=browserStudy()&&key==='de'?'Sample-level expression differences':plotNames[key];
   const title=heading+(key==='de'?' · '+group:key==='trajectory'?' · '+study.config.focus:'');
+  if(key==='author_panel'){
+    makePlot(canvas,'marker_expression',title,{rows:getRows('author_panel')});
+    return;
+  }
   if(key==='marker_expression'&&getRows('lineage_panel').length){
     const levels=unique(getRows('lineage_panel').map(row=>row.condition));
     const subset=levels.includes(color)?color:levels.includes('All')?'All':levels[0];
@@ -497,7 +507,12 @@ function interpretPlot(){
   const target=el('interpretation');
   target.textContent='';
   const panel=study.panels?.[active];
-  if(active==='diversity')target.textContent=diversityText(true).result;
+  if(active==='author_panel'){
+    const markers=getRows('author_markers');
+    const support=getRows('cells').filter(r=>r.annotation_source==='author markers');
+    target.textContent='原文中 '+markers.length+' 条标记记录有 '+markers.filter(r=>+r.detected_cells>0).length+' 条在本次数据中检出。'+
+      fmt(support.length)+' 个缺少作者逐细胞标签的细胞采用原文标记候选。请结合各簇的其他标记核对。';
+  }else if(active==='diversity')target.textContent=diversityText(true).result;
   else if(active==='network_shift'||active==='expression_stability'){
     target.textContent=specialResult(true,active);
   }else if(panel?.length){
@@ -573,6 +588,7 @@ async function showPlot(key){
     spectral:'高变基因经 PCA 和近邻构图后作谱嵌入。两轴用于展示局部邻域，方向不代表发育时间。',
     pca:'高变基因随机化 PCA 的前两个主成分。每点为一个细胞，可切换组别、细胞群或簇。',
     marker_expression:'按谱聚类结果汇总。点面积表示检出率，颜色按各基因在不同簇间的最高均值缩放。',
+    author_panel:'原文每类标记按跨簇检出率极差选出最多两个基因，全图最多 30 个。点面积表示检出率，颜色按各基因峰值缩放。完整对应关系见原文标记表。',
     feature:'谱嵌入上的单基因表达，色标与原始矩阵的变换方式一致。',
     de:'横坐标为两组样本平均表达之差（'+expressionUnit()+'），水平线表示 BH 校正 P = 0.05。灰色点未达阈值。',
     browser_correlation:'对不同样本的标记基因均值计算 Pearson 相关。按 |r| 展示至多 12 对。'+(+c.paired_donors?'存在配对，仅作描述。':'右侧为 BH 校正 P。'),

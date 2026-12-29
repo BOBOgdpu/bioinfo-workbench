@@ -133,7 +133,7 @@ def graph_clusters(pc):
     return embedding[:,:2], np.unique(assigned,return_inverse=True)[1]+1, k, clusters
 
 
-def marker_stats(x,genes,labels):
+def marker_stats(x,genes,labels,panels):
     markers,means,fractions = [],{},{}
     all_sum = x.sum(axis=0).A1
     all_detected = x.getnnz(axis=0)
@@ -161,11 +161,33 @@ def marker_stats(x,genes,labels):
                 selected += 1
     bubble = [dict(cluster=str(c),gene=genes[j],pct=float(fractions[c][j]),mean=float(means[c][j]))
               for c in means for j in display]
+    # Keep the published marker panel distinct from markers discovered in this cohort.
+    # The original cluster-based set still defines the coexpression screen.
+    author_panel, evidence, selected_genes = [], [], {}
+    if panels:
+        positions = {gene.upper():j for j,gene in enumerate(genes)}
+        for lineage,symbols in panels.items():
+            candidates = {}
+            for symbol in symbols:
+                j = positions.get(symbol.upper())
+                evidence.append(dict(lineage=lineage,marker=symbol,feature=genes[j] if j is not None else '',
+                                     detected_cells=int(all_detected[j]) if j is not None else 0))
+                if j is None or not all_detected[j]:
+                    continue
+                detected = [freq[j] for freq in fractions.values()]
+                candidates[j] = max(detected)-min(detected)
+            for j in sorted(candidates,key=candidates.get,reverse=True)[:2]:
+                selected_genes.setdefault(j,lineage)
+        # A compact dot plot remains legible even when the supplied table is long.
+        selected_genes = dict(list(selected_genes.items())[:30])
+        author_panel = [dict(cluster=str(c),lineage=lineage,gene=genes[j],
+                             pct=float(fractions[c][j]),mean=float(means[c][j]))
+                        for c in means for j,lineage in selected_genes.items()]
     marker_map = {}
-    for j in display:
+    for j in dict.fromkeys([*selected_genes,*display]):
         expr = x[:,j].tocoo()
         marker_map[genes[j]] = [expr.row.tolist(),np.round(expr.data.astype(float),5).tolist()]
-    return markers,bubble,marker_map,display
+    return markers,bubble,marker_map,display,author_panel,evidence
 
 
 def annotate(obs,markers,matches,panels):
@@ -340,10 +362,11 @@ async def analyze(accession,source,x,genes,obs,ask,progress):
     for i,r in enumerate(obs):
         r.update(cluster=str(labels[i]),DC1=float(coords[i,0]),DC2=float(coords[i,1]))
         pca.append(dict(cell=r['cell'],PC1=float(pc[i,0]),PC2=float(pc[i,1])))
-    markers,bubble,marker_map,display = marker_stats(x,genes,labels)
+    panels = source.pop('markers',{})
+    markers,bubble,marker_map,display,author_panel,evidence = marker_stats(x,genes,labels,panels)
     progress('优先匹配作者逐细胞注释和原文标记，复核 CellMarker 候选')
     matches = await ask('markers',dict(rows=markers,tissue=source['tissue'],species=source['species']))
-    annotations = annotate(obs,markers,matches,source.pop('markers',{}))
+    annotations = annotate(obs,markers,matches,panels)
     groups = source['groups']
     tables,sizes = summarize(x,genes,obs,groups,display,progress)
     core = dict(cells=len(obs),**sizes,reference=groups[0],comparison=groups[1],clusters=len(set(labels)),
@@ -355,4 +378,6 @@ async def analyze(accession,source,x,genes,obs,ask,progress):
     config = dict(name=accession,plan=1,engine='browser',species=source['species'],tissue=source['tissue'])
     data = dict(qc=qc,cells=obs,pca=pca,markers=markers,marker_expression=bubble,annotation=annotations,
                 cellmarker_matches=matches,**tables)
+    if evidence:
+        data.update(author_panel=author_panel,author_markers=evidence)
     return dict(data=data,config=config,core=core,source=source,markerMap=marker_map)

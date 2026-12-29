@@ -1,15 +1,34 @@
-let engine, programs;
+let engine, programs, initializing;
 const repos = ['https://bioc.r-universe.dev', 'https://repo.r-wasm.org'];
 const installed = new Set();
 
-async function ready() {
-  if (!engine) {
-    const {WebR, ChannelType} = await import('./webr/webr.mjs');
+async function initialize() {
+  const {WebR, ChannelType} = await import('./webr/webr.mjs');
+  // A transient failure in the worker's shared libraries can leave init pending.
+  // Retry only startup. An analysis that has started must never run twice.
+  for (let attempt=0;attempt<2;attempt++) {
     const candidate = new WebR({baseUrl: new URL('./webr/', import.meta.url).href, channelType: ChannelType.PostMessage});
-    await candidate.init();
-    engine = candidate;
+    let timer;
+    try {
+      const timeout=new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(Error('R runtime download timed out. Please check the network and retry.')),90000);
+      });
+      await Promise.race([candidate.init(),timeout]);
+      engine = candidate;
+      return engine;
+    } catch (error) {
+      try { Promise.resolve(candidate.close()).catch(()=>{}); } catch {}
+      if (attempt) throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
-  return engine;
+}
+
+async function ready() {
+  if (engine) return engine;
+  initializing ??= initialize().finally(()=>{initializing=null});
+  return initializing;
 }
 
 const bundled={limma:['statmod','limma'],dynamicTreeCut:['dynamicTreeCut'],e1071:['class','proxy','e1071']};

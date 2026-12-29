@@ -169,6 +169,14 @@
     "scale": "counts",
     "tissue": "Ovary",
     "reference": "PMID 30383866",
+    "marker_source": "S1 Fig, https://doi.org/10.1371/journal.pone.0206785.s001",
+    "markers": {
+      "Epithelial/mesothelial": ["EPCAM", "KRT8", "KRT18", "KRT19"],
+      "Lymphocytes": ["PTPRC", "CD3E", "CD19", "MS4A1"],
+      "Endothelial": ["PECAM1", "CD34"],
+      "Fibroblasts": ["ACTA2", "DCN", "ACTB"],
+      "Stromal": ["THY1", "ENG", "VIM", "CD44"]
+    },
     "annotationSource": "GEO specimen metadata restricted to high- or low-grade serous ovarian carcinoma",
     "annotationSourceZh": "按 GEO 标本信息筛选高级别或低级别浆液性卵巢癌"
   },
@@ -196,5 +204,22 @@
     "reference": "PMID 30827681",
     "annotationSource": "CellType in corresponding author annotation file, diagnostic day 0 samples and unfractionated healthy marrow",
     "annotationSourceZh": "逐样本匹配作者注释表的 CellType，纳入诊断当日样本与未分选健康骨髓"
+  },
+  "GSE228620": {
+    "reference": "PMID 39633049",
+    "marker_source": "Onji et al., https://github.com/AsierUllate/Intestinal_Organoids/blob/main/data/Markers_Yum_Biton_epithelial.tsv",
+    "markers": {
+      "Stem cells": ["Olfm4", "Slc12a2", "Cd44", "Axin2", "Lgr5", "Ascl2"],
+      "TA cells": ["Cdk4", "Lig1", "Pcna", "Mcm5", "Mcm6", "Stmn1", "H2afz", "Birc5", "Mki67"],
+      "Enterocytes Progenitor": ["Ccnb2", "Ube2c", "Top2a", "Rbp7"],
+      "Enterocytes": ["Fabp1", "Fabp2", "Adh6a", "Rbp2", "Alpi", "Apoa4", "Apoa1", "Il18", "Apoc3", "Anpep"],
+      "Paneth cells": ["Defa22", "Lyz2", "Lyz1", "Defa24", "Defa17", "Ang4"],
+      "Enteroendocrine cells": ["Chgb", "Tph1", "Neurog3", "Chga", "Tac1"],
+      "Tuft cells": ["Gfi1b", "Il25", "Dclk1", "Trpm5"],
+      "Goblet cells": ["Clca1", "Tff3", "Muc2", "Agr2"],
+      "Microfold cells": ["Anxa5", "Ccl20", "Ccl6", "Ccl9", "Marcksl1", "Pglyrp1", "Rac2", "Spib", "Tnfaip2", "Gp2"]
+    },
+    "annotationSource": "Organoid marker panels from the original study, excluding the pan-epithelial set",
+    "annotationSourceZh": "采用原研究公开代码的类器官谱系标记，排除泛上皮标记组"
   }
 }

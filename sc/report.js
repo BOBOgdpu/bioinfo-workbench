@@ -292,7 +292,7 @@ function browserNarrative(zh){
   }
   const expressionStart=results.length;
   if(de.length)results.push(t(n+' 类细胞中共 '+fmt(de.length)+' 个基因与细胞群组合可检验，其中 '+fmt(effect.length)+' 项达到各细胞群内 BH 校正 P < 0.05。',
-    'Across '+n+' populations, '+fmt(effect.length)+' of '+fmt(de.length)+' evaluable gene–population contrasts met the within-population BH-adjusted P < 0.05 criterion.'));
+    'Across '+n+(n===1?' population, ':' populations, ')+fmt(effect.length)+' of '+fmt(de.length)+' evaluable gene–population contrasts met the within-population BH-adjusted P < 0.05 criterion.'));
   else results.push(t('没有获得可评估的细胞群内表达对比。','No within-population expression comparison was estimable.'));
   if(marker){
     const row=getRows('de_audit').find(r=>r.cell_type===marker.cell_type);
@@ -324,6 +324,10 @@ function browserNarrative(zh){
       'Author cell labels took priority, followed by available author marker panels and tissue- and species-matched CellMarker_2024 candidates. Question marks denote provisional calls. Unresolved cells retained cluster identifiers.'),
     source.annotationSource?t((source.annotationSourceZh||source.annotationSource)+'。','Annotation and sample mapping used the following information. '+source.annotationSource+'.'):''
   ];
+  if(getRows('author_markers').length){
+    methods.push(t('原文标记集与每簇前 100 个候选标记至少重叠两个基因时，按重叠数除以标记集大小的平方根评分。若存在多个候选，最高分须高出次高分 10% 以上。',
+      'For each published panel with at least two matches among the top 100 cluster markers, we divided the overlap count by the square root of the panel size. When multiple candidates qualified, the leading score had to exceed the next score by more than 10%.'));
+  }
   const statistics=[
     t('按样本计算细胞比例。每个样本中至少有 5 个该类细胞时，才计算其表达均值用于组间比较。','We calculated fractions per sample. Within-population mean expression entered group comparisons only for samples represented by at least five cells of that population.'),
     paired?t('两组共有 '+c.paired_donors+' 对，各项配对 t 检验仅纳入该项的完整配对。','Paired t tests used only complete observations for each contrast from the '+c.paired_donors+' matched pairs.'):
@@ -378,11 +382,15 @@ function browserNarrative(zh){
   if(plan===2&&paired)limits.push(t('样本间相关未校正同一供者的重复观测，仅作描述。','Correlations are descriptive because samples from the same donor were not independent.'));
   if(replicates<4)limits.push(t('有效重复数有限，单个样本就可能明显改变效应值。增加同一样本的细胞数无法代替增加独立生物学重复。',
     'With limited replication, individual samples can materially change the estimates. Collecting additional cells from the same sample cannot resolve this limitation.'));
-  if(plan===3)limits.push(t('候选筛选与逐一剔除复核使用同一队列，方向一致率衡量内部敏感性。','Selection and omission analyses used the same cohort, so directional agreement measures internal sensitivity.'));
+  if(plan===3&&study.panels.expression_stability)limits.push(t('候选筛选与逐一剔除复核使用同一队列，方向一致率衡量内部敏感性。','Selection and omission analyses used the same cohort, so directional agreement measures internal sensitivity.'));
+  const inferred=getRows('cells').filter(r=>r.annotation_source==='author markers').length;
+  const unresolved=getRows('cells').filter(r=>r.annotation_source==='unresolved').length;
   const annotation=join([
     t('聚类得到 '+c.clusters+' 个簇。','Clustering identified '+c.clusters+' groups.'),
     valid(source.author_cells)?t(fmt(source.author_cells)+' 个合格细胞沿用作者标签。','Author labels were available for '+fmt(source.author_cells)+' retained cells.'):'',
-    matched.length?t(unique(matched.map(x=>x.cluster)).length+' 个簇匹配到参考库候选。','Reference candidates were available for '+unique(matched.map(x=>x.cluster)).length+' clusters.'):''
+    inferred?t(fmt(inferred)+' 个细胞依据原文标记获得候选注释。','Published marker sets provided provisional identities for '+fmt(inferred)+' cells.'):'',
+    matched.length?t(unique(matched.map(x=>x.cluster)).length+' 个簇匹配到参考库候选。','Clusters with reference candidates numbered '+unique(matched.map(x=>x.cluster)).length+'.'):'',
+    unresolved?t(fmt(unresolved)+' 个细胞保留簇编号。','Cluster identifiers were retained for '+fmt(unresolved)+' unresolved cells.'):''
   ]);
   const signal=tested.filter(hit).sort((a,b)=>a.padj-b.padj)[0];
   const interpretationLead=signal?t('与参照组相比，'+signal.cell_type+' 在比较组中所占比例'+(+signal.difference_pp>0?'升高':'降低')+'。这一相对变化也会受到其他细胞群回收数量的影响。',
@@ -394,6 +402,10 @@ function browserNarrative(zh){
       'No gene reached the prespecified adjusted threshold within the tested populations. Uneven coverage limits inference about smaller effects.'):
     t('现有细胞覆盖和重复数支持描述所观察到的细胞群，尚不足以推断群内表达差异。',
       'Cell coverage and replication supported a descriptive profile of the observed populations but were insufficient for within-population expression inference.');
+  if(plan===2&&study.panels.browser_correlation&&!study.panels.network_shift){
+    conclusion=t('样本间相关提供了可复核的标记组合。当前重复数或标记覆盖不足，无法确认相关模式在同一细胞群内是否也有组间差别。',
+      'The sample-level correlations identify marker pairs for further study. Replication or marker coverage was insufficient to assess changes in those relationships within populations.');
+  }
   if(plan===2&&study.panels.network_shift){
     const r=getRows('network_shift')[0];
     conclusion=t(r.cell_type+' 内的 '+r.gene_a+' 与 '+r.gene_b+' 是组间相关变化较大的标记组合。该比较基于 '+r.reference_n+' 与 '+r.test_n+' 个有效'+unit+'，须以独立样本验证相关方向。',
@@ -401,14 +413,17 @@ function browserNarrative(zh){
   }
   if(plan===3&&study.panels.expression_stability){
     const retained=getRows('expression_stability').filter(hit);
+    if(!retained.length)conclusion=t('所复核的表达对比均未达到校正阈值。剔除个别样本后的方向一致性可为后续重复取样提供参考。',
+      'None of the expression contrasts assessed for stability met the adjusted threshold. Their sensitivity to individual observations can inform replication studies.');
     if(retained.length)conclusion=t('所复核的 '+retained.length+' 项显著表达对比中，有 '+retained.filter(r=>+r.agreement===1).length+' 项在全部有效剔除中保持同向。剔除后仍同向的候选可优先在独立样本中验证。',
       'Among '+retained.length+' significant expression contrasts selected for sensitivity analysis, '+retained.filter(r=>+r.agreement===1).length+' retained their direction after every eligible omission. Directionally consistent contrasts are candidates for independent assessment.');
   }
   const versions=c.software;
   const reproducibility=join([versions?'Python '+versions.python+', NumPy '+versions.numpy+', SciPy '+versions.scipy+'.':'',
     valid(c.seed)?t('降维和聚类使用随机种子 '+c.seed+'。','Dimension reduction and clustering used seed '+c.seed+'.'):'']);
+  const summary=plan===1?results[expressionStart]:results[secondaryStart];
   const article=[[(config.name||'scRNA')+' · '+title],
-    [t('摘要','Abstract'),join([design,results[0],plan===1?results[expressionStart]:results[secondaryStart],conclusion])],
+    [t('摘要','Abstract'),join([design,results[0],summary,marker&&plan===1?results[expressionStart+1]:null])],
     [t('研究目的','Study objective'),aims[plan]],
     [t('样本与质控','Samples and quality control'),join(qcMethods)],
     [t('降维与细胞注释','Dimension reduction and cell annotation'),join(methods)],
@@ -571,6 +586,7 @@ function manuscriptGroups(){
     if(panels.length)groups.push({zh,en,panels});
   }
   add('细胞质控与降维','Quality control and embedding',['qc','pca','umap','spectral','feature']);
+  if(remaining.has('author_panel'))add('原文标记与聚类标记','Published and cluster-derived markers',['author_panel','marker_expression']);
   add('细胞身份及组成','Cell identity and composition',['marker_expression','composition','composition_tests','diversity','fraction_change']);
   add(browserStudy()?['','细胞群内表达','细胞群内表达与样本共表达','表达与组成差异的稳健性'][plan]:'细胞群内伪批量表达',
     browserStudy()?['','Expression by population','Expression and sample-level coexpression','Sensitivity of expression and composition contrasts'][plan]:'Pseudobulk expression by population',
@@ -607,6 +623,7 @@ function panelLegend(key,zh,options){
     qc:t('各样本的质控留存与剔除比例','Retained and excluded cell fractions by sample'),
     pca:t('按细胞群着色的前两个主成分','First two principal components colored by population'),
     marker_expression:t('点面积为检出率，颜色按各基因峰值缩放','Marker detection by area and gene-wise relative mean expression by color'),
+    author_panel:t('每组原文标记选取检出率跨簇极差最大的至多两个基因，全图最多 30 个。点面积为检出率，颜色按各基因峰值缩放','Up to two published markers per lineage ranked by range of detection across clusters, up to 30 genes in total. Area denotes detection and color denotes expression relative to the peak for each gene'),
     composition:t('样本内相对组成','Relative composition within samples'),
     composition_tests:study.panels?.composition_tests?.slice(0,12).some(r=>valid(r.padj))?
       t('组间平均比例差（百分点）及 BH 校正 P','Mean fraction shifts in percentage points with BH-adjusted P'):
