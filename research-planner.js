@@ -900,6 +900,7 @@ function installResearchPlanner(){
   }
 
   for(const [designId,planId] of [['effect','rpEffect'],['alpha','rpAlpha']]){
+    if(!personalWorkspace)$(designId).value=$(planId).value;
     $(designId).addEventListener('change',()=>{
       $(planId).value=$(designId).value;
       drawProtocol();
