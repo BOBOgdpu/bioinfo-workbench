@@ -193,6 +193,7 @@ function renderOutcomeChoices(studies,query){
     button.textContent=[study.id,study.trait,study.population,
       study.ncase&&study.ncontrol?`${study.ncase.toLocaleString()} cases / ${study.ncontrol.toLocaleString()} controls`:study.sample_size?'n='+study.sample_size:''].filter(Boolean).join(' · ');
     button.onclick=()=>{
+      if(personalWorkspace&&$('mrOutcome').value!==study.id)clearGeneticReport('mr');
       $('mrOutcome').value=suggestedOutcome=study.id;
       message('mrOutcomeStatus',lng('已选结局 ','Selected outcome ')+study.id);
     };
@@ -285,6 +286,7 @@ $('mrExportR').onclick=async()=>{
 };
 $('mrOnlineForm').onsubmit=async event=>{
   event.preventDefault();
+  const matrix=state.matrix;
   const outcome=$('mrOutcome').value.trim();
   const pval=Number($('mrP').value),r2=Number($('mrR2').value),kb=Number($('mrKb').value),f=Number($('mrOnlineF').value);
   const controls=[...event.currentTarget.elements,...localMr.elements];
@@ -295,9 +297,11 @@ $('mrOnlineForm').onsubmit=async event=>{
     const token=enteredGwasToken();
     const genes=enteredMrGenes();
     const [out]=studyList(await openGwas('gwasinfo',{id:[outcome]},token)).filter(s=>s.id===outcome);
+    if(state.matrix!==matrix)return;
     if(!out)throw Error(lng('未找到这个结局 GWAS ID。','Outcome GWAS ID not found.'));
     const batch=[],plots=[];
     for(const [index,gene] of genes.entries()){
+      if(state.matrix!==matrix)return;
       message('mrStatus',lng('正在分析 ','Analyzing ')+gene+' ('+(index+1)+'/'+genes.length+')');
       try{
         const exposure=await mrExposure(gene);
@@ -318,6 +322,7 @@ $('mrOnlineForm').onsubmit=async event=>{
         if(error.stopBatch)break;
       }
     }
+    if(state.matrix!==matrix)return;
     for(const gene of genes.slice(batch.length))batch.push([gene,'',outcome,'','','','','','',lng('未运行','Not run')]);
     plots.sort((a,b)=>a.result.p-b.result.p);
     const qByGene=new Map();
@@ -369,7 +374,7 @@ $('mrOnlineForm').onsubmit=async event=>{
     if(plots.length)select.onchange();
     batchPanel.hidden=false;
     message('mrStatus',lng(`已完成 ${plots.length} / ${genes.length} 个基因，详细状态见下表。`,`Completed ${plots.length} / ${genes.length} genes. See the table for details.`),!plots.length);
-  }catch(error){message('mrStatus',error.message,true);}
+  }catch(error){if(state.matrix===matrix)message('mrStatus',error.message,true);}
   finally{controls.forEach(c=>c.disabled=false);}
 };
 
@@ -384,6 +389,7 @@ $('mrStudyInfo').after(mrToColoc);
 localMr.addEventListener('submit',()=>{mrToColoc.hidden=true;});
 
 function transferMrToColoc({gene,exposure,outcome,result}){
+  if(personalWorkspace)clearGeneticReport('coloc');
   $('colocStudy1').value=exposure;
   $('colocStudy2').value=outcome;
   const lead=[...result.instruments].sort((a,b)=>b.f-a.f)
@@ -427,6 +433,47 @@ colocFiles.id='colocFetchedFiles';
 colocFiles.className='actions';
 $('colocResult').append(colocFiles);
 colocLocal.addEventListener('submit',()=>colocFiles.replaceChildren());
+function clearGeneticReport(kind){
+  const result=$(kind+'Result');
+  if(kind==='mr'){
+    batchPanel.hidden=true;
+    mrToColoc.hidden=true;
+    $('mrBatchGene').replaceChildren();
+    $('mrBatchGene').onchange=null;
+    $('mrBatchDownload').onclick=null;
+    $('mrColocCandidates').replaceChildren();
+  }else colocFiles.replaceChildren();
+  message(kind+'Status','');
+  if(!geneticResults[kind])return;
+  delete geneticResults[kind];
+  result.hidden=true;
+  for(const panel of result.querySelectorAll('.file-ready'))clearDownload(panel);
+  renderWordChoices();
+  invalidateWord();
+}
+if(personalWorkspace){
+  for(const kind of ['mr','coloc']){
+    for(const form of [$(kind+'Form'),$(kind+'OnlineForm')]){
+      form.addEventListener('change',()=>clearGeneticReport(kind));
+      form.addEventListener('submit',()=>clearGeneticReport(kind),true);
+    }
+  }
+  colocPriors.addEventListener('change',()=>clearGeneticReport('coloc'));
+  document.addEventListener('workbenchdatachange',()=>{
+    for(const kind of ['mr','coloc']){
+      clearGeneticReport(kind);
+      $(kind+'Form').reset();
+      $(kind+'OnlineForm').reset();
+    }
+    delete $('colocOnlineForm').dataset.mrRegion;
+    delete $('colocOnlineForm').dataset.lead;
+    lastDiseaseContext='';
+    suggestedOutcome='';
+    $('mrOutcomes').replaceChildren();
+    $('mrOutcomeChoices').replaceChildren();
+    message('mrOutcomeStatus','');
+  });
+}
 function regionalTsv(items,id,locus){
   const [chr,range]=locus.split(':'),[start,end]=range.split('-').map(Number);
   const base=mrApiRows(items,id);
@@ -460,7 +507,8 @@ $('colocExportR').onclick=async()=>{
 };
 $('colocOnlineForm').onsubmit=async event=>{
   event.preventDefault();
-  const controls=[...event.currentTarget.elements,...colocLocal.elements];
+  const matrix=state.matrix;
+  const controls=[...event.currentTarget.elements,...colocLocal.elements,...colocPriorInputs];
   controls.forEach(c=>c.disabled=true);
   $('colocResult').hidden=true;
   colocFiles.replaceChildren();
@@ -470,6 +518,7 @@ $('colocOnlineForm').onsubmit=async event=>{
     const params=getColocPriors();
     message('colocStatus',lng('正在下载两项性状的区域统计…','Fetching regional summary data…'));
     const items=await openGwas('region',{id:[first,second],locus},token);
+    if(state.matrix!==matrix)return;
     const tables=[regionalTsv(items,first,locus),regionalTsv(items,second,locus)];
     const rows=sharedVariants(summaryTable(asTsv(tables[0]),true),summaryTable(asTsv(tables[1]),true),true);
     const result=colocEstimate(rows,...params);
@@ -487,7 +536,7 @@ $('colocOnlineForm').onsubmit=async event=>{
     $('colocResult').hidden=false;
     addFlow(['共定位','Colocalization'],'GWAS → Coloc');
     message('colocStatus',`${first} / ${second} · GRCh37 ${locus} · ${rows.length} shared variants`);
-  }catch(error){message('colocStatus',error.message,true);}
+  }catch(error){if(state.matrix===matrix)message('colocStatus',error.message,true);}
   finally{controls.forEach(c=>c.disabled=false);}
 };
 geneticsLanguage();
@@ -518,7 +567,7 @@ function renderMrDiagnostics(result){
   const min=Math.min(0,...estimates.map(([,e])=>e.low)),max=Math.max(0,...estimates.map(([,e])=>e.high));
   const x=v=>345+935*(v-min)/(max-min||1);
   ctx.strokeStyle='#c2cde0';ctx.lineWidth=3;
-  ctx.beginPath();ctx.moveTo(x(result.beta),195);ctx.lineTo(x(result.beta),1240);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(x(result.beta),195);ctx.lineTo(x(result.beta),1190);ctx.stroke();
   estimates.forEach(([snp,e],i)=>{
     const y=235+i*Math.min(97,960/shown.length);
     ctx.font='25px Arial';ctx.fillStyle='#182a47';ctx.fillText(snp,76,y+8,250);
@@ -526,5 +575,6 @@ function renderMrDiagnostics(result){
     ctx.beginPath();ctx.moveTo(x(e.low),y);ctx.lineTo(x(e.high),y);ctx.stroke();
     ctx.beginPath();ctx.arc(x(e.beta),y,8,0,Math.PI*2);ctx.fill();
   });
-  ctx.fillStyle='#182a47';ctx.textAlign='center';ctx.fillText('IVW estimate and 95% confidence interval',810,1330);
+  drawMrEffectAxis(ctx,x,min,max);
+  ctx.fillStyle='#182a47';ctx.textAlign='center';ctx.fillText('IVW estimate and 95% confidence interval',810,1300);
 }

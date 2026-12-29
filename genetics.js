@@ -31,6 +31,21 @@ function geneticsLanguage(){
 geneticsLanguage();
 $('language').addEventListener('click',geneticsLanguage);
 
+function drawMrEffectAxis(ctx,x,low,high){
+  const y=1190;
+  ctx.save();
+  ctx.strokeStyle='#40516a';ctx.lineWidth=2;
+  ctx.fillStyle='#182a47';ctx.textAlign='center';ctx.font='25px Arial';
+  ctx.beginPath();ctx.moveTo(x(low),y);ctx.lineTo(x(high),y);
+  for(let i=0;i<=5;i++){
+    const value=low+(high-low)*i/5;
+    const px=x(value);
+    ctx.moveTo(px,y);ctx.lineTo(px,y+10);
+    ctx.fillText(Number(value.toPrecision(3)).toString(),px,y+41,155);
+  }
+  ctx.stroke();ctx.restore();
+}
+
 function forestMR(result){
   const ctx=frame('mrPlot','Mendelian randomization',result.method+' · '+result.instruments.length+' instruments · effect on outcome scale');
   const variants=result.instruments.slice(0,12).map(r=>{
@@ -41,7 +56,7 @@ function forestMR(result){
   const low=Math.min(0,...points.map(d=>d[2])), high=Math.max(0,...points.map(d=>d[3]));
   const padding=(high-low||1)*.08;
   const x=v=>355+920*(v-low+padding)/(high-low+2*padding);
-  ctx.strokeStyle='#c8d3e6';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x(0),200);ctx.lineTo(x(0),1220);ctx.stroke();
+  ctx.strokeStyle='#c8d3e6';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x(0),200);ctx.lineTo(x(0),1190);ctx.stroke();
   points.forEach(([label,beta,l,h],i)=>{
     const y=245+i*Math.min(87,880/points.length),overall=i===points.length-1;
     ctx.fillStyle=overall?'#88477f':'#3e5fb8';ctx.strokeStyle=ctx.fillStyle;ctx.lineWidth=5;
@@ -49,6 +64,7 @@ function forestMR(result){
     ctx.beginPath();ctx.arc(x(beta),y,overall?16:10,0,Math.PI*2);ctx.fill();
     ctx.font=(overall?'bold ':'')+'30px Arial';ctx.textAlign='left';ctx.fillText(label,76,y+10,250);
   });
+  drawMrEffectAxis(ctx,x,low,high);
   ctx.fillStyle='#182a47';ctx.textAlign='center';ctx.font='27px Arial';
   ctx.fillText('Estimate and 95% confidence interval',815,1280);
   ctx.font='25px Arial';ctx.fillText(`Overall: ${fmt(result.beta)} [${fmt(result.low)}, ${fmt(result.high)}]`,815,1330);
@@ -63,7 +79,7 @@ function plotColoc(result){
     ctx.strokeStyle='#e3eaf5';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(485,y);ctx.lineTo(1200,y);ctx.stroke();
     ctx.strokeStyle=i===4?'#a24e83':'#5a71bc';ctx.beginPath();ctx.moveTo(485,y);ctx.lineTo(x,y);ctx.stroke();
     ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();ctx.arc(x,y,16,0,Math.PI*2);ctx.fill();
-    ctx.textAlign='left';ctx.fillText(value.toFixed(3),1234,y+9);
+    ctx.textAlign='left';ctx.fillText(value>0&&value<.001?'<0.001':value.toFixed(3),1234,y+9);
   });
   ctx.textAlign='center';ctx.fillStyle='#182a47';ctx.fillText('Posterior probability (0–1)',850,1260);
 }
@@ -147,7 +163,7 @@ for(const kind of ['mr','coloc']){
   form.onsubmit=async event=>{
     event.preventDefault();
     const first=$(kind+'First').files[0],second=$(kind+'Second').files[0];
-
+    const matrix=state.matrix;
     const controls=[...form.elements];
     controls.forEach(control=>control.disabled=true);
     $(kind+'Result').hidden=true;
@@ -157,12 +173,14 @@ for(const kind of ['mr','coloc']){
       const params=isMr?[Number($('mrF').value)]:getColocPriors();
       if(first.size>20e6||second.size>20e6)throw Error(lng('请上传小于 20 MB 的工具 SNP 或区域汇总表。','Use instrument or regional files smaller than 20 MB.'));
       const [x,y]=await Promise.all([first.text(),second.text()]);
+      if(state.matrix!==matrix)return;
       const rows=sharedVariants(summaryTable(x,!isMr),summaryTable(y,!isMr),!isMr);
       const result=isMr?mrEstimate(rows,params[0]):colocEstimate(rows,...params);
       reportGenetics(kind,result,rows.length,params);
       $(kind+'Result').hidden=false;
+      if(personalWorkspace)addFlow(isMr?['孟德尔随机化','Mendelian randomization']:['共定位','Colocalization'],rows.length+' shared variants → '+(isMr?result.method:'Coloc'));
       message(kind+'Status',lng(`已匹配 ${rows.length} 个 SNP。`,`Matched ${rows.length} SNPs.`));
-    }catch(error){message(kind+'Status',error.message,true);}
+    }catch(error){if(state.matrix===matrix)message(kind+'Status',error.message,true);}
     finally{controls.forEach(control=>control.disabled=false);}
   };
   $(kind+'Main').onclick=()=>saveTsv(kind+'Main',geneticResults[kind].summary,kind+'-results.tsv');

@@ -5,18 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>单细胞转录组 · 转录组分析工作台</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="sc/atlas.css?v=full1">
+  <link rel="stylesheet" href="sc/atlas.css?v=sc-2.24.0">
   <link rel="stylesheet" href="assays.css?v=2">
   <script defer src="jszip.min.js"></script>
   <script defer src="export.js?v=bulk-2.16.0"></script>
   <script defer src="paper-colors.js?v=1"></script>
-  <script defer src="sc/reference.js?v=full1"></script>
-  <script defer src="sc/online.js?v=full1"></script>
-  <script defer src="sc/plots.js?v=full1"></script>
-  <script defer src="sc/atlas.js?v=full1"></script>
-  <script defer src="sc/report.js?v=full1"></script>
-  <script defer src="sc/jobs.js?v=full1"></script>
-  <script defer src="sc/preview.js?v=full1"></script>
+  <script defer src="sc/reference.js?v=sc-2.24.0"></script>
+  <script defer src="sc/geneids.js?v=sc-2.24.0"></script>
+  <script defer src="sc/online.js?v=sc-2.24.0"></script>
+  <script defer src="sc/plots.js?v=sc-2.24.0"></script>
+  <script defer src="sc/atlas.js?v=sc-2.24.0"></script>
+  <script defer src="sc/report.js?v=sc-2.24.0"></script>
+  <script defer src="sc/jobs.js?v=sc-2.24.0"></script>
+  <script defer src="sc/preview.js?v=sc-2.24.0"></script>
 </head>
 <body>
 <header><div class="topbar">
@@ -42,9 +43,25 @@
       <button data-study="GSE86469">胰岛<span>GSE86469</span></button>
       <button data-study="GSE162183">皮肤<span>GSE162183</span></button>
     </div>
-    <p>以上三组可直接查看全量分析结果。其他 GSE 需连接计算服务。</p>
+    <div id="geoResolve" hidden></div>
+    <p>输入其他 GSE 可直接读取公开单细胞矩阵，在浏览器分析全部通过质控的细胞。分组不明确时可在这里选择。</p>
+    <details id="moreStudies">
+      <summary>更多公开队列</summary>
+      <div class="studies">
+        <button data-study="GSE84465">脑组织<span>GSE84465</span></button>
+        <button data-study="GSE81608">胰岛<span>GSE81608</span></button>
+        <button data-study="GSE81861">结直肠<span>GSE81861</span></button>
+        <button data-study="GSE75688">乳腺<span>GSE75688</span></button>
+        <button data-study="GSE115978">黑色素瘤<span>GSE115978</span></button>
+        <button data-study="GSE130148">肺组织<span>GSE130148</span></button>
+        <button data-study="GSE125449">肝组织<span>GSE125449</span></button>
+        <button data-study="GSE138852">内嗅皮层<span>GSE138852</span></button>
+        <button data-study="GSE103322">头颈部<span>GSE103322</span></button>
+        <button data-study="GSE75367">循环肿瘤细胞<span>GSE75367</span></button>
+      </div>
+    </details>
     <details id="nodeSettings">
-      <summary>连接计算服务</summary>
+      <summary>高级分析与大矩阵 · 连接计算服务</summary>
       <label>服务地址<input type="url" id="computeServer" placeholder="http://127.0.0.1:8787" spellcheck="false"></label>
       <label class="use-node"><input type="checkbox" id="recompute">示例也从此服务加载</label>
       <p>提交公开编号后，服务按 GEO 原始计数与分组信息计算三套方案。地址保存在当前浏览器。</p>
@@ -57,12 +74,16 @@
       <button class="primary" id="newJob">＋ 新建分析</button>
     </div>
   </section>
-  <section id="plans"><h2>研究方案推荐</h2><div class="plans" aria-label="研究方案">
+  <section id="plans"><h2>研究方案推荐</h2>
+    <div class="plans" role="group" aria-label="研究方案">
     <button data-plan="1" aria-pressed="true"><small>★　方案一</small><strong>标准差异发现</strong><span>细胞比例、伪批量差异与轨迹分布</span></button>
     <button data-plan="2" aria-pressed="false"><small>★★　方案二</small><strong>调控机制深挖</strong><span>分支基因、网络保守性与细胞通讯</span></button>
     <button data-plan="3" aria-pressed="false"><small>★★★　方案三</small><strong>临床转化探索</strong><span>性状关联与候选标志物的同队列核对</span></button>
-  </div></section>
-  <section id="summaryCard" hidden><h2 id="analysisTitle">统计结果</h2><div id="story"></div><div id="coverage"></div><div id="source"></div></section>
+    </div>
+    <details id="planOutline"><summary>查看所选方案的全部分析</summary><div id="outlineBody"></div></details>
+    <div id="planPreview" role="tooltip" hidden></div>
+  </section>
+  <section id="summaryCard" hidden><h2 id="analysisTitle">统计结果</h2><div id="story"></div><h3>本次分析覆盖</h3><div id="coverage"></div><div id="source"></div></section>
   </div>
   <div id="workspace" class="workspace-output" hidden>
     <div class="bar">
@@ -76,6 +97,7 @@
         <canvas id="chart" width="2160" height="1300" role="img"></canvas>
         <img id="image" alt="分析图" hidden>
         <div id="caption"></div>
+        <p id="interpretation"></p>
       </article>
 
     </div>

@@ -2,7 +2,7 @@
 
 {
   const root = document.documentElement;
-  const keys = ['tcga','tcgaProvider','bundledTcga','bundledGeo','geoCounts','geoImport','geoTechnology','geoTitle','organism','gdcEligible','geoFiles'];
+  const keys = ['tcga','tcgaProvider','bundledTcga','bundledGeo','bundledStudy','geoCounts','geoImport','geoTechnology','geoTitle','organism','gdcEligible','tcgaFailed','geoFiles'];
   root.classList.add(personalWorkspace?'personal-document':'research-document');
   if (personalWorkspace) {
     // All computation, controls, history, figures and exports belong to this document.
@@ -50,7 +50,11 @@
     frame.title='个性化分析模块';
     frame.hidden=true;
     grid.after(frame);
-    let loadedMatrix=null, ready=false, personal=false;
+    let loadedMatrix=null, ready=false, personal=false, pendingView='';
+    function openPersonal(view){
+      if(ready)frame.contentWindow.openPersonalView(view);
+      else pendingView=view;
+    }
     const sync=()=>{
       if(!ready||!state.matrix||loadedMatrix===state.matrix||$('demo').disabled)return;
       const snapshot={matrix:state.matrix,samples:state.samples,source:state.source,annotation:state.annotation,metadata:state.metadata,exportPrefix:state.exportPrefix,
@@ -77,7 +81,7 @@
           frame.src=url.href;
         }
         sync();
-        if(!state.matrix)message('workspaceNotice',lng('分子对接可直接运行，表达分析请先导入数据。','Docking can run directly. Import data for expression analyses.'));
+        if(!state.matrix)message('workspaceNotice',lng('可直接查询药物互作、运行分子对接或比较基因列表。表达分析需先导入矩阵。','Drug interactions, docking and gene list overlap work directly. Import a matrix for expression analyses.'));
       }else {message('workspaceNotice','');selectView(state.planExport?'gallery':'charts');}
     };
     $('researchMode').onclick=()=>mode(false);
@@ -85,7 +89,12 @@
     $('researchHistory').onclick=()=>{mode(false);goToView('history');};
     window.addEventListener('message',event=>{
       if(event.origin!==location.origin||event.source!==frame.contentWindow)return;
-      if(event.data?.kind==='personal-workspace-ready'){ready=true;sync();}
+      if(event.data?.kind==='personal-workspace-ready'){
+        ready=true;
+        if(frame.contentDocument.documentElement.lang!==root.lang)frame.contentDocument.getElementById('language').click();
+        sync();
+        if(pendingView){openPersonal(pendingView);pendingView='';}
+      }
       if(event.data?.kind==='personal-workspace-idle')sync();
       if(event.data?.kind==='personal-workspace-height'&&Number.isFinite(event.data.height))frame.style.height=Math.max(500,event.data.height)+'px';
     });
@@ -98,11 +107,11 @@
         if(a.hash==='#data')return;
         if(a.hash==='#manuscript'){
           event.preventDefault();event.stopPropagation();mode(true);
-          if(ready)frame.contentWindow.openPersonalView('word');
+          openPersonal('word');
           frame.scrollIntoView({block:'start'});
         }else if(personal){
           event.preventDefault();event.stopPropagation();
-          if(ready)frame.contentWindow.openPersonalView(a.hash==='#design'?'charts':'charts');
+          openPersonal('charts');
           frame.scrollIntoView({block:'start'});
         }
       });

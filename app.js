@@ -439,19 +439,28 @@ function frame(id,title,subtitle,clean=false) {
   ctx.globalAlpha=1;
   ctx.lineWidth=2;
   ctx.lineJoin='round';
+  ctx.lineCap='round';
   ctx.setLineDash([]);
   ctx.textBaseline='alphabetic';
   ctx.fillStyle='#fff';
   ctx.fillRect(0,0,canvas.width,canvas.height);
   ctx.textAlign='center';
   ctx.fillStyle=clean?'#172434':'#142e4c';
-  ctx.font='bold 44px Arial, sans-serif';
-  ctx.fillText(title,canvas.width/2,80,canvas.width-140);
+  const titleSize=Math.max(32,Math.min(43,Math.floor((canvas.width-140)/Math.max(1,String(title).length*.53))));
+  ctx.font='bold '+titleSize+'px Arial, sans-serif';
+  ctx.fillText(title,canvas.width/2,subtitle?78:90,canvas.width-140);
   ctx.fillStyle='#475c71';
-  ctx.font='26px Arial, sans-serif';
+  ctx.font='25px Arial, sans-serif';
   ctx.fillText(subtitle||'',canvas.width/2,127,canvas.width-152);
   ctx.textAlign='left';
   return ctx;
+}
+function scatterTick(value,span) {
+  const step=Math.abs(span/5);
+  if(!step||Math.abs(value)<step*1e-8)return '0';
+  if(step<.0001||Math.abs(value)>=1e5)return value.toExponential(2).replace('-','−');
+  const precision=Math.max(0,Math.ceil(-Math.log10(step))+1);
+  return String(+value.toFixed(precision)).replace('-','−');
 }
 function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ellipses=[]) {
   const square=id==='volcano',clean=state.cleanFigures;
@@ -472,7 +481,7 @@ function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ell
   const xPad=(xMax-xMin||1)*.04,yPad=(yMax-yMin||1)*.05;
   const xp=x=>left+(x-xMin+xPad)/(xMax-xMin+2*xPad)*(right-left);
   const yp=y=>bottom-(y-yMin+yPad)/(yMax-yMin+2*yPad)*(bottom-top);
-  ctx.font='23px Arial';
+  ctx.font='25px Arial';
   for(let i=0;i<=5;i++){
     const x=xMin+(xMax-xMin)*i/5,y=yMin+(yMax-yMin)*i/5;
     ctx.strokeStyle='#e2ebf1';ctx.beginPath();
@@ -483,8 +492,10 @@ function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ell
       ctx.moveTo(xp(x),top);ctx.lineTo(xp(x),bottom);ctx.moveTo(left,yp(y));ctx.lineTo(right,yp(y));
     }
     ctx.stroke();
-    ctx.fillStyle='#40566a';ctx.textAlign='center';ctx.fillText(x.toFixed(1),xp(x),bottom+34);
-    ctx.textAlign='right';ctx.fillText(y.toFixed(1),left-12,yp(y)+8);
+    ctx.fillStyle='#34495c';ctx.textAlign='center';
+    if(xMax!==xMin||!i)ctx.fillText(scatterTick(x,xMax-xMin),xp(x),bottom+38,180);
+    ctx.textAlign='right';
+    if(yMax!==yMin||!i)ctx.fillText(scatterTick(y,yMax-yMin),left-17,yp(y)+8,87);
   }
   ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
   for (const {color,points,line} of ellipses) {
@@ -493,9 +504,22 @@ function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ell
     if(!line){ctx.closePath();ctx.fillStyle=color;ctx.globalAlpha=(style.fill??14)/100;ctx.fill();ctx.globalAlpha=1;}
     ctx.strokeStyle=color;ctx.lineWidth=3;ctx.stroke();
   }
+  if(id==='pca'){
+    ctx.setLineDash([6,8]);
+    ctx.lineWidth=1.6;
+    ctx.strokeStyle='#c1cdd7';
+    ctx.beginPath();
+    ctx.moveTo(xp(0),top);ctx.lineTo(xp(0),bottom);
+    ctx.moveTo(left,yp(0));ctx.lineTo(right,yp(0));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   for(const p of points){
     ctx.globalAlpha=((style.opacity??78)/100)*(p.muted?.45:1);ctx.fillStyle=p.color;
     ctx.beginPath();ctx.arc(xp(p.x),yp(p.y),p.r,0,2*Math.PI);ctx.fill();
+    if(id==='pca'){
+      ctx.strokeStyle='#ffffff';ctx.lineWidth=1.5;ctx.stroke();
+    }
   }
   ctx.globalAlpha=1;
   if(id==='pca'){
@@ -517,7 +541,7 @@ function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ell
   }
   ctx.setLineDash([]);
   const renderedLabels=square?drawPointLabels(ctx,points.filter(p=>p.label),xp,yp,{left,right,top,bottom}):[];
-  ctx.restore();ctx.strokeStyle=clean?'#202020':'#486076';
+  ctx.restore();ctx.lineWidth=2.4;ctx.strokeStyle=clean?'#243546':'#486076';
   if(clean){
     ctx.beginPath();ctx.moveTo(left,top);ctx.lineTo(left,bottom);ctx.lineTo(right,bottom);ctx.stroke();
   }else ctx.strokeRect(left,top,right-left,bottom-top);
@@ -527,7 +551,9 @@ function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ell
   const legendSlot=(right-left)/Math.max(1,legend.length);
   let lx=left;
   for (const [name,color] of legend) {
-    ctx.fillStyle=color;ctx.fillRect(lx,bottom+113,16,16);ctx.fillStyle='#142738';ctx.fillText(name,lx+26,bottom+128,legendSlot-40);
+    ctx.fillStyle=color;
+    ctx.beginPath();ctx.arc(lx+10,bottom+121,9,0,2*Math.PI);ctx.fill();
+    ctx.fillStyle='#142738';ctx.fillText(name,lx+33,bottom+129,legendSlot-48);
     lx+=legendSlot;
   }
   return renderedLabels;

@@ -1,7 +1,59 @@
 'use strict';
 function chinesePageLabel(text){return text.replace(/^Figure /,'图 ')}
+function browserUnit(zh){
+  const {source={}}=study;
+  const units={'two-person library pool':'双人混合文库','tumor sample':'肿瘤样本','Drop-seq sample':'Drop-seq 样本','group pool':'分组混合样本','GSM library':'GSM 文库'};
+  if(source.unit)return (zh&&units[source.unit])||source.unit;
+  if(source.donor)return zh?'供者':'donor';
+  return zh?'样本':'sample';
+}
+function inputSummary(zh){
+  const {source={}}=study;
+  const input=getRows('qc').reduce((n,r)=>n+Number(r.input),0);
+  const before=valid(source.cells)?Number(source.cells):input;
+  const excluded=valid(source.input_cells)?Number(source.input_cells)-before:Number(source.excluded);
+  if(excluded>0)return zh?'输入 '+fmt(before+excluded)+' 个细胞，质控前按样本和作者标签排除 '+fmt(excluded)+' 个，'+fmt(before)+' 个进入质控。':
+    'Of '+fmt(before+excluded)+' input cells, '+fmt(excluded)+' were excluded on the basis of sample or author labels before '+fmt(before)+' entered quality control.';
+  if(!before)return '';
+  return zh?'共 '+fmt(before)+' 个细胞进入质控。':fmt(before)+' cells entered quality control.';
+}
 function sampleUnitsOnly(){
+  if(browserStudy())return browserUnit(false)!=='donor';
   return study.source?.donor_field===null||/independence is unverified/i.test(study.source?.donor_note||'');
+}
+function diversityText(zh){
+  if(plan!==1||!getRows('diversity').length)return {};
+  const choose=(a,b)=>zh?a:b;
+  const rows=getRows('diversity_tests');
+  const parts=[];
+  for(const name of ['Shannon','Richness']){
+    const row=rows.find(r=>r.metric===name);
+    if(!row||!valid(row.difference))continue;
+    const metric=name==='Shannon'?choose('Shannon 指数','Shannon diversity'):choose('检出类型数','population richness');
+    const p=valid(row.padj)?choose('，BH 校正 P ', ', BH-adjusted P ')+pval(row.padj):choose('，仅作描述',', descriptive only');
+    parts.push(choose(metric+'差值为 '+(+row.difference).toFixed(3)+p,metric+' changed by '+(+row.difference).toFixed(3)+p));
+  }
+  const result=parts.length?choose('比较组相对参照组的','Compared with the reference, ')+parts.join(choose('。',' and '))+choose('。','.'):
+    choose('可用重复不足，仅描述样本的多样性与检出类型数。','Available replication supported descriptive summaries of diversity and richness only.');
+  const method=choose('逐样本计算 Shannon 指数（自然对数）和相对丰度大于零的细胞群数。','We calculated sample-level Shannon diversity with natural logarithms and counted populations with nonzero fractions.')+
+    (rows.some(r=>valid(r.padj))?
+      (+study.core.paired_donors?choose('双侧检验仅在完整配对内部交换组别。',' Two-sided permutation tests swapped labels within complete pairs.'):
+        choose('双侧检验在独立样本之间置换组别。',' Two-sided permutation tests shuffled labels across independent samples.'))+
+      choose('排列数不超过 9,999 时穷举，否则进行 9,999 次随机置换并加一修正。对两个指标作 BH 校正。',' We enumerated up to 9,999 arrangements, otherwise using 9,999 random permutations with a plus-one correction. BH correction covered both metrics.'):'');
+  return {method,result};
+}
+function specialResult(zh,key){
+  const first=study.panels[key]?.[0];
+  if(!first)return '';
+  if(key==='network_shift'){
+    const a=Number(first.reference).toFixed(2),b=Number(first.comparison).toFixed(2),diff=Number(first.value).toFixed(2);
+    return zh?'群内标记相关变化幅度最大的是 '+first.label+'。参照组 r = '+a+'，比较组 r = '+b+'，Δr = '+diff+'，仅作描述。':
+      'The largest absolute within-population correlation shift involved '+first.label+' (reference r = '+a+', comparison r = '+b+', Δr = '+diff+'). This contrast is descriptive.';
+  }
+  const agreement=(+first.value).toFixed(1)+'%';
+  const evidence=hit(first)?(zh?'达到':'met'):(zh?'未达到':'did not meet');
+  return zh?first.label+' 的表达差异'+evidence+' BH 校正 P < 0.05，在 '+first.n+' 次有效剔除中，'+agreement+' 与原始表达差异同向。':
+    'The expression contrast for '+first.label+' '+evidence+' the BH-adjusted P < 0.05 criterion. Direction was retained in '+agreement+' of '+first.n+' eligible omissions.';
 }
 function findings(){
   const unitZh=sampleUnitsOnly()?'样本':'供者';
@@ -22,6 +74,7 @@ function findings(){
   const pool=candidates.filter(r=>valid(r.padj));
   const axes=getRows('regulatory_axes');
   if(plan===1){
+    if(getRows('diversity').length)add(diversityText(true).result,diversityText(false).result);
     if(comp.length){
       add('在 '+comp.length+' 类细胞中，'+hits.length+' 类的'+unitZh+'层面比例差异达到 BH 校正 P < 0.05。'+
         (!hits.length?'当前样本量下，组成差异的证据有限。':'建议检查各'+unitZh+'的变化方向。'),
@@ -67,7 +120,7 @@ function findings(){
   if(plan===2&&getRows('advanced_status').some(row=>row.step==='BEAM design'&&row.status==='warning'))
     add('部分分支内两组细胞比例不均，分支相关表达可能受到组别构成的影响。','Uneven group representation within branches may confound branch-associated expression.');
   const enriched=row=>row.network==='all'&&hit(row);
-  const leading=getRows('module_GO').find(enriched)||getRows('module_KEGG').find(enriched);
+  const leading=[...getRows('module_GO'),...getRows('module_KEGG')].filter(enriched).sort((a,b)=>a.padj-b.padj)[0];
   if(leading){
     const members=getRows('hub_genes').filter(x=>x.network==='all'&&x.module===leading.module).slice(0,3).map(x=>x.gene);
     const group=groups.find(row=>row.module===leading.module);
@@ -80,6 +133,11 @@ function findings(){
   if(plan===2&&!beam.length)add('当前轨迹未提供可评估的分支检验。','No branch-dependent expression test was evaluable.');
   if(!zh.length)add('请结合下方运行日志检查所选分析的前置条件。','The requested downstream analysis had no evaluable result.');
   const detail=[...en],cn=[...zh];
+  const top=study.panels?.composition_tests?.[0];
+  if(top){
+    cn.push(top.label+' 在两组之间的平均比例差绝对值最大（比较组减去参照组为 '+(+top.value).toFixed(2)+' 个百分点）。');
+    detail.push('The largest absolute shift in mean fraction involved '+top.label+' ('+(+top.value).toFixed(2)+' percentage points, comparison minus reference).');
+  }
   if(plan!==1){
     cn.push(unitZh+'层面完成 '+tested.length+' / '+audits.length+' 类细胞的差异表达分析。');
     detail.push(unitEn+'-level differential expression was assessed in '+tested.length+' of '+audits.length+' cell populations.');
@@ -187,7 +245,110 @@ function manuscriptFigureName(key,zh){
   };
   return plotNames[key]||names[key]||key.replaceAll('_',' ');
 }
+function browserNarrative(zh){
+  const t=(a,b)=>zh?a:b;
+  const {core:c,config,source={}}=study;
+  const paired=+c.paired_donors>0;
+  const unit=browserUnit(zh);
+  const tested=getRows('composition_tests').filter(r=>valid(r.padj));
+  const lead=study.panels.composition_tests?.[0];
+  const de=getRows('de').filter(r=>valid(r.padj)&&valid(r.difference));
+  const effect=de.filter(hit).sort((a,b)=>a.padj-b.padj);
+  const marker=effect[0];
+  const n=unique(de.map(row=>row.cell_type)).length;
+  const matched=getRows('cellmarker_matches').filter(row=>{
+    const label=row.database_type||row.candidate||row.cell_type;
+    return label&&!['NA','Unresolved'].includes(label);
+  });
+  const title=t(browserPlans[plan],['','Cellular composition and expression','Sample-level marker coexpression','Sensitivity of composition and expression contrasts'][plan]);
+  const design=t('比较 '+c.comparison+' 与 '+c.reference+'，纳入 '+c.samples+' 个样本的 '+fmt(c.cells)+' 个细胞。',
+    'We compared '+c.comparison+' with '+c.reference+' using '+fmt(c.cells)+' cells from '+c.samples+' samples.');
+  const results=[];
+  if(tested.length)results.push(t(tested.length+' 类细胞中，'+tested.filter(hit).length+' 类比例差异达到 BH 校正 P < 0.05。',
+    'Of '+tested.length+' populations with evaluable fraction contrasts, '+tested.filter(hit).length+' met BH-adjusted P < 0.05.'));
+  else results.push(t('重复数或变异不足，未获得可检验的细胞比例差异。','Replication or variation was insufficient to test population fractions.'));
+  if(lead)results.push(t('绝对变化幅度最大的细胞群为 '+lead.label+'，比较组减去参照组的比例差为 '+(+lead.value).toFixed(2)+' 个百分点。',
+    'The largest absolute shift was observed for '+lead.label+' ('+(+lead.value).toFixed(2)+' percentage points, comparison minus reference).'));
+  if(de.length)results.push(t(n+' 类细胞中共 '+fmt(de.length)+' 个基因与细胞群组合可检验，其中 '+fmt(effect.length)+' 项达到各细胞群内 BH 校正 P < 0.05。',
+    'Across '+n+' populations, '+fmt(effect.length)+' of '+fmt(de.length)+' evaluable gene–population contrasts met the within-population BH-adjusted P < 0.05 criterion.'));
+  else results.push(t('没有获得可评估的细胞群内表达对比。','No within-population expression comparison was estimable.'));
+  if(marker)results.push(t(marker.cell_type+' 中的 '+marker.gene+' 表达均值差为 '+(+marker.difference).toFixed(3)+'（BH 校正 P '+pval(marker.padj)+'）。',
+    'The mean difference for '+marker.gene+' in '+marker.cell_type+' was '+(+marker.difference).toFixed(3)+' (BH-adjusted P '+pval(marker.padj)+').'));
+  const methods=[
+    t('按 '+(source.group||'元数据')+' 划分两组，统计单位为'+unit+'。','Groups were defined by '+(source.group||'sample metadata')+'. The unit of analysis was the '+unit+'.'),
+    inputSummary(zh),
+    t('过滤规则排除标为双细胞或多细胞的观测，要求检出基因超过 200 个。','Filtering excluded observations labeled as doublets or multiplets and required more than 200 detected genes per cell.'),
+    c.scale==='counts'&&c.mito_available?t('线粒体转录本比例须低于 15%。','Mitochondrial content had to be below 15%.'):'',
+    t('表达采用 '+expressionUnit()+' 标度。选取变异最大的 '+(c.hvg||'至多 2,000')+' 个特征进行随机化主成分分析，并基于近邻图进行谱嵌入与聚类。',
+      'Expression was analyzed on the '+expressionUnit()+' scale. Randomized principal component analysis of the '+(c.hvg||'up to 2,000')+' most variable features preceded spectral embedding and clustering on a nearest-neighbor graph.')+
+      (c.pcs&&valid(c.seed)?t('使用 '+c.pcs+' 个主成分，随机种子为 '+c.seed+'。',' The analysis used '+c.pcs+' principal components and random seed '+c.seed+'.'):''),
+    t('细胞身份优先采用作者提供的逐细胞标签与标记，其次参考 CellMarker 候选。得到 '+c.clusters+' 个簇。','Author-supplied cell labels and marker sets took precedence over CellMarker candidates. Clustering yielded '+c.clusters+' groups.')+
+      (valid(source.author_cells)?t('质控后的 '+fmt(source.author_cells)+' 个细胞沿用作者标签。',' Author labels were retained for '+fmt(source.author_cells)+' cells after quality control.'):'')+
+      (matched.length?t(unique(matched.map(x=>x.cluster)).length+' 个簇具有参考库候选。',' Reference candidates were available for '+unique(matched.map(x=>x.cluster)).length+' clusters.'):''),
+    source.annotationSource?t('注释或映射依据为 '+source.annotationSource+'。','The annotation or mapping source was '+source.annotationSource+'.'):'',
+    t('按样本计算细胞比例。每个样本中至少有 5 个该类细胞时，才计算其表达均值用于组间比较。','We calculated fractions per sample. Within-population mean expression entered group comparisons only for samples represented by at least five cells of that population.'),
+    paired?t('采用完整配对 t 检验。两组共有 '+c.paired_donors+' 对，按可用配对数检验。','Paired t tests used available complete pairs from '+c.paired_donors+' matched '+unit+'s.'):
+      t('对独立'+unit+'采用 Welch t 检验。','Welch t tests compared independent '+unit+'s.'),
+    t('每组少于两个有效重复或不足两对时跳过检验。对细胞比例和每种细胞群内的基因检验分别进行 BH 校正。',
+      'Testing required at least two observations per group or two complete pairs. Benjamini–Hochberg correction was applied across population fractions and separately across genes within each population.')
+  ];
+  let interpretation=t('细胞相对丰度与同类细胞内的表达反映不同层面的组间差异，需结合各样本的细胞数解读。',
+    'Changes in relative abundance and within-population expression address distinct aspects of the comparison. Sample-specific cell recovery informs their interpretation.');
+  if(plan===1&&getRows('diversity').length){
+    const diversity=diversityText(zh);
+    methods.push(diversity.method);
+    results.push(diversity.result);
+  }
+  if(plan===2){
+    methods.push(t('对各样本汇总全部细胞的基因均值，计算标记基因对的 Pearson 相关。',
+      'We computed Pearson correlations between markers across sample means over all cells.'));
+    if(!paired)methods.push(t('对可检验的相关进行 BH 校正。','We applied BH correction across testable pairs.'));
+    const pairs=getRows('coexpression').filter(r=>valid(r.r)),first=study.panels.browser_correlation?.[0];
+    const evaluable=pairs.filter(r=>valid(r.padj));
+    results.push(first?t(pairs.length+' 对标记基因中，'+first.label+' 的绝对相关系数最大（r = '+(+first.value).toFixed(3)+'）。',
+      'Of '+pairs.length+' marker pairs, '+first.label+' had the largest absolute correlation (r = '+(+first.value).toFixed(3)+').'):
+      t('样本数或表达变异不足，未获得可评估的标记共表达结果。','Sample coverage or expression variation was insufficient for marker correlations.'));
+    if(evaluable.length)results.push(t(evaluable.filter(hit).length+' / '+evaluable.length+' 项相关达到 BH 校正 P < 0.05。',
+      'Of '+evaluable.length+' evaluable correlations, '+evaluable.filter(hit).length+' met BH-adjusted P < 0.05.'));
+    if(study.panels.network_shift){
+      methods.push(t('群内相关分析使用点图中的标记基因，每簇最多 3 个。要求样本中该细胞群至少有 5 个细胞且两组各至少有 4 个合格单位。各群体按组间 Pearson 相关系数差的绝对值保留前 10 对。',
+        'Within populations, we compared Pearson correlations for the displayed markers, up to three per cluster. Each group required at least four units with five or more cells of that population. We retained up to ten pairs per population ranked by absolute correlation change.'));
+      results.push(specialResult(zh,'network_shift'));
+    }else results.push(t('标记覆盖或可用重复不足，未获得可比较的群内相关。','Marker coverage or replication was insufficient for within-population correlation contrasts.'));
+    interpretation=t('样本间的标记共表达可能来自细胞比例差异，需回到相应细胞群复核。','Sample-level coexpression may reflect differences in population abundance and merits reassessment within specific cell types.');
+  }
+  if(plan===3){
+    methods.push(t('依次剔除单个'+unit+'，统计各细胞群比例差方向与完整样本一致的次数占比。',
+      'We omitted each '+unit+' in turn and quantified how often the sign of each population shift agreed with the full contrast.'));
+    const rows=getRows('stability').filter(r=>valid(r.agreement)).sort((a,b)=>a.agreement-b.agreement);
+    const first=rows[0];
+    results.push(first?t(rows.length+' 类细胞中，'+rows.filter(r=>+r.agreement===1).length+' 类在全部有效剔除中保持同向。'+first.cell_type+' 的同向比例最低，为 '+(100*first.agreement).toFixed(1)+'%。',
+      'Direction was unchanged after every eligible omission for '+rows.filter(r=>+r.agreement===1).length+' of '+rows.length+' populations. The lowest agreement was '+(100*first.agreement).toFixed(1)+'% for '+first.cell_type+'.'):
+      t('没有可用于方向稳定性复核的对比。','No evaluable direction-stability contrast was available.'));
+    if(study.panels.expression_stability){
+      methods.push(t('每种细胞群按原始表达检验的 BH 校正 P 由小到大纳入最多 10 个基因，逐一剔除统计单位后复核差异方向。入选基因可包括未达显著性阈值者。',
+        'For each population we selected up to ten genes with the smallest original BH-adjusted P values, including nonsignificant contrasts when applicable. We reassessed expression direction after each single-unit omission.'));
+      results.push(specialResult(zh,'expression_stability'));
+    }else results.push(t('未获得可复核的表达差异剔除结果。','No expression contrast had an evaluable omission analysis.'));
+    interpretation=t('逐一剔除评估单个'+unit+'对变化方向的影响，不能据此判断临床预测价值。',
+      'Single-unit omissions quantify the influence of individual '+unit+'s on direction. Clinical predictive value remains untested.');
+  }
+  const limits=[interpretation,t('本次为样本均值分析，未额外预测双细胞，也未进行批次整合、计数分布拟合或轨迹与调控网络推断。候选标签需结合组织标记复核。',
+    'This sample-mean analysis omitted additional doublet prediction, batch integration, count-model fitting, trajectory reconstruction and regulatory network inference. Candidate labels require tissue-specific review.')];
+  if(sampleUnitsOnly())limits.push(t('样本间的供者独立性尚未确认。','Independence of donors across samples could not be established.'));
+  if(plan===2&&paired)limits.push(t('样本间相关未校正同一供者的重复观测，仅作描述。','Correlations are descriptive because samples from the same donor were not independent.'));
+  const join=list=>list.filter(Boolean).join(zh?'':' ');
+  const article=[[(config.name||'scRNA')+' · '+title],
+    [t('摘要','Abstract'),join([design,results[0],plan===1?results[lead?2:1]:results.at(-1)])],
+    [t('方法','Methods'),join(methods.slice(0,7)),join(methods.slice(7))],
+    [t('结果','Results'),join(results)],
+    [t('解读与局限','Interpretation and limitations'),join(limits)],
+    [t('数据来源','Data sources'),...unique([config.name,source.file,source.reference,
+      ...(source.pubmed_ids||[]).filter(id=>/^\d+$/.test(id)).map(id=>'https://pubmed.ncbi.nlm.nih.gov/'+id+'/')].filter(Boolean))]];
+  return {results,article};
+}
 function article(isZh){
+  if(browserStudy())return browserNarrative(isZh).article;
   if(study.online)return onlineArticle(isZh);
   const {core:c,config,source={}}=study;
   const f=findings();
@@ -212,6 +373,7 @@ function article(isZh){
     t('组成比较在所有细胞群间进行 BH 校正。随机种子为 '+c.seed+'。','Composition tests used BH correction across cell populations. The random seed was '+c.seed+'.')
   ];
   const downstream=[];
+  if(plan===1&&getRows('diversity').length)downstream.push(diversityText(isZh).method);
   const describe=(key,a,b)=>{if(getRows(key).length)downstream.push(t(a,b))};
   describe('trajectory','Monocle 2 以 DDRTree 构建所选细胞群轨迹。','Monocle 2 reconstructed the selected population with DDRTree.');
   describe('beam','BEAM 检验考虑'+unit+'固定效应，按 BH 法校正分支相关基因检验。','BEAM assessed branch-dependent expression with a '+unit+' fixed effect and BH correction.');
@@ -305,72 +467,206 @@ function article(isZh){
   if(focal&&(plan!==2||abstract.length===1))abstract.push(t('在 '+config.focus+' 细胞群中，'+fmt(deHits.length)+' 个基因的伪批量表达差异达到 BH 校正 P < 0.05。','In the '+config.focus+' population, '+fmt(deHits.length)+' genes met the pseudobulk differential expression criterion of BH-adjusted P < 0.05.'));
   if(abstract.length===1)abstract.push((isZh?f.zh:f.en)[0]);
   const summary=join(abstract);
-  const beamFits=getRows('beam').filter(row=>valid(row.padj));
-  const capped=beamFits.filter(row=>Number(row.padj)<=1e-300).length;
-  const figures=study.figures.map((key,i)=>(isZh?'图 '+(i+1)+'　':'Figure '+(i+1)+'. ')+manuscriptFigureName(key,isZh)+
-    (key==='qc'?t('。每个堆叠柱以对应样本的输入细胞数为分母，表示保留及剔除比例。','. Each stacked bar shows retained and excluded fractions relative to the cells submitted for quality control in that sample.'):
-    key==='pca'?t('。质控后全部细胞的前两个主成分，按细胞群着色。','. The first two principal components of all retained cells, colored by population.')+
-      (c.harmonized&&c.harmonized!=='none'?t('图示为 Harmony 校正前的坐标。',' Coordinates precede Harmony correction.'):''):
-    key==='beam'&&capped>=20?t(
-      '。全部 '+fmt(beamFits.length)+' 项有效拟合按 BH 校正 P 排列。图中 '+fmt(capped)+' 个 −log₁₀（BH 校正 P）≥ 300 的值统一以 300 显示并突出标记。极小 P 值可能发生数值下溢，并列点间的顺序无统计含义。虚线标示 BH 校正 P = 0.05。',
-      '. All '+fmt(beamFits.length)+' valid fits are ordered by BH-adjusted P. The '+fmt(capped)+' scores at or above −log₁₀(BH-adjusted P) = 300 are capped and highlighted. Very small P values can underflow, so the order within ties carries no statistical meaning. The dashed line marks BH-adjusted P = 0.05.'):
-    key==='module_traits'?t('。星号表示 BH 校正 P < 0.05。','. Asterisks indicate BH-adjusted P < 0.05.'):
-    key==='marker_expression'&&getRows('lineage_panel').length?t('。按 GEO 作者注释汇总两组细胞。标记依据两组内的表达特异性选取。点面积表示检出率，颜色为各基因均值与峰值之比。','. Both groups were pooled by author-assigned cell type. Markers were selected for consistent enrichment in both conditions. Area indicates detection rate and color indicates mean log-normalized expression relative to the peak for each gene.'):
-    key==='marker_expression'?t('。点面积为检出率，颜色表示各基因均值相对其峰值的比例。','. Area indicates detection rate and color shows mean log-normalized expression scaled to the peak for each gene.'):
-    key==='composition'?t('。每个堆叠柱代表一个样本。','. Each stacked bar represents one sample.'):
-    key==='de'?t('。Higher 与 Lower 分别表示比较组上调与下调，BH 校正 P < 0.05。','. Higher and Lower denote higher and lower expression in the comparison group at BH-adjusted P < 0.05.'):''));
+  const supported=getRows('candidate_evidence').filter(hit);
+  const example=supported.sort((a,b)=>a.padj-b.padj)[0];
+  const conclusion=plan===3&&example?t('在 '+example.cell_type+' 中，'+example.gene+' 兼具候选注释和同队列表达证据，适合在独立样本中进一步复核。',
+    'In '+example.cell_type+', '+example.gene+' combined candidate annotation and within-cohort expression support, warranting reassessment in independent samples.'):
+    plan===2&&getRows('beam').some(hit)?t(config.focus+' 中观察到与分支位置相关的表达变化。需要独立的时间信息判断这些差异是否反映状态转换。',
+      'Branch position coincided with expression changes in '+config.focus+'. Independent timing information would be required to resolve the direction of state transitions.'):
+    focal&&deHits.length?t(config.focus+' 的细胞群内表达存在组间差异，提示应结合细胞比例区分群体组成与细胞状态变化。',
+      'Within-population expression differed in '+config.focus+', supporting joint examination of cell states and population abundance.'):
+    composition.some(hit)?t('观察到部分细胞群的相对丰度变化，可结合样本来源进一步复核。','Some populations differed in abundance, warranting review of sample provenance.'):
+    t('现有样本在所选细胞群中的组间差异证据有限，扩大独立样本覆盖有助于检验其稳定性。',
+      'Evidence for differences in the selected population was limited. Additional independent samples would help assess these contrasts.');
   return [[(config.name||'scRNA')+' · '+t(plans[plan],['','Cell states and composition','Regulatory programs and communication','Candidate markers and trait associations'][plan])],
     [t('摘要','Abstract'),summary],
     [t('方法','Methods'),join(method),join(stats),join(contrasts),...(downstream.length?[join(downstream)]:[])],
     [t('结果','Results'),join((isZh?f.cn:f.detail).slice(0,3)),join((isZh?f.cn:f.detail).slice(3))].filter(Boolean),
-    [t('讨论与局限','Interpretation and limitations'),join([...synthesis,...limits])],
-    [t('图注','Figure Legends'),...figures],
+    [t('讨论与局限','Interpretation and limitations'),join(synthesis),join(limits)].filter(Boolean),
+    [t('结论','Conclusion'),conclusion],
     [t('数据与代码','Data and code'),...(source.source?[String(source.source)]:[]),
       ...(source.doi?['https://doi.org/'+source.doi]:[]),
       ...(source.pubmed_ids||[]).filter(id=>/^\d+$/.test(id)).map(id=>'https://pubmed.ncbi.nlm.nih.gov/'+id+'/'),
       'https://github.com/BOBOgdpu/bioinfo-workbench/tree/pages-v63/sc']];
 }
+function manuscriptGroups(){
+  const groups=[];
+  const remaining=new Set(study.figures);
+  function add(zh,en,keys){
+    const panels=keys.filter(k=>remaining.delete(k));
+    if(panels.length)groups.push({zh,en,panels});
+  }
+  add('细胞质控与降维','Quality control and embedding',['qc','pca','umap','spectral','feature']);
+  add('细胞身份及组成','Cell identity and composition',['marker_expression','composition','composition_tests','diversity','fraction_change']);
+  add(browserStudy()?['','细胞群内表达','细胞群内表达与样本共表达','表达与组成差异的稳健性'][plan]:'细胞群内伪批量表达',
+    browserStudy()?['','Expression by population','Expression and sample-level coexpression','Expression and sensitivity of population fractions'][plan]:'Pseudobulk expression by population',
+    ['de_summary','de','browser_correlation','network_shift','browser_stability','expression_stability','coexpression','stability']);
+  add('细胞状态与轨迹','Cell states and trajectories',['trajectory','trajectory_group','trajectory_time','trajectory_genes','cytotrace']);
+  add('分支表达与共表达模块','Branch-dependent expression and modules',['beam','branch_counts','soft_power_all','module_traits']);
+  add('双向网络保守性','Network preservation in both directions',['soft_power_reference','soft_power_comparison','module_preservation']);
+  add('模块功能富集','Functional enrichment of modules',['module_GO','module_KEGG']);
+  add('调控子活性','Regulon activity',['regulon_network','regulon_heatmap','regulon_umap']);
+  add('通讯与候选基因','Signaling and candidate genes',['cellchat','candidate_evidence','gene_switches','infercnv']);
+  if(remaining.size)add('其他分析','Additional analyses',[...remaining]);
+  const pages=[];
+  for(const g of groups){
+    while(g.panels.length)pages.push({...g,panels:g.panels.splice(0,4)});
+  }
+  for(let i=pages.length-1;i>=0;i--){
+    const current=pages[i];
+    if(current.panels.length!==1||pages.length===1)continue;
+    const j=i>0&&pages[i-1].panels.length<4?i-1:i+1;
+    const next=pages[j];
+    if(!next||next.panels.length>=4)continue;
+    const pair=i<j?[current,next]:[next,current];
+    const joined=pair.flatMap(p=>p.panels);
+    const signaling=joined.includes('cellchat')&&joined.includes('module_GO');
+    pages.splice(Math.min(i,j),2,{zh:signaling?'模块功能富集与细胞通讯':pair.map(p=>p.zh).join('及'),
+      en:signaling?'Module enrichment and signaling':pair.map(p=>p.en).join(' · '),panels:joined});
+  }
+  return pages;
+}
+function panelLegend(key,zh,options){
+  const t=(a,b)=>zh?a:b;
+  const name=manuscriptFigureName(key,zh);
+  const legends={
+    qc:t('各样本的质控留存与剔除比例','Retained and excluded cell fractions by sample'),
+    pca:t('按细胞群着色的前两个主成分','First two principal components colored by population'),
+    marker_expression:t('点面积为检出率，颜色按各基因峰值缩放','Marker detection by area and gene-wise relative mean expression by color'),
+    composition:t('样本内相对组成','Relative composition within samples'),
+    composition_tests:t('组间平均比例差（百分点）及 BH 校正 P','Mean fraction shifts in percentage points with BH-adjusted P'),
+    diversity:t('Shannon 指数与检出类型数，点表示统计单位，横线为均值','Shannon diversity and population richness. Points indicate sampling units and bars indicate means'),
+    network_shift:t('标记对群内 Pearson 相关变化，仅作描述','Descriptive shifts in within-population Pearson correlations'),
+    expression_stability:t('剔除后表达方向同向率，BH 校正 P 来自原始对比','Expression-direction agreement after omissions with BH-adjusted P from the original contrast'),
+    de_summary:t('各细胞群内达到 BH 校正 P < 0.05 的基因数与有效检验数','Genes meeting BH-adjusted P < 0.05 relative to evaluable tests in each population'),
+    de:options.population+t(' 表达差异，横线为 BH 校正 P = 0.05',' expression contrast with the horizontal line at BH-adjusted P = 0.05'),
+    feature:t('单基因表达分布','Single-gene expression map')+' · '+options.gene,
+    branch_counts:t('各模块内 BEAM 校正 P < 0.05 的不同基因数','Distinct BEAM hits per module at BH-adjusted P < 0.05'),
+    beam:t('分支依赖表达，极小 BH 校正 P 的负对数最多显示至 300','Branch-dependent expression with −log₁₀ BH-adjusted P capped at 300'),
+    module_traits:t('模块与性状关联，星号为 BH 校正 P < 0.05','Module associations with traits. Stars denote BH-adjusted P < 0.05'),
+    module_preservation:t('双向模块保守性，Zsummary < 2 提示证据较弱','Module preservation in both directions. Zsummary < 2 indicates weak evidence'),
+    cellchat:t('CellChat 组间得分差，仅作描述','Descriptive CellChat score differences'),
+    candidate_evidence:t('候选基因的伪批量表达差及 BH 校正 P','Pseudobulk contrasts and BH-adjusted P for candidates'),
+    browser_correlation:+study.core.paired_donors?t('样本间 Pearson 相关，仅作描述','Descriptive Pearson correlations across sample means'):t('样本间 Pearson 相关与 BH 校正 P','Pearson correlations across sample means with BH-adjusted P'),
+    browser_stability:t('逐一剔除后的细胞比例差方向一致率','Directional agreement of fraction shifts after single-unit omissions')
+  };
+  return (legends[key]||name)+t('。','. ');
+}
+async function panelImage(key,options){
+  const canvas=document.createElement('canvas');
+  if(key in plotNames){
+    canvas.width=2160;
+    canvas.height=1300;
+    const color=['umap','pca','spectral'].includes(key)?'cell_type':key==='feature'?options.gene:'group';
+    draw(canvas,key,color,options.population);
+  }else{
+    const blob=await Paper.image(await study.zip.file(key+'.png').async('blob'));
+    const image=await createImageBitmap(blob);
+    canvas.width=image.width;
+    canvas.height=image.height;
+    canvas.getContext('2d').drawImage(image,0,0);
+    image.close();
+  }
+  return canvas;
+}
+function combinePanels(panels){
+  const page=document.createElement('canvas');
+  const pad=48,gap=52,heading=60;
+  const stack=panels.length<=2&&panels.every(p=>p.width/p.height>=1.5);
+  const ncol=stack||panels.length===1?1:2;
+  const tile=ncol===1?2160:1270;
+  const rows=[];
+  for(let i=0;i<panels.length;i+=ncol){
+    const cells=panels.slice(i,i+ncol);
+    const width=cells.length===1&&ncol===2?tile*1.6:tile;
+    const heights=cells.map(c=>Math.min(tile*1.1,width*c.height/c.width));
+    rows.push({cells,heights,height:Math.max(...heights)});
+  }
+  page.width=2*pad+tile*ncol+(ncol-1)*gap;
+  page.height=Math.ceil(2*pad+(rows.length-1)*gap+rows.reduce((n,r)=>n+heading+r.height,0));
+  const ctx=page.getContext('2d');
+  ctx.fillStyle='#fff';
+  ctx.fillRect(0,0,page.width,page.height);
+  ctx.imageSmoothingQuality='high';
+  ctx.fillStyle='#1d3046';
+  ctx.font='bold 54px Arial';
+  let y=pad,index=0;
+  for(const row of rows){
+    row.cells.forEach((canvas,j)=>{
+      const h=row.heights[j],w=h*canvas.width/canvas.height;
+      const x=row.cells.length===1?(page.width-w)/2:pad+j*(tile+gap)+(tile-w)/2;
+      ctx.fillText(figurePanelLetter(index++),x+2,y+47);
+      ctx.drawImage(canvas,x,y+heading+(row.height-h)/2,w,h);
+      canvas.width=canvas.height=1;
+    });
+    y+=row.height+heading+gap;
+  }
+  return page;
+}
 async function downloadStudy(kind){
-  const token=study, id=plan, prefix=filename(), output=new JSZip();
+  const token=study,id=plan,prefix=filename(),output=new JSZip();
+  const options={population:el('population').value,gene:active==='feature'?el('colorBy').value:Object.keys(study.markerMap)[0]};
+  const palette=Paper.name;
   const images=[];
+  const controls=['wordZh','wordEn','archive'].map(el);
+  function check(){
+    if(token!==study||id!==plan||palette!==Paper.name)throw Error('数据、方案或配色已切换，请重新下载。');
+  }
+  controls.forEach(button=>button.disabled=true);
   el('status').textContent='正在准备图件与下载文件…';
   try{
-    for(const key of study.figures){
-      if(token!==study||id!==plan)throw Error('分析已切换，请重新下载。');
-      let png,ratio;
-      if(key in plotNames){
-        const canvas=document.createElement('canvas');
-        canvas.width=2160;canvas.height=1300;
-        const color=(key==='umap'||key==='pca')?'cell_type':key==='feature'&&active==='feature'?el('colorBy').value:'group';
-        draw(canvas,key,color,el('population').value);
-        png=canvas.toDataURL('image/png').split(',')[1];
-        ratio=canvas.height/canvas.width;
-        if(kind==='zip')output.file(key+'.png',png,{base64:true});
-      }else{
-        const blob=await Paper.image(await study.zip.file(key+'.png').async('blob'));
-        png=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(blob)});
-        if(kind==='zip')output.file(key+'.png',png,{base64:true});
-        const image=new Image();
-        image.src='data:image/png;base64,'+png;
-        await image.decode();
-        ratio=image.height/image.width;
+    const groups=manuscriptGroups();
+    for(const [i,group] of groups.entries()){
+      const panels=[];
+      for(const key of group.panels){
+        check();
+        const canvas=await panelImage(key,options);
+        if(kind==='zip')output.file(key+'.png',canvas.toDataURL('image/png').split(',')[1],{base64:true});
+        panels.push(canvas);
       }
-      const cx=Math.min(5420000,Math.floor(7400000/ratio));
-      const name=manuscriptFigureName(key,kind==='zh');
-      images.push({png,cx,cy:Math.round(cx*ratio),label:'Figure '+(images.length+1)+' · '+name});
+      check();
+      const page=combinePanels(panels);
+      const label='Figure '+(i+1);
+      const legend=zh=>({title:zh?group.zh:group.en,caption:group.panels.map((key,j)=>
+        '('+figurePanelLetter(j)+') '+panelLegend(key,zh,options)).join('').trim()});
+      const plate={zh:legend(true),en:legend(false)};
+      if(kind==='zip'){
+        const folder=output.folder('Figures');
+        folder.file(label+'.png',page.toDataURL('image/png').split(',')[1],{base64:true});
+        folder.file(label+'.txt',[plate.zh.title,plate.zh.caption,plate.en.title,plate.en.caption].join('\n'));
+      }else{
+        const raster=wordRaster(page,label);
+        const ratio=raster.height/raster.width;
+        const cx=Math.min(6640000,Math.floor(Math.max(3200000,plateHeight(plate)-250000)/ratio));
+        images.push({png:raster.toDataURL('image/png').split(',')[1],cx,cy:Math.round(cx*ratio),label,plate});
+        raster.width=raster.height=1;
+      }
+      page.width=page.height=1;
+      await new Promise(resolve=>setTimeout(resolve,0));
     }
-    if(token!==study||id!==plan)throw Error('分析已切换，请重新下载。');
+    check();
+    let file;
     if(kind==='zip'){
-      for(const [name,file] of Object.entries(token.zip.files)){
-        if(!/^[\w-]+\.(tsv|png|pdf|json|graphml)$/.test(name))continue;
-        if(name.endsWith('.png'))continue;
-        output.file(name,file.async('uint8array'));
+      for(const [name,item] of Object.entries(token.zip.files)){
+        if(!/^[\w-]+\.(tsv|pdf|json|graphml)$/.test(name))continue;
+        output.file(name,item.async('uint8array'));
+      }
+      if(browserStudy()){
+        for(const [name,rows] of Object.entries(token.data)){
+          if(Array.isArray(rows)&&rows.length&&/^[\w-]+$/.test(name))output.file(name+'.tsv',toTSV(rows));
+        }
+        output.file('core.json',JSON.stringify(token.core));
+        output.file('marker_map.json',JSON.stringify(token.markerMap));
+        output.file('source.json',JSON.stringify(token.source));
       }
       output.file('config.json',JSON.stringify({...token.config,plan:id,reference:token.core.reference,test:token.core.comparison},null,2));
-      saveFile(await output.generateAsync({type:'blob',compression:'DEFLATE'}),prefix+'.zip');
-    }else saveFile(await wordFile(article(kind==='zh'),images,kind==='zh'),prefix+'_'+kind+'.docx');
+      file=await output.generateAsync({type:'blob',compression:'DEFLATE'});
+    }else file=await wordFile(article(kind==='zh'),images,kind==='zh');
+    check();
+    saveFile(file,kind==='zip'?prefix+'.zip':prefix+'_'+kind+'.docx');
     el('status').textContent='';
-  }catch(error){el('status').textContent=error.message}
+  }catch(error){if(token===study)el('status').textContent=error.message}
+  finally{controls.forEach(button=>button.disabled=false)}
 }
 el('archive').onclick=()=>downloadStudy('zip');
 el('wordZh').onclick=()=>downloadStudy('zh');

@@ -1,0 +1,546 @@
+"""Resolve public GEO matrix files, retaining the original cell/sample join keys."""
+import csv
+import gzip
+import io
+import json
+import re
+import tarfile
+from collections import Counter, defaultdict
+from itertools import chain
+from urllib.parse import unquote
+import numpy as np
+from scipy import sparse
+
+GROUPS = ('condition', 'disease state', 'disease status', 'disease', 'treatment group',
+          'treatment', 'group', 'phenotype', 'diagnosis', 'genotype', 'stimulus',
+          'response', 'status', 'tissue type', 'sample type', 'tissue', 'source')
+DONORS = ('donor id', 'donor', 'patient id', 'patient', 'subject id', 'subject',
+          'individual id', 'individual', 'mouse id', 'mouse', 'islet unos id', 'animal id')
+LABELS = ('cell type', 'celltype', 'cell annotation', 'cell label', 'celltype annotation',
+          'cell subtype', 'cell types', 'author cell type', 'assigned cluster')
+IDENTIFIERS = ('cell barcode', 'barcode', 'cell id', 'cell', 'cells', 'cellid', 'sample', '')
+TABLE = r'\.(?:txt|csv|tsv|tab|dat|xls)(?:\.gz)?$'
+
+
+def key(value):
+    return re.sub(r'[\s_.-]+', ' ', value.lower().strip()).strip()
+
+
+def clean(value):
+    return value.strip().strip('"').strip("'").strip()
+
+
+def stream(content):
+    raw = io.BytesIO(content)
+    return gzip.GzipFile(fileobj=raw) if content[:2] == b'\x1f\x8b' else raw
+
+
+def lines(content):
+    with io.TextIOWrapper(stream(content), encoding='utf-8-sig', errors='replace') as f:
+        for line in f:
+            if line.strip() and not line.startswith(('#', '!')):
+                yield line.rstrip('\r\n')
+
+
+def delimiter(text):
+    return '\t' if '\t' in text else ',' if ',' in text else ' '
+
+
+def metadata(content, source):
+    rows = []
+    with io.TextIOWrapper(stream(content), encoding='utf-8-sig', errors='replace') as f:
+        for line in f:
+            name = line.partition('\t')[0]
+            if name.startswith('!series_matrix_table_begin'):
+                break
+            if name in ('!Series_pubmed_id', '!Series_title', '!Series_summary'):
+                attr = {'!Series_pubmed_id':'pmid','!Series_title':'title','!Series_summary':'summary'}[name]
+                source.setdefault(attr, clean(line.partition('\t')[2])[:1200])
+            if not name.startswith('!Sample_'):
+                continue
+            field = {'!Sample_title':'title','!Sample_geo_accession':'gsm','!Sample_source_name_ch1':'source',
+                     '!Sample_organism_ch1':'organism','!Sample_characteristics_ch1':'attr'}.get(name)
+            if not field:
+                continue
+            vals = next(csv.reader([line], delimiter='\t'))[1:]
+            if not rows:
+                rows = [{} for _ in vals]
+            for row, value in zip(rows, vals):
+                if field == 'attr':
+                    k, sep, v = value.partition(':')
+                    if sep:
+                        row[key(k)] = v.strip()
+                else:
+                    row[field] = clean(value)
+    return rows
+
+
+def annotation(content):
+    it = lines(content)
+    first = next(it)
+    sep = delimiter(first)
+    names = [key(v) for v in next(csv.reader([first], delimiter=sep))]
+    identity = next((k for k in IDENTIFIERS if k in names), names[0])
+    result = {}
+    for fields in csv.reader(it, delimiter=sep):
+        row = dict(zip(names, map(clean, fields)))
+        cell = row.get(identity, '')
+        if cell in result:
+            raise ValueError('作者注释表中存在重复条码。需要分文库匹配。')
+        result[cell] = row
+    return result
+
+
+def author_markers(content):
+    rows = lines(content)
+    header = next(rows, '')
+    sep = delimiter(header)
+    fields = [key(v) for v in next(csv.reader([header], delimiter=sep))]
+    label = next((name for name in LABELS if name in fields), None)
+    gene = next((name for name in ('gene', 'genes', 'gene symbol', 'symbol', 'marker', 'markers', 'marker genes') if name in fields), None)
+    if not label or not gene:
+        return {}
+    markers = defaultdict(dict)
+    for row in csv.reader(rows, delimiter=sep):
+        record = dict(zip(fields, map(clean, row)))
+        cell_type = record.get(label)
+        if not cell_type:
+            continue
+        for symbol in re.split(r'[,;|\s]+', record.get(gene, '')):
+            if symbol and symbol.lower() not in ('na', 'nan', 'none'):
+                markers[cell_type][symbol] = None
+    return {name: list(symbols) for name, symbols in markers.items()}
+
+
+def cells_as_rows(header, rows, sep, start, identifier):
+    genes = header[start:]
+    fields = [key(v) for v in header[:start]]
+    cells, attrs, blocks, chunk = [], [], [], []
+    for line in rows:
+        parts = line.split(sep, start)
+        if len(parts) != start+1:
+            raise ValueError('横向表达矩阵分隔符或列数不一致。')
+        cell = clean(parts[identifier])
+        values = np.fromstring(parts[start].replace('"', ''), dtype=np.float32, sep=sep)
+        if not cell or len(values) != len(genes) or not np.isfinite(values).all():
+            raise ValueError('细胞标识为空，或基因表达值不完整。')
+        cells.append(cell)
+        attrs.append({name: clean(value) for name, value in zip(fields, parts) if name})
+        chunk.append(values)
+        if len(chunk) == 128:
+            blocks.append(sparse.csr_matrix(np.stack(chunk)))
+            chunk = []
+    if chunk:
+        blocks.append(sparse.csr_matrix(np.stack(chunk)))
+    return sparse.vstack(blocks, format='csr'), genes, cells, attrs
+
+
+def text_matrix(content):
+    it = lines(content)
+    head = next(it)
+    sep = delimiter(head)
+    header = [clean(s) for s in next(csv.reader([head], delimiter=sep, skipinitialspace=True))]
+    first = next(it)
+    fields = first.split(sep)
+    start = 1
+    symbol = 0
+    if len(fields) == len(header)+1:
+        header.insert(0, '')
+    # A cell-by-gene file typically starts with barcode and sample covariates.
+    # A lone "Cell" in the corner can also label the columns of a gene-by-cell table.
+    names = [key(v) for v in header[:20]]
+    identity = next((i for i, name in enumerate(names) if name in ('barcode', 'cell barcode', 'cellid', 'cell id')), None)
+    if identity is not None:
+        start = identity+1
+        while start < len(names) and names[start] in (*LABELS, *DONORS, *GROUPS, 'sample', 'cluster', 'replicate', 'experiment'):
+            start += 1
+        if identity == 1 and not names[0] and clean(fields[0]) and not clean(fields[0]).isdigit():
+            identity = 0
+        return cells_as_rows(header, chain([first], it), sep, start, identity)
+    while start < len(header) and key(header[start]) in ('gene id','gene name','symbol','gene symbol','gene type','length','description','ensembl id','entrez id'):
+        if key(header[start]) in ('symbol','gene name','gene symbol'):
+            symbol = start
+        start += 1
+    cells = header[start:]
+    attrs = [{} for _ in cells]
+    genes, blocks, chunk = [], [], []
+    for line in chain([first],it):
+        parts = line.split(sep, start)
+        if len(parts) != start+1:
+            raise ValueError('表达矩阵分隔符或列数不一致。')
+        gene = clean(parts[symbol])
+        if not genes and (not gene or re.search(r'processed by |^lymph node$|classified |non-cancer cell type|^sample$|^cell.type$|^condition$|^donor$|^group$', gene, re.I)):
+            name = key(gene or 'sample')
+            for attr, item in zip(attrs, parts[start].split(sep)):
+                attr[name] = clean(item)
+            continue
+        if not gene:
+            continue
+        match = re.match(r'^chr[^_]+_(.+)_ENSG', gene)
+        if match:
+            gene = match[1]
+        genes.append(re.sub(r'^(ENS\w*G\d+)\.\d+$',r'\1',gene))
+        values = np.fromstring(parts[start].replace('"',''), dtype=np.float32, sep=sep)
+        if len(values) != len(cells) or not np.isfinite(values).all():
+            raise ValueError('矩阵中包含缺失值或非数值列，请核对 GEO 提供的表达文件。')
+        chunk.append(values)
+        if len(chunk) == 128:
+            blocks.append(sparse.csr_matrix(np.stack(chunk)))
+            chunk = []
+    if chunk:
+        blocks.append(sparse.csr_matrix(np.stack(chunk)))
+    if not blocks:
+        raise ValueError('表达矩阵为空。')
+    return sparse.vstack(blocks, format='csc').T, genes, cells, attrs
+
+
+def read_mtx(raw, features, barcodes):
+    tags = [s.split('\t') for s in lines(features)]
+    genes = [r[min(1,len(r)-1)] for r in tags]
+    cells = [s.split('\t')[0] for s in lines(barcodes)]
+    with stream(raw) as f:
+        header = f.readline()
+        if b'coordinate' not in header:
+            raise ValueError('仅支持坐标型 Matrix Market。')
+        dims = next(row for row in f if not row.startswith(b'%'))
+        m,n,nnz = map(int,dims.split())
+        if (m,n) != (len(genes),len(cells)):
+            raise ValueError('10x 特征、条码和矩阵维度不一致。')
+        coords = np.empty((nnz,3), np.float32)
+        pos = 0
+        while True:
+            block = f.read(2**20)
+            if not block:
+                break
+            block += f.readline()
+            values = np.fromstring(block,sep=' ',dtype=np.float32).reshape(-1,3)
+            coords[pos:pos+len(values)] = values
+            pos += len(values)
+        if pos != nnz:
+            raise ValueError('10x 条目不完整。')
+    matrix = sparse.csr_matrix((coords[:,2], (coords[:,1].astype(int)-1,coords[:,0].astype(int)-1)),shape=(n,m))
+    keep = [i for i,r in enumerate(tags) if len(r)<3 or r[2]=='Gene Expression']
+    return matrix[:,keep], [genes[i] for i in keep], cells, [{} for _ in cells]
+
+
+def read_h5(raw):
+    import h5py
+    def strings(values):
+        return [v.decode() if isinstance(v, bytes) else str(v) for v in values]
+    def values(field):
+        if isinstance(field, h5py.Dataset) and field.ndim == 1:
+            return strings(field[:])
+        if isinstance(field, h5py.Group) and 'categories' in field and 'codes' in field:
+            levels = strings(field['categories'][:])
+            return [levels[i] if i>=0 else '' for i in field['codes'][:]]
+        return []
+
+    with h5py.File(io.BytesIO(raw),'r') as f:
+        if 'obs' in f and 'var' in f and ('X' in f or 'layers/counts' in f):
+            x = f['layers/counts'] if 'layers/counts' in f else f['X']
+            if isinstance(x,h5py.Dataset):
+                parts = (sparse.csr_matrix(x[i:i+256], dtype='f') for i in range(0,x.shape[0],256))
+                matrix = sparse.vstack(list(parts),format='csr')
+            else:
+                kind = x.attrs.get('encoding-type', x.attrs.get('h5sparse_format'))
+                if isinstance(kind,bytes):
+                    kind = kind.decode()
+                if kind not in ('csc','csr','csc_matrix','csr_matrix'):
+                    raise ValueError('H5AD 中的稀疏矩阵格式缺失或不受支持。')
+                form = sparse.csc_matrix if kind.startswith('csc') else sparse.csr_matrix
+                shape = x.attrs.get('shape',x.attrs.get('h5sparse_shape'))
+                matrix = form((x['data'][:].astype('f',copy=False),x['indices'][:],x['indptr'][:]),shape=shape).tocsr()
+            obs,var = f['obs'],f['var']
+            cells = values(obs[obs.attrs.get('_index','_index')])
+            genes = values(var[var.attrs.get('_index','_index')])
+            symbols = next((name for name in var if key(name) in ('gene symbol','symbol','gene symbols','gene name','feature name')),None)
+            if symbols:
+                names = values(var[symbols])
+                if len(names)==len(genes):
+                    genes = [name if name and name.lower() not in ('nan','na','none') else ident for name,ident in zip(names,genes)]
+            if matrix.shape != (len(cells),len(genes)):
+                raise ValueError('H5AD 条码、基因与矩阵维度不一致。')
+            attrs = [{} for _ in cells]
+            for name,field in obs.items():
+                if name==obs.attrs.get('_index','_index'):
+                    continue
+                for a,v in zip(attrs, values(field)):
+                    a[key(name)] = v
+            return matrix,genes,cells,attrs
+        groups = [v for v in f.values() if isinstance(v,h5py.Group) and {'data','indices','indptr','shape','barcodes'}<=set(v)]
+        if len(groups)!=1:
+            raise ValueError('需要单物种 10x H5 或含细胞元数据的 H5AD 矩阵。')
+        group = groups[0]
+        matrix = sparse.csc_matrix((group['data'][:].astype('f'),group['indices'][:],group['indptr'][:]),shape=group['shape'][:]).T
+        cells = strings(group['barcodes'][:])
+        tags = group.get('features')
+        genes = strings(tags['name'][:] if tags else group['gene_names'][:])
+        if matrix.shape != (len(cells),len(genes)):
+            raise ValueError('10x H5 条码、基因与矩阵维度不一致。')
+        if tags and 'feature_type' in tags:
+            selected = [k for k,v in enumerate(strings(tags['feature_type'][:])) if v=='Gene Expression']
+            matrix,genes = matrix[:,selected], [genes[i] for i in selected]
+        return matrix,genes,cells,[{} for _ in cells]
+
+
+def bind_samples(sheet,cells,attrs,annotations,filename):
+    index = {}
+    for row in sheet:
+        ids = [row['title'],row['gsm'],row.get('individuals','')]
+        if 'plate id' in row and 'well' in row:
+            ids.append(row['plate id']+'.'+row['well'])
+        if match:=re.search(r'\bsample (\d+)$',row['title'],re.I):
+            ids.append('Sample_'+match[1])
+        for identity in set(ids):
+            if identity:
+                index[identity] = row if identity not in index else {}
+    gsm = re.search('GSM[0-9]+', filename)
+    for cell,attr in zip(cells,attrs):
+        extra = annotations.get(cell,{})
+        lookup = [cell,cell.split('__')[0],extra.get('geo sample'),extra.get('sample'),attr.get('sample'),attr.get('gsm')]
+        if gsm:
+            lookup.append(gsm[0])
+        if match:=re.search(r'_((?:Ct|AD)\d+)_((?:Ct|AD)\d+)$',cell,re.I):
+            lookup.append('-'.join(match.groups()))
+        base = next((index[x] for x in lookup if index.get(x)),{})
+        row = {**base,**extra,**attr}
+        if '__' in cell and re.match(r'^RHC\d+__',cell):
+            row['author'] = cell.split('__')[1]
+        if 'non cancer cell type' in attr:
+            row['author'] = 'Malignant' if attr.get('classified as cancer cell')=='1' else attr['non cancer cell type']
+            if match:=re.match(r'^HN(?:SCC)?_?(\d+)',cell):
+                row['patient id'] = 'HN'+match[1]
+        if re.match(r'^BC\d+(?:LN)?_',cell) and (match:=re.fullmatch(r'(BC\d+)(?:LN|_Re)?',row.get('patient id',''))):
+            row['patient id'] = match[1]
+            row['baseline'] = not re.search(r'_(?:Pooled|Tumor)$',cell,re.I)
+        if 'patient id (pre=baseline; post=on treatment)' in row:
+            row['baseline'] = row['title'].lower().startswith('pre_')
+        attr.update(row)
+
+
+def combine(items, counts=False):
+    if len(items)==1:
+        return items[0]
+    shared = set(items[0][1]).intersection(*(set(it[1]) for it in items[1:]))
+    if len(shared)<200:
+        raise ValueError('文库间可匹配的共同基因不足 200。')
+    matrices,cells,attrs = [],[],[]
+    genes = sorted(shared)
+    for x,g,c,a in items:
+        if len(g)!=len(set(g)):
+            if not counts:
+                raise ValueError('已归一化矩阵无法按重复符号直接求和，请核对基因标识。')
+            # Sum count columns for duplicate symbols within each library.
+            index = {v:k for k,v in enumerate(genes)}
+            rows, cols = zip(*((i,index[v]) for i,v in enumerate(g) if v in index))
+            collapse = sparse.csr_matrix((np.ones(len(rows), dtype=np.float32), (rows, cols)), shape=(len(g),len(genes)))
+            matrices.append(x @ collapse)
+        else:
+            indices = {v:k for k,v in enumerate(g)}
+            matrices.append(x[:,[indices[k] for k in genes]])
+        cells.extend(c)
+        attrs.extend(a)
+    return sparse.vstack(matrices,format='csr'), genes, cells, attrs
+
+
+def select_groups(attrs, source):
+    tally = defaultdict(Counter)
+    for row in attrs:
+        for k,v in row.items():
+            if k and v and k not in ('author','gsm','title','cell barcode','cell','barcode','organism'):
+                tally[k][v] += 1
+    group = key(source.get('group',''))
+    if group and 'groups' in source:
+        return group,source['groups'],None
+    potential = {k:dict(tally[k]) for k in dict.fromkeys([*GROUPS,*tally]) if 2<=len(tally[k])<=40}
+    for field in GROUPS:
+        if len(tally[field])==2 and sum(tally[field].values())==len(attrs):
+            def priority(s):
+                return not re.search(r'control|normal|healthy|^wt$|untreated|vehicle|baseline|^ctrl$',s,re.I),s
+            return field,sorted(tally[field],key=priority),None
+    if not potential:
+        raise ValueError('无法从 GEO 的细胞标识和样本表确认两组。请在自定义任务中补充条码、样本和分组。')
+    return None,None,potential
+
+
+def choose_matrix(files):
+    matrices = [n for n in files if re.search(r'\.(mtx|h5|h5ad|hdf5)(\.gz)?$',n,re.I) and not re.search('antibody|atac|peaks|molecule_info',n,re.I)]
+    if matrices:
+        return matrices
+    names = [n for n in files if re.search(TABLE,n,re.I) and not re.search(r'metadata|cluster|annotat|\.anno\.|covariate|barcode|feature|genes\.|sample[_\.]|marker|bulk|readme|_DEG|_DE\.',n,re.I)]
+    if names:
+        dem = [n for n in names if '.dem.' in n]
+        if dem:
+            return dem
+        counts = [n for n in names if re.search('count|umi',n,re.I) and not re.search('norm|bulk',n,re.I)]
+        if counts:
+            return counts
+        if len(names)==1 or all(re.search('GSM[0-9]+',n) for n in names):
+            return names
+        return [max(names,key=lambda n:len(re.findall(r'matrix|all|tpm|rpkm|fpkm|expression',n.lower())))]
+    return [n for n in files if re.search(r'\.(?:tar(?:\.gz)?|tgz)$',n,re.I)]
+
+
+async def retrieve(accession,source,get,ask,progress):
+    root = 'https://ftp.ncbi.nlm.nih.gov/geo/series/'+accession[:-3]+'nnn/'+accession+'/'
+    async def files(directory):
+        listing = (await get(root+directory+'/')).decode('utf8','replace')
+        return [unquote(n) for n in re.findall(r'href="(GSE[^"/]+)"',listing) if '/' not in unquote(n)]
+    progress('核对 GEO 样本表、物种和矩阵')
+    sheet = []
+    for name in await files('matrix'):
+        if name.endswith('_series_matrix.txt.gz'):
+            sheet.extend(metadata(await get(root+'matrix/'+name),source))
+    for column,allowed in source.get('include',{}).items():
+        sheet = [row for row in sheet if row.get(key(column)) in allowed]
+    if not sheet:
+        raise ValueError('GEO 暂无可解析的样本记录。')
+    species = set(row.get('organism') for row in sheet)
+    if len(species)!=1:
+        raise ValueError('多物种数据需要先选择目标物种。')
+    source['species'] = {'Homo sapiens':'Human','Mus musculus':'Mouse'}.get(next(iter(species)),next(iter(species)))
+    if not source.get('file') and not re.search(r'single[\s_-]*(?:cell|nucle)|s[cn]rna|drop[\s-]*seq|10[xX]|smart[\s-]*seq|chromium',str([source.get('title'),source.pop('summary',''),sheet[0]]),re.I):
+        raise ValueError('元数据未确认是单细胞文库。请核对编号，常规组织测序请用 Bulk 入口。')
+    source.pop('summary',None)
+    listing = await files('suppl')
+    chosen = source.get('files') or ([source['file']] if source.get('file') else choose_matrix(listing))
+    if not chosen:
+        raise ValueError('未找到公开的表达矩阵。RDS 需要 R 计算服务，原始测序文件需先定量。')
+    items = []
+    used = []
+    async def fetch(name):
+        used.append(name)
+        return await get(root+'suppl/'+name)
+    async def add_markers(files, read):
+        if source.get('markers'):
+            return
+        candidates = [n for n in files if re.search(TABLE,n,re.I) and re.search('marker',n,re.I)]
+        for name in candidates:
+            markers = author_markers(await read(name))
+            if markers:
+                source['markers'] = markers
+                source['marker_source'] = name
+                break
+
+    sample_ids = {row['gsm'] for row in sheet}
+    async def parse(names,read,available):
+        await add_markers(available, read)
+        for name in names:
+            gsm = re.search(r'GSM\d+', name)
+            if gsm and gsm[0] not in sample_ids:
+                continue
+            progress('读取 '+name)
+            raw = await read(name)
+            if re.search(r'\.(?:tar(?:\.gz)?|tgz)$',name,re.I):
+                with tarfile.open(fileobj=io.BytesIO(raw),mode='r:*') as archive:
+                    members = [r.name for r in archive if r.isfile()]
+                    async def member(k):
+                        return archive.extractfile(k).read()
+                    nested = choose_matrix(members)
+                    if not nested:
+                        raise ValueError('归档中未识别可直接读取的矩阵。')
+                    await parse(nested,member,members)
+                continue
+            if re.search(r'\.mtx(\.gz)?$',name,re.I):
+                prefix = re.sub(r'(matrix)?\.mtx(\.gz)?$','',name,flags=re.I)
+                def partner(pattern):
+                    matches = [f for f in available if f.startswith(prefix) and re.search(pattern,f,re.I)]
+                    if len(matches)!=1:
+                        raise ValueError('缺少与 '+name+' 匹配的基因或条码表。')
+                    return matches[0]
+                item = read_mtx(raw,await read(partner(r'(genes|features)\.tsv')),await read(partner(r'barcodes\.tsv')))
+            elif re.search(r'\.(?:h5(?:ad)?|hdf5)(\.gz)?$',name,re.I):
+                if 'ensure_h5' in globals():
+                    await ensure_h5()
+                item = read_h5(gzip.decompress(raw) if name.endswith('.gz') else raw)
+            else:
+                item = text_matrix(raw)
+            del raw
+            matrix,genes,cells,attrs = item
+            del item
+            if len(set(cells))!=len(cells):
+                raise ValueError('同一矩阵含重复的细胞名，无法唯一对应注释。')
+            # Unfiltered droplet matrices include the entire barcode whitelist.
+            # Empty columns are not cells and have no expression to annotate.
+            if re.search(r'\.(?:mtx|h5|hdf5)(?:\.gz)?$', name, re.I):
+                matrix.eliminate_zeros()
+                nonempty = np.flatnonzero(np.diff(matrix.indptr))
+                if len(nonempty) != len(cells):
+                    source['empty_barcodes'] = source.get('empty_barcodes',0)+len(cells)-len(nonempty)
+                    cells = [cells[i] for i in nonempty]
+                    attrs = [attrs[i] for i in nonempty]
+                    matrix = matrix[nonempty]
+            side = source.get('metadata')
+            if isinstance(side,dict):
+                side = side.get(name)
+            if not side and '.dem.' in name:
+                suffix = re.sub(r'^GSM\d+_', '', name.replace('.dem.', '.anno.'))
+                side = next((n for n in available if re.sub(r'^GSM\d+_', '', n)==suffix),None)
+            if not side:
+                options = [n for n in available if re.search(TABLE,n,re.I) and re.search(r'metadata|cell.?annot|covariate|barcode.*type|cell.*type|sample.*info',n,re.I)]
+                if len(options)==1:
+                    side = options[0]
+            annotations = annotation(await (read(side) if side in available else fetch(side))) if side else {}
+            bind_samples(sheet,cells,attrs,annotations,name)
+            if len(names)>1:
+                stem = re.sub(r'\.(?:txt|csv|tsv|tab|mtx|h5|h5ad|hdf5)(?:\.gz)?$', '', name, flags=re.I)
+                cells = [stem+':'+c for c in cells]
+            items.append((matrix,genes,cells,attrs))
+    await parse(chosen,fetch,listing)
+    if not items:
+        raise ValueError('没有可与所选样本唯一匹配的表达文件。')
+    if len(items)>1:
+        source['collapsed_features'] = sum(len(g)-len(set(g)) for _,g,_,_ in items)
+    counts = source.get('scale')=='counts' or ('scale' not in source and all(np.all(x.data==np.floor(x.data)) for x,_,_,_ in items))
+    matrix,genes,cells,attrs = combine(items,counts)
+    items.clear()
+    source['file'] = ', '.join(dict.fromkeys(used))
+    source.setdefault('reference','PMID '+source['pmid'] if source.get('pmid') else accession)
+    source.setdefault('tissue',sheet[0].get('tissue') or sheet[0].get('source',''))
+    field,groups,choices = select_groups(attrs,source)
+    if choices:
+        field,groups = await ask('groups',choices)
+    source.update(group=field,groups=groups)
+    donor = key(source.get('donor','')) or next((k for k in DONORS if any(a.get(k) for a in attrs)),'')
+    label = key(source.get('label','')) or next((k for k in LABELS if k!=field and any(a.get(k) for a in attrs)),'')
+    source.update(donor=donor,label=label)
+    repeated = Counter(a.get('gsm') for a in attrs if a.get('gsm'))
+    if not donor:
+        source['unit'] = 'GSM library' if any(n>1 for n in repeated.values()) else 'group pool'
+    if 'unit' in source:
+        source['donor_note'] = source['unit']
+    obs = []
+    for cell,a in zip(cells,attrs):
+        group = a.get(field)
+        subject = a.get(donor) if donor else (a.get('gsm') if repeated.get(a.get('gsm'),0)>1 else group)
+        if not subject or group not in groups or not a.get('baseline',True) or ('index3' in a and a.get('type')!='SC'):
+            continue
+        author = a.get('author') or a.get(label,'')
+        if author.lower() in ('0','na','none','unknown','unassigned','unclassified','unid','?'):
+            author = ''
+        obs.append(dict(cell=cell,group=group,donor=subject,sample=subject+' / '+group,author=author,
+                        column=len(obs),gsm=a.get('gsm','')))
+    if {r['group'] for r in obs}!=set(groups):
+        raise ValueError('表达列与两组样本标识无法唯一对应，请检查公开的条码和分组文件。')
+    if len(obs)<12:
+        raise ValueError('唯一匹配的细胞不足 12 个，无法稳定聚类。')
+    if 'scale' not in source:
+        if re.search('log|\\.h5ad',source['file'],re.I):
+            source['scale'] = 'log' if re.search('log',source['file'],re.I) else None
+        elif re.search('norm|tpm|rpkm|fpkm|cpm',source['file'],re.I):
+            source['scale'] = 'normalized'
+        if not source.get('scale'):
+            raw = matrix.data
+            source['scale'] = 'counts' if np.all(raw==np.floor(raw)) else await ask('scale',{})
+    ids = [i for i,g in enumerate(genes) if re.fullmatch(r'ENS\w*G\d+|\d+',g)]
+    if ids and len(ids)>0.25*len(genes):
+        progress('核对基因符号与原始 ID')
+        mapping = await ask('symbols',dict(ids=[genes[i] for i in ids],species=source['species']))
+        for i in ids:
+            genes[i] = mapping.get(genes[i]) or genes[i]
+        source['mapped'] = len(mapping)
+    positions = {cell:i for i,cell in enumerate(cells)}
+    use = [positions[r['cell']] for r in obs]
+    source['input_cells'] = len(cells)
+    source['excluded'] = len(cells)-len(obs)
+    return (matrix if len(use)==len(cells) else matrix[use]),genes,obs

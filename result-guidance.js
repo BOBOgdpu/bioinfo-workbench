@@ -82,9 +82,11 @@ function explainResult(key){
   }
   if(key==='coloc'&&exportRows){
     const h4=exportRows[5][2],h3=exportRows[4][2];
+    const best=exportRows.slice(1).reduce((a,b)=>a[2]>=b[2]?a:b);
+    const interpretation=['两种性状均无关联','仅性状 1 有关联','仅性状 2 有关联','两种性状由不同变异解释','两种性状共享变异'][Number(best[0][1])];
     return lng(
-      `在当前数据和先验下，共享变异的后验概率 PP.H4 为 ${fmt(h4)}，两个不同变异的 PP.H3 为 ${fmt(h3)}。两者可一起解读，并核对位点覆盖和先验设置。`,
-      `With the supplied data and priors, the posterior is ${fmt(h4)} for a shared variant (PP.H4) and ${fmt(h3)} for distinct variants (PP.H3). Interpret both alongside locus coverage and the priors.`
+      `共匹配 ${best[3]} 个变异。当前先验下后验概率最高的是 ${best[0]}（${interpretation}，${fmt(best[2])}）。共享变异 PP.H4 为 ${fmt(h4)}，不同变异 PP.H3 为 ${fmt(h3)}。请结合位点覆盖和先验敏感性判断支持力度。`,
+      `Among ${best[3]} matched variants, ${best[0]} (${best[1]}) had the highest posterior at ${fmt(best[2])}. The posterior is ${fmt(h4)} for a shared variant (PP.H4) and ${fmt(h3)} for distinct variants (PP.H3). Check locus coverage and sensitivity to priors.`
     );
   }
   return '';
@@ -127,6 +129,7 @@ function rankNextAnalyses(key,goal,scenario,session){
         ['genetics','共定位','Colocalization',lng('有同一位点的完整 eQTL 与疾病 GWAS 汇总统计时，再检查是否可能共享遗传信号。','If regional eQTL and disease GWAS summaries are available, test for a shared signal.'),'','','coloc']:
         ['genetics','孟德尔随机化','Mendelian randomization',lng('若组织相关的 eQTL 有强工具变量，可结合疾病 GWAS 估计基因表达与结局的效应。','If tissue-relevant eQTLs offer strong instruments, estimate the expression–outcome effect using the disease GWAS.'),'','','mr']];
     }
+    if(!r)return [['genetics','对照遗传证据','Compare genetic evidence',lng('对照 MR 效应和共定位后验概率。检查性状、组织和区域是否匹配，并从各自的结果区下载表格。','Compare the MR effect and colocalization posteriors. Check trait, tissue and locus matching and download the tables from the two result panels.'),'','',other]];
     return [['word','整理遗传证据','Summarize genetic evidence',lng('结合 MR 效应、共定位后验概率、工具强度及组织匹配解读。','Interpret the MR estimate, colocalization posterior, instrument strength and tissue match together.')]];
   }
   if(!r)return [['charts','差异分析','Differential expression',lng('导入数据并确认分组后运行。','Import data and confirm groups first.')]];
@@ -199,9 +202,22 @@ function renderNextAnalyses(container,key){
   const steps=rankNextAnalyses(key,researchGoal,researchScenario,state);
   if(personalWorkspace&&state.result){
     const done=state.advancedReports||{};
+    const human=!state.organism||/Homo sapiens/i.test(state.organism);
     if(key==='immune'&&done.immune?.figureData?.fractions)steps.unshift(['extra-association','Hub–免疫关联','Hub–immune association',lng('使用本次 LM22 评分，输入候选基因并核对肿瘤或独立样本条件。','Use these LM22 fractions with nominated genes and check the sample-design requirements.')]);
+    else if(key==='immune'&&human)steps.unshift(['extra-signatures','对照免疫评分','Compare immune scores',lng('用 xCell 复核对应细胞的变化方向，注意不同方法的得分尺度。','Check directions in comparable cell populations with xCell. Score scales differ across methods.')]);
     if(key==='ppi'&&done.ppi)steps.unshift(['extra-dgidb','DGIdb 药物互作','DGIdb drug interactions',lng('使用网络候选基因查询已有药物互作证据。','Query reported drug interactions for network candidates.')]);
-    if(key==='gsva'&&!done.immune)steps.unshift(['immune','免疫浸润评分','Immune signature scores',lng('将通路活性变化与样本免疫组成结合解读。','Interpret pathway activity alongside sample immune composition.')]);
+    if(key==='gsva'||key==='pathwayScores')steps.unshift(['immune','免疫浸润评分','Immune signature scores',lng('将通路活性变化与样本免疫组成结合解读。','Interpret pathway activity alongside sample immune composition.')]);
+    if(key==='tf')steps.unshift(['extra-activity','TF 活性推断','TF activity',lng('比较已注释的调控因子与有方向的靶基因评分，检查注释和活性是否一致。','Compare annotated regulators with activity inferred from signed target sets.')]);
+    if(key==='deletion'&&done.deletion?.rows[1]){
+      const neighbor=done.deletion.rows[1][0];
+      steps.unshift(['expression','检查网络邻居','Inspect a network neighbor',lng('查看 '+neighbor+' 的表达分布，核对最强连接是否受个别样本影响。','Inspect '+neighbor+' expression for unusual samples that could influence the strongest edge.'),'','',neighbor]);
+    }
+    if(key==='prediction'&&done.prediction?.rows[1]){
+      const baseline=done.prediction.rows[1];
+      steps.unshift(['qc','复核误判样本','Check classification errors',lng(baseline[0]+' 在当前阈值下有 '+baseline[9]+' 例假阳性、'+baseline[11]+' 例假阴性。对照折外预测表和样本相关性排查异常值。',baseline[0]+' had '+baseline[9]+' false positives and '+baseline[11]+' false negatives at this cutoff. Compare held-out predictions with sample correlations.')]);
+    }
+    if(key==='expression'&&human)steps.unshift(['extra-dgidb','查询基因注释','Check gene annotations',lng('使用已核对的基因符号查阅药物互作类型和原始证据。','Use verified gene symbols to inspect drug interaction types and their underlying evidence.')]);
+    if(key==='gsea'&&!steps.some(step=>step[0]==='pathwayScores'))steps.unshift(['gsva','样本通路活性','Pathway activity',lng('比较通路得分的组内分布，检查是否由少量样本驱动。','Review within-group pathway scores to see whether a few samples drive the signal.')]);
   }
   container.replaceChildren(...steps.map(([view,zh,en,explanation,english,source,target])=>{
     const row=document.createElement('li');

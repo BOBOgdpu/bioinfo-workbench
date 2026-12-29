@@ -54,16 +54,20 @@ function planChart(title,subtitle,series,xLabel,yLabel,yMin=0,yMax=1){
   ctx.font='25px Arial';
   for(let i=0;i<=5;i++){
     const a=i/5,v=yMin+(yMax-yMin)*a;
-    ctx.strokeStyle='#dce6ef';ctx.lineWidth=2;ctx.beginPath();
-    ctx.moveTo(x(a),210);ctx.lineTo(x(a),1170);
+    ctx.strokeStyle='#dce4ec';ctx.lineWidth=1.6;ctx.beginPath();
+    ctx.moveTo(x(a),1170);ctx.lineTo(x(a),1179);
     ctx.moveTo(170,y(v));ctx.lineTo(1220,y(v));ctx.stroke();
-    ctx.fillStyle='#153653';ctx.fillText(a.toFixed(1),x(a)-14,1205);ctx.fillText(v.toFixed(2),92,y(v)+8);
+    ctx.fillStyle='#324a61';ctx.textAlign='center';ctx.fillText(a.toFixed(1),x(a),1205);
+    ctx.textAlign='right';ctx.fillText(scatterTick(v,yMax-yMin),151,y(v)+8,88);
   }
+  ctx.strokeStyle='#243546';ctx.lineWidth=2.3;ctx.beginPath();
+  ctx.moveTo(170,210);ctx.lineTo(170,1170);ctx.lineTo(1220,1170);ctx.stroke();
+  ctx.textAlign='left';
   ctx.save();
   ctx.beginPath();
   ctx.rect(164,204,1062,972);
   ctx.clip();
-  const palette=['#12659b','#c35e31','#136e62','#7a509a','#9a701a','#45747b','#7891a4'];
+  const palette=['#216695','#be5237','#11776e','#70569d','#986514','#45747b','#627b8c'];
   series.forEach(({label,points},i)=>{
     ctx.strokeStyle=ctx.fillStyle=palette[i%palette.length];ctx.lineWidth=i===0?7:4;
     ctx.setLineDash(i===1?[14,9]:i===2?[5,7]:[]);
@@ -75,9 +79,12 @@ function planChart(title,subtitle,series,xLabel,yLabel,yMin=0,yMax=1){
   });
   ctx.restore();
   series.forEach(({label},i)=>{
-    ctx.fillStyle=palette[i%palette.length];
-    ctx.fillRect(174+(i%3)*410,1286+Math.floor(i/3)*36,18,18);
-    ctx.fillText(label,205+(i%3)*410,1304+Math.floor(i/3)*36,360);
+    const left=148+(i%3)*410,base=1292+Math.floor(i/3)*39;
+    ctx.strokeStyle=palette[i%palette.length];ctx.lineWidth=5;
+    ctx.setLineDash(i===1?[14,9]:i===2?[5,7]:[]);
+    ctx.beginPath();ctx.moveTo(left,base);ctx.lineTo(left+49,base);ctx.stroke();
+    ctx.setLineDash([]);ctx.fillStyle='#243546';
+    ctx.fillText(label,left+64,base+8,328);
   });
   ctx.fillStyle='#153653';ctx.textAlign='center';ctx.fillText(xLabel,695,1250);
   ctx.save();ctx.translate(45,690);ctx.rotate(-Math.PI/2);ctx.fillText(yLabel,0,0);ctx.restore();

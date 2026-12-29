@@ -67,6 +67,15 @@ for(const [kind,[zh,en]] of Object.entries(advancedNames)){
     event.preventDefault();
     if(!$('demo').disabled)action(kind,kind+'AdvancedStatus',()=>runAdvanced(kind));
   };
+  if(personalWorkspace)section.querySelector('form').addEventListener('change',()=>{
+    if(!advancedReports[kind])return;
+    delete advancedReports[kind];
+    $(kind+'AdvancedResult').hidden=true;
+    message(kind+'AdvancedStatus',lng('设置已更改，请重新运行本项分析。','Settings changed. Run this analysis again.'));
+    invalidateWord();
+    renderWordChoices();
+    refreshResultGuides();
+  });
   $(kind+'AdvancedDownload').onclick=()=>saveTsv(kind+'AdvancedDownload',advancedReports[kind].rows,kind+'-results.tsv');
   $(kind+'AdvancedExtra').onclick=()=>saveTsv(kind+'AdvancedExtra',advancedReports[kind].extra,kind+'-details.tsv');
 }
@@ -626,11 +635,28 @@ async function runAdvanced(kind){
   const r=state.result, result=$(kind+'AdvancedResult');
   result.hidden=true;
   delete advancedReports[kind];
+  if(personalWorkspace){
+    invalidateWord();
+    renderWordChoices();
+  }
   if(!r)throw Error(lng('请先运行差异分析。','Run differential analysis first.'));
   if(!['immune','prediction','deletion'].includes(kind)&&state.organism&&!/Homo sapiens/i.test(state.organism))throw Error(lng('此模块当前使用人类数据或人类基因集。','This module currently uses human data or human gene sets.'));
   const genes=['prediction','deletion','immune'].includes(kind)?null:advancedGenes(r);
   message(kind+'AdvancedStatus',lng('正在运行分析…','Running analysis…'));
-  const report=await ({prediction:()=>runPrediction(r),deletion:()=>runDeletion(r),gsea:()=>runPreranked({...r,alpha:$('gseaQ').valueAsNumber},genes,{metric:$('rankMetric').value,fdr:$('gseaQ').valueAsNumber}),gsva:()=>runGsva(r,genes),ppi:()=>runPpi(genes),immune:()=>runImmune(r),pathwayScores:()=>runPathwayScores(r),tf:()=>runTf(genes)})[kind]();
+  const form=$(kind+'Advanced').querySelector('form');
+  form.inert=true;
+  let report;
+  try{
+    const analyses={
+      prediction:()=>runPrediction(r),deletion:()=>runDeletion(r),
+      gsea:()=>runPreranked({...r,alpha:$('gseaQ').valueAsNumber},genes,{metric:$('rankMetric').value,fdr:$('gseaQ').valueAsNumber}),
+      gsva:()=>runGsva(r,genes),ppi:()=>runPpi(genes),immune:()=>runImmune(r),
+      pathwayScores:()=>runPathwayScores(r),tf:()=>runTf(genes)
+    };
+    report=await analyses[kind]();
+  }finally{
+    form.inert=false;
+  }
   if(state.result!==r)return;
   advancedReports[kind]=report;
   addFlow(advancedNames[kind],report.flow);

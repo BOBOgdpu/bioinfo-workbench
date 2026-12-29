@@ -158,6 +158,8 @@ function personalExtensionZh(key,report) {
       const control={'Affymetrix ESTIMATE purity':'ESTIMATE 推算的肿瘤纯度','ESTIMATE admixture proxy':'ESTIMATE 总分','group indicator':'组别'}[lead[3]];
       const rule='|ρ| > '+cuts.rho+' 且 BH 校正 P < '+cuts.immP;
       out.title='候选基因与免疫细胞组成的关联';
+      const signature=rows('LM22-input')[0];
+      if(signature)out.method+='LM22 采用 ν-SVR 估算相对免疫细胞组成，输入尺度为 '+({log:'log₂(x)',log1:'log₂(x + 1)',linear:'线性表达量'})[signature[1]]+'。';
       out.method+='在 '+lead[2]+' 份'+(profile.tumor?'肿瘤':'')+'样本中，以'+control+'为协变量，估计候选基因表达与 LM22 细胞比例的偏 Spearman 相关系数。以双侧近似 t 检验评估相关性，筛选标准为 '+rule+'。';
       out.result+='经校正后，'+data.length+' 对关联中有 '+data.filter(row=>row[8]).length+' 对同时达到两项标准。偏相关系数绝对值最大的是 '+lead[0]+' 与 '+lead[1].replaceAll('.',' ')+'（未校正 ρ 为 '+value(lead[4])+'，校正后 ρ 为 '+value(lead[5])+'，校正 P '+p(lead[7])+'）。';
       out.discussion='细胞比例与基因表达源于同一表达矩阵，标志基因重叠及组织组成差异均可能影响相关性。';
@@ -184,6 +186,7 @@ function personalExtensionZh(key,report) {
       out.title='竞争性内源 RNA 调控假设';
       out.method='使用 GDCRNATools 注释，以共有 miRNA 连接 lncRNA 与候选 mRNA，要求每条边至少获得 '+cuts.ceSources+' 项数据库注释支持。';
       out.result='共匹配 '+data.length+' 条候选调控路径，涉及 '+unique(data,0)+' 个候选基因、'+unique(data,1)+' 个 miRNA 和 '+unique(data,2)+' 个 lncRNA。';
+      if(data.length)out.result+=data[0][5]==='NA'?'本次未核对 lncRNA 表达覆盖。':'其中 '+data.filter(row=>row[5]===true).length+' 条路径中的 lncRNA 在矩阵中有表达测量。';
       out.discussion='共享 miRNA 注释形成计算预测，尚需检验转录本丰度与竞争性结合。';
       break;
     }
@@ -294,9 +297,9 @@ function chineseStandalone(report) {
   if(key!=='docking') {
     const item=personalExtensionZh(key,report);
     const subset=key==='tide'||(key==='consensus'&&report.profile.extras.clusterScope!=='all');
-    const cohort='本次分析纳入'+test+'（n = '+r.nB+'）'+(subset?'':'和'+ref+'（n = '+r.nA+'）')+'。';
+    const cohort=r?'本次分析纳入'+test+'（n = '+r.nB+'）'+(subset?'':'和'+ref+'（n = '+r.nA+'）')+'。':'';
     const intro=key==='dgidb'||key==='ceRNA'?'':cohort;
-    const sections=[[source+' 的'+item.title],['研究方法',intro+item.method.replace(/。$/,'')+citations+'。'],['结果',item.result]];
+    const sections=[[(source?source+' 的':'')+item.title],['研究方法',intro+item.method.replace(/。$/,'')+citations+'。'],['结果',item.result]];
     if(item.discussion)sections.push(['讨论',item.discussion]);
     return sections;
   }
@@ -316,10 +319,15 @@ function chineseStandalone(report) {
   }
   const scores=rows('docking-scores'),best=scores[0];
   const imported=best?.[7]==='user';
+  const qc=tables.find(item=>item.name==='docking-QC')?.rows;
+  const rmsd=Number(qc?.[1]?.[qc[0].indexOf('top_pose_RMSD_A')]);
+  const validation=Number.isFinite(rmsd)?
+    '共晶配体重对接首位构象的重原子 RMSD 为 '+rmsd.toFixed(2)+' Å。'+(rmsd>2?'超过预设的 2 Å 质控界值，本次分数不作为结合证据。':''):
+    '未获得可用的重对接验证。';
   const method=imported?'从提供的对接记录中保留与受体基因符号一致的条目。记录的计算方法为 '+[...new Set(scores.map(row=>row[3]))].join('、')+'。':'利用 AutoDock Vina 1.2.7 在所选受体的共晶配体口袋中搜索候选构象。';
   return [[receptor+' 与 '+(imported?'导入配体':ligand)+' 的探索性分子对接'],
     ['研究方法',method+'以对接分数 ≤ '+cuts.dockCut+' kcal/mol 作为描述性界值'+citations+'。'],
-    ['结果',best?'共获得 '+scores.length+' 条匹配记录，其中 '+scores.filter(row=>row[6]).length+' 条达到界值。最低得分为 '+personalValueZh(best[2])+' kcal/mol，对应受体 '+best[0]+'、配体 '+best[1]+(best[4]?' 和结构 '+best[4]:'')+'。':'本次筛选未获得符合条件的对接记录。'],
+    ['结果',best?validation+'共获得 '+scores.length+' 条匹配记录，其中 '+scores.filter(row=>row[6]).length+' 条达到界值。最低得分为 '+personalValueZh(best[2])+' kcal/mol，对应受体 '+best[0]+'、配体 '+best[1]+(best[4]?' 和结构 '+best[4]:'')+'。':'本次筛选未获得符合条件的对接记录。'],
     ['讨论','口袋选择、配体准备和受体柔性均可能影响所选构象。对接分数仅用于探索，实际结合亲和力和生物学效应需要实验验证。']];
 }
 

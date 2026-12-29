@@ -5,15 +5,40 @@ if(personalWorkspace){
     estimate:['ESTIMATE 基质/免疫评分','ESTIMATE',[],['tumor'],['immune','expression']],
     signatures:['免疫与基质评分','Immune signatures',['immQ'],['scoreMode','tech'],['immune','expression']],
     activity:['TF 活性推断','TF activity',['minTargets','tfQ'],['tfMode'],['tf','expression']],
-    dgidb:['DGIdb 药物互作','DGIdb',[''],['genes','drugFile'],['ppi','docking']],
+    dgidb:['DGIdb 药物互作','DGIdb',[],['genes','drugFile'],['ppi','docking']],
     tide:[...optionalStudies.tide,['tideCut'],['tumor','cancer'],['immune','expression']],
     cmap:[...optionalStudies.cmap,['cmapN','cmapQ'],[],['dgidb','docking']],
     ceRNA:[...optionalStudies.ceRNA,['ceSources'],['genes'],['tf','expression']],
     consensus:[...optionalStudies.consensus,['clusterK','clusterReps','clusterGenes'],['scope'],['gsva','immune']],
     docking:['分子对接','Molecular docking',['dockCut'],['dockSpecies','dockTarget','dockDrug','valence','metalPdb','pocketCode','full','dockFile','dockSource'],['dgidb','expression']],
-    association:['Hub–免疫关联','Hub–immune association',['rho','immP'],['genes','tumor'],['immune','gsva']]
+    association:['Hub–免疫关联','Hub–immune association',['rho','immP'],['genes','tumor','scale'],['immune','gsva']]
   };
-  specs.dgidb[2]=[];
+  const direct=new Set(['docking','dgidb','ceRNA']);
+  const prerequisite=document.createElement('section');
+  prerequisite.id='personalPrerequisite';
+  prerequisite.hidden=true;
+  const need=document.createElement('span'),prepare=document.createElement('button');
+  prepare.type='button';
+  prerequisite.append(need,prepare);
+  $('outputNav').after(prerequisite);
+  prepare.onclick=()=>{
+    if(!state.matrix){
+      (window.parent===window?document:window.parent.document).getElementById('data')?.scrollIntoView({block:'start'});
+      return;
+    }
+    goToView('charts');
+    $('design').scrollIntoView({block:'start'});
+  };
+  function showPrerequisite(view){
+    const needsResult=['qc','expression','enrichment','network','word',...Object.keys(advancedNames)].includes(view)||
+      view.startsWith('extra-')&&!direct.has(view.slice(6));
+    prerequisite.hidden=!needsResult||!!state.result;
+    if(prerequisite.hidden)return;
+    need.textContent=state.matrix?
+      lng('当前矩阵 '+state.source+'。请在本工作区核对两组并运行一次差异分析，后续模块共用该结果。','Current dataset: '+state.source+'. Confirm the comparison and run differential expression once for this workspace.'):
+      lng('本项分析需要表达矩阵和两组样本。','This analysis requires an expression matrix and two groups.');
+    prepare.textContent=state.matrix?lng('核对分组与差异分析','Review the comparison'):lng('导入数据','Import data');
+  }
   const panel=document.createElement('section');
   panel.id='personalAdditional';
   panel.hidden=true;
@@ -26,7 +51,7 @@ if(personalWorkspace){
   const group=document.createElement('div');group.className='module-group';group.append(heading,tabs);
   $('moduleGroups').append(group);
   const results=state.personalReports=new Map(),settings=new Map(),statuses=new Map();
-  let active='',busy=false;
+  let active='',busy=false,currentView='charts';
   for(const [key,[zh,en]] of Object.entries(specs)){
     const b=document.createElement('button');
     b.type='button';b.dataset.view='extra-'+key;b.textContent=lng(zh,en);tabs.append(b);
@@ -36,9 +61,37 @@ if(personalWorkspace){
   selectView=function(view){
     const key=view.startsWith('extra-')?view.slice(6):'';
     originalSelect(view);
+    currentView=view;
+    showPrerequisite(view);
     panel.hidden=!Object.hasOwn(specs,key);
-    if(!panel.hidden){if(active!==key){remember();active=key;renderForm();}renderResult();message('personalExtraStatus',statuses.get(key)||'');}
+    if(!panel.hidden){
+      remember();
+      active=key;
+      renderForm();
+      renderResult();
+      message('personalExtraStatus',statuses.get(key)||'');
+    }
   };
+  function suggestedGenes(){
+    const ranked=state.advancedReports.ppi?.rows?.slice(1,6).map(row=>row[0]);
+    if(ranked?.length)return {genes:ranked,source:'STRING degree'};
+    if(!state.result)return {genes:[],source:''};
+    return {genes:rankedCandidates(advancedGenes(state.result),5).map(row=>row.gene),source:'DEG · BH'};
+  }
+  function extraHint(key){
+    switch(key){
+      case 'docking':return lng('输入受体和配体。小分子使用 Vina 共晶口袋对接，Cu⁺、Cu²⁺ 或 Zn²⁺ 使用金属配位搜索。','Enter a receptor and ligand. Small molecules use Vina. Cu+, Cu2+ and Zn2+ use a metal coordination search.');
+      case 'ceRNA':return lng('输入人类基因符号即可查询共享 miRNA 的候选路径。已有差异结果时会核对 lncRNA 覆盖。','Enter human gene symbols to find shared miRNA paths. Expression results enable lncRNA coverage checks.');
+      case 'dgidb':return lng('输入人类基因符号即可查询内置药物互作记录，也可用自己的 DGIdb 表。','Enter human gene symbols to query bundled drug interactions or supply a DGIdb table.');
+      case 'association':return lng('自动获取 LM22 比例。勾选肿瘤时只分析比较组，并用 ESTIMATE 校正。至少需要 10 个独立样本。','LM22 fractions are obtained automatically. Tumor mode restricts analysis to comparison tumors and adjusts for ESTIMATE. At least 10 independent samples are required.');
+      case 'tide':return lng('仅分析比较组的肿瘤样本，至少需要 5 份。','Requires at least five tumor samples in the comparison group.');
+      case 'consensus':return lng('选择至少含 15 份样本的范围。','Select a scope with at least 15 samples.');
+      case 'activity':return lng('按调控数据库中有方向的靶基因估计全局转录因子活性差异。','Compare global TF activity inferred from signed target sets.');
+      case 'estimate':return lng('比较基质、免疫和综合评分。至少需要 5,000 个共有基因。','Compare stromal, immune and combined scores. At least 5,000 shared genes are required.');
+      case 'cmap':return lng('用上调与下调基因查询 LINCS，筛选表达变化方向相反的化合物。','Screen LINCS signatures for compounds that reverse the upregulated and downregulated gene sets.');
+      default:return lng('比较两组免疫和基质细胞标志物的富集程度。','Compare immune and stromal marker enrichment between groups.');
+    }
+  }
   function remember(){
     if(!active)return;
     const saved={};
@@ -50,7 +103,9 @@ if(personalWorkspace){
   function renderForm(){
     const [zh,en,cuts,fields]=specs[active],box=$('personalExtraFields'),saved=settings.get(active)||{};
     $('personalExtraTitle').textContent=lng(zh,en);
-    $('personalExtraIntro').textContent=active==='docking'?lng('无需表达矩阵。小分子使用 Vina 共晶口袋对接。输入 Cu、Cu⁺、Cu²⁺ 或 Zn²⁺ 可切换为金属离子配位搜索。','No matrix needed. Enter a small molecule for Vina or Cu, Cu+, Cu2+ or Zn2+ for metal coordination analysis.'):lng('独立运行。基于本工作区的差异分析与输入基因。','Independent run using this workspace’s differential results and input genes.');
+    $('personalExtraIntro').textContent=extraHint(active);
+    const comparison=state.result?.test||$('case').value;
+    const knownTumor=Boolean(state.tcga&&comparison===tumor||state.bundledGeo&&comparison==='Primary melanoma');
     box.replaceChildren();
     function control(name,label,type,value,opts){
       const wrap=document.createElement('label');
@@ -74,11 +129,27 @@ if(personalWorkspace){
     for(const key of fields){
       if(key==='tfMode')control(key,lng('调控库','Regulons'),'select','dorothea',[['dorothea','DoRothEA A/B'],['collectri','CollecTRI']]);
       if(key==='scoreMode')control(key,lng('评分方法','Scoring method'),'select','xcell',[['xcell','xCell'],['markers','MCP-counter marker mean + ssGSEA']]);
-      if(key==='tech')control(key,lng('xCell 校准平台','xCell platform'),'select',state.tcga||state.geoCounts||state.geoTechnology==='rna'||state.result?.method!=='limma'?'rna':'array',[['rna','RNA-seq'],['array','Microarray']]);
+      if(key==='tech')control(key,lng('xCell 校准平台','xCell platform'),'select',state.tcga||state.geoCounts||state.geoTechnology==='rna'||$('method').value!=='limma'?'rna':'array',[['rna','RNA-seq'],['array','Microarray']]);
       if(key==='dockSpecies')control(key,lng('受体物种','Receptor species'),'select','9606',[['9606','人 · Human'],['10090','小鼠 · Mouse']]);
-      if(key==='genes')control(key,lng('基因符号（逗号/空格分隔）','Gene symbols (comma or space separated)'),'text','');
-      if(key==='tumor')control(key,lng('确认比较组为肿瘤','Confirm comparison tumors'),'checkbox',false);
-      if(key==='cancer')control(key,'TIDE','select','Other',[['Other','Other'],['Melanoma','Melanoma'],['NSCLC','NSCLC']]);
+      if(key==='genes'){
+        const input=control(key,lng('基因符号（逗号/空格分隔）','Gene symbols (comma or space separated)'),'text','');
+        const {genes,source}=suggestedGenes();
+        if(genes.length){
+          input.placeholder=genes.join(', ');
+          $('personalExtraIntro').textContent+=lng(' 留空时按 '+source+' 排序，使用 '+genes.join('、')+'。',' Leave blank to use '+genes.join(', ')+' ranked by '+source+'.');
+        }
+      }
+      if(key==='scale'){
+        const fit=state.advancedReports.immune;
+        if(fit?.figureData?.fractions){
+          $('personalExtraIntro').textContent+=lng(' 复用本次比较已完成的 LM22 估计。',' Reusing LM22 estimates for this contrast.');
+        }else{
+          const scale=control(key,lng('LM22 表达尺度','LM22 input scale'),'select',personalExpressionScale(),[['',lng('请核对表达尺度','Choose a scale')],['log','log₂(x)'],['log1','log₂(x + 1)'],['linear',lng('线性表达 / counts','Linear / counts')]]);
+          scale.required=true;
+        }
+      }
+      if(key==='tumor')control(key,lng('比较组为肿瘤样本','Comparison samples are tumors'),'checkbox',knownTumor);
+      if(key==='cancer')control(key,'TIDE','select',/melanoma/i.test(comparison)?'Melanoma':'Other',[['Other','Other'],['Melanoma','Melanoma'],['NSCLC','NSCLC']]);
       if(key==='scope')control(key,lng('聚类样本','Clustering samples'),'select','case',[['case',lng('比较组','Comparison')],['all',lng('全部','All')]]);
       if(key==='drugFile')control(key,lng('DGIdb TSV（可选）','DGIdb TSV (optional)'),'file');
       if(key==='dockFile')control(key,lng('对接结果 TSV/PDBQT（可选）','Docking TSV/PDBQT (optional)'),'file');
@@ -89,7 +160,12 @@ if(personalWorkspace){
       if(key==='full')control(key,lng('标准搜索预算（大型配体建议勾选）','Standard search budget'),'checkbox',true);
     }
     if(active==='docking')bindMetalInputs(box);
-    $('personalExtraForm').querySelector('button').disabled=busy;
+    if(active==='signatures'){
+      const method=box.querySelector('[name=scoreMode]');
+      method.onchange=()=>{box.querySelector('[name=tech]').closest('label').hidden=method.value!=='xcell';};
+      method.onchange();
+    }
+    $('personalExtraForm').querySelector('button').disabled=busy||!state.result&&!direct.has(active);
   }
   function renderResult(){
     const host=$('personalExtraResult');
@@ -98,18 +174,58 @@ if(personalWorkspace){
     if(!record)return;
     host.append(record.node);
   }
+  function nextQuestion({key,tables,metal}){
+    const records=name=>tables.find(item=>item.name===name)?.rows.slice(1)||[];
+    switch(key){
+      case 'estimate':
+        return records('ESTIMATE-groups').some(row=>row[4]<.05)?
+          lng('先核对显著评分在两组的分布，再查看哪些免疫细胞的相对比例同向变化。','Check sample-level distributions for the significant scores and compare them with relative immune fractions.'):
+          lng('先检查两组分数的重叠和离群样本，再用独立的标记集复核。','Check score overlap and outlying samples, then compare a different marker set.');
+      case 'signatures':
+        return lng('在完整评分表中查看效应方向，并与 LM22 的细胞相对比例比较。','Inspect effect directions in the full score table and compare them with LM22 fractions.');
+      case 'activity':
+        return lng('核对候选转录因子的靶基因数和方向，并查阅 TRRUST 中的直接注释。','Review target counts, signs and TRRUST annotations for the leading factors.');
+      case 'dgidb':{
+        const row=records('DGIdb-hub-drug-interactions')[0];
+        return row?lng('例如 '+row[0]+' 与 '+row[1]+'。先核对互作类型和原始文献，确认有直接作用证据后再考虑结构分析。','For example, review the interaction type and references for '+row[0]+' and '+row[1]+' before considering structural analysis.'):
+          lng('核对基因名称和数据库覆盖范围，必要时补充新版互作表。','Check nomenclature and coverage, or import a newer interaction table.');
+      }
+      case 'ceRNA':
+        if(records('ceRNA-triplets').length&&!records('ceRNA-triplets').some(row=>row[5]===true)){
+          return lng('先补充相同样本的 lncRNA 和 miRNA 表达，再核对三者的表达关系。','Obtain matched lncRNA and miRNA measurements before assessing the three expression profiles.');
+        }
+        return records('ceRNA-triplets').length?
+          lng('优先核对表中有表达测量的 lncRNA，再补充同一样本的 miRNA 数据。','Prioritize measured lncRNAs and check for matched miRNA data.'):
+          lng('核对输入基因与数据库覆盖范围，并保留本次阴性结果。','Review gene names and reference coverage and retain this negative finding.');
+      case 'tide':
+        return lng('结合免疫细胞比例检查评分较高的样本。要验证治疗获益，还需治疗记录和临床结局。','Compare high-scoring samples with immune fractions. Treatment benefit requires treatment records and clinical outcomes.');
+      case 'cmap':
+        return records('CMap-LINCS').some(row=>row[11])?
+          lng('仅对通过负向得分和 BH 双重筛选的候选物核对药物靶点。','Review targets of compounds with negative scores passing the BH threshold.'):
+          lng('本次没有通过筛选的逆转候选。先核对上调与下调基因的覆盖率。','No reversal candidate met both criteria. Review coverage of both gene lists.');
+      case 'consensus':
+        return lng('将聚类归属与原始分组、批次及免疫组成对照，检查是否由个别样本驱动。','Compare clusters with the original groups, batch and immune composition to identify possible confounding.');
+      case 'association':
+        return records('immune-associations').some(row=>row[8])?
+          lng('优先检查校正后同时达到相关强度和 BH 阈值的基因–细胞对，并核对标记基因重叠。','Check marker overlap for pairs passing both the adjusted correlation and BH cutoffs.'):
+          lng('校正后未见同时通过两项阈值的关联。对照原始相关系数，检查样本量和组成差异。','No adjusted pair met both thresholds. Review sample size and the change from unadjusted estimates.');
+      case 'docking':
+        return metal?lng('在下载包的 metal 目录中用 PyMOL 执行 @view.pml，核对配位距离和残基。','Run @view.pml in the extracted metal directory to inspect coordination geometry.'):
+          lng('先核对口袋和重对接质控。质控未通过时应换用有明确配体证据的结构重新评估。','Inspect pocket selection and redocking QC. For a failed check, reassess with a structure supported by a bound ligand.');
+    }
+  }
   function profileFor(r,s){
     return {tumor:!!s.tumor,affy:state.source==='GSE15605',type:state.tcga||state.geoCounts||state.geoTechnology==='rna'?'rna':'array',scale:r.method!=='limma'?'linear':state.tcga||state.geoImport?.converted?'log1':'log',extras:{cancer:s.cancer||'Other',clusterScope:s.scope||'case',pairLimit:1,dockFull:!!s.full,
       targetFilter:'',ligandFilter:'',dockTarget:(s.dockTarget||'').trim().toUpperCase(),dockDrug:s.dockDrug||'',dockSource:s.dockSource||''}};
   }
   async function execute(key,s){
     const r=state.result;
-    if(!r&&key!=='docking')throw Error(lng('请先在此工作区运行差异分析。','Run differential analysis in this workspace first.'));
+    if(!r&&!direct.has(key))throw Error(lng('请先在此工作区运行差异分析。','Run differential analysis in this workspace first.'));
     if(key!=='docking'&&state.organism&&!/Homo sapiens/i.test(state.organism))throw Error(lng('该扩展分析使用人类参考库。','This analysis uses a human reference.'));
     const cuts={...stageDefaults(researchProtocols.validation)};
     for(const k of specs[key][2])cuts[k]=Number(s[k]);
     const genes=r?advancedGenes(r):[];
-    const requested=[...new Set((s.genes||'').toUpperCase().split(/[\s,，、;]+/).filter(Boolean))];
+    const requested=[...new Set((s.genes||'').toUpperCase().split(/[\s,，、;；]+/).filter(Boolean))];
     const receptor=(s.dockTarget||'').trim().toUpperCase();
     const ligand=(s.dockDrug||'').trim().toUpperCase();
     const metal=key==='docking'?metalInput(ligand,s.valence):null;
@@ -119,8 +235,20 @@ if(personalWorkspace){
       if(!/^[A-Z0-9][A-Z0-9.-]{0,39}$/.test(receptor))throw Error(lng('请填写一个受体基因符号。','One receptor symbol required.'));
       if(!metal&&!s.dockFile&&!/^[A-Z0-9(][A-Z0-9(), .+'‐‑–-]{0,119}$/.test(ligand))throw Error(lng('请填写配体英文名或数字 CID。','Enter a ligand name or numeric CID.'));
     }
-    const hubs=key==='docking'?[receptor]:requested.length?requested:state.advancedReports.ppi?.rows?.slice(1,6).map(row=>row[0])||[];
-    if(specs[key][3].includes('genes')&&!hubs.length)throw Error(lng('请填写基因符号，或先运行 PPI 以获取候选基因。','Enter gene symbols or run PPI first.'));
+    const requiresGenes=specs[key][3].includes('genes');
+    let hubs=[];
+    if(key==='docking')hubs=[receptor];
+    if(key==='activity')hubs=state.advancedReports.ppi?.rows.slice(1,6).map(row=>row[0])||[];
+    if(requiresGenes){
+      hubs=requested.length?requested:suggestedGenes().genes;
+      if(!hubs.length)throw Error(lng('请输入人类基因符号。','Enter human gene symbols.'));
+      if(key==='association'){
+        const symbols=new Map(genes.map(row=>[row.gene.toUpperCase(),row.gene]));
+        const missing=hubs.filter(g=>!symbols.has(g.toUpperCase()));
+        if(missing.length)throw Error(lng('以下基因在当前矩阵中没有唯一匹配，请核对符号。','Check genes without an unambiguous match in this matrix. ')+missing.join(', '));
+        hubs=hubs.map(g=>symbols.get(g.toUpperCase()));
+      }else hubs=hubs.map(g=>g.toUpperCase());
+    }
     const archive=new JSZip(),notes=[],figures=[],tables=[],sources=[];
     const outputs={personal:true,cuts,archive,notes,progress(text){statuses.set(key,text);if(active===key)message('personalExtraStatus',text);},tsv(name,rows){tables.push({name,rows});archive.file(name+'.tsv',resultTable(rows));},resources(...args){sources.push(args);},
       async figure(canvas,name,caption){
@@ -154,10 +282,19 @@ if(personalWorkspace){
     }
     if(key==='association'){
       if(r.design.repeated&&!profile.tumor)throw Error(lng('重复受试者的全组偏相关尚需独立验证。请使用独立样本，或确认比较组肿瘤且每位受试者仅有一份肿瘤样本。','Repeated-participant pooled partial correlation is not validated. Use independent samples or confirm a tumor-only comparison with one tumor per participant.'));
-      // Reuse scores computed by the same participant-aware LM22 estimator.
-      const fit=state.advancedReports.immune;
       if(profile.tumor&&new Set(r.indices.slice(r.nA).map(i=>state.samples[i].participant||state.samples[i].id)).size!==r.nB)throw Error(lng('比较组含重复受试者，请先选择每人一份肿瘤样本。','The comparison group includes repeated participants; select one tumor per participant.'));
-      if(!fit?.figureData?.fractions)throw Error(lng('请先在免疫浸润评分中运行 LM22，再进行关联。','Run LM22 in Immune signature scores before association.'));
+      if((profile.tumor?r.nB:r.indices.length)<10)throw Error(lng('所选范围内需要至少 10 个独立样本。','The chosen scope requires at least 10 independent samples.'));
+      // Reuse the current contrast, or fit LM22 without changing an existing MCP result or plot.
+      let fit=state.advancedReports.immune;
+      if(!fit?.figureData?.fractions){
+        if(!s.scale)throw Error(lng('请核对 LM22 的输入尺度。','Check the LM22 expression scale.'));
+        outputs.progress(lng('正在估计 LM22 免疫细胞比例…','Estimating LM22 fractions…'));
+        fit=await runImmuneSvr(r,s.scale,false);
+      }
+      profile.scale=fit.scale;
+      outputs.tsv('LM22-fractions',fit.extra);
+      outputs.tsv('LM22-input',[['signature','input_scale','estimator'],[fit.signature,fit.scale,fit.estimator]]);
+      notes.push({references:['cibersort'],methods:fit.method+' The supplied scale was '+({log:'log₂(x)',log1:'log₂(x + 1)',linear:'linear expression'})[fit.scale]+'.'});
       const estimate=profile.tumor?await cohortEstimate(r,profile,outputs):null;
       response=await cohortAssociation(r,hubs,fit.figureData.rows,estimate?.value,profile,outputs);
     }
@@ -183,32 +320,41 @@ if(personalWorkspace){
       download.onclick=()=>showDownload(null,new File([resultTable(item.rows)],datasetFilename('personal-'+item.name+'.tsv'),{type:'text/tab-separated-values'}),lng);
       details.addEventListener('toggle',()=>{if(details.open&&!preview.childNodes.length)table(preview.id,item.rows[0],item.rows.slice(1,21));});
     }
+    const references=[...new Set(notes.flatMap(n=>n.references||[]))].map((k,i)=>metal?'['+(i+1)+'] '+k:papers[k]).filter(Boolean);
+    const source=key==='docking'||!r?'':state.source;
+    const [ref,test]=chineseGroups(source,r?.ref||'',r?.test||'');
+    const context={key,metal,receptor,ligand,references,source,ref,test,r,tables,cuts,hubs,profile,figures,response};
     const guide=document.createElement('section');guide.className='result-guidance';
-    const title=document.createElement('h3');title.textContent=lng('结果解读','Interpretation');guide.append(title);
-    if(metal){
-      const summary=document.createElement('p');
-      summary.textContent=response.summary+' '+lng('部分配位仅表示几何线索。解压下载包后，在 metal 目录中用 PyMOL 执行 @view.pml 查看空间位置。','For the 3D view, run @view.pml in the extracted metal directory with PyMOL.');
-      guide.append(summary);
+    const exportButton=document.createElement('button');exportButton.type='button';
+    function renderGuide(){
+      guide.replaceChildren();
+      const line=(tag,text)=>{
+        const el=document.createElement(tag);el.textContent=text;guide.append(el);
+      };
+      line('h3',lng('结果解读','Interpretation'));
+      if(requiresGenes)line('p',lng('查询基因　','Genes queried: ')+hubs.join(', '));
+      const cn=chineseStandalone(context).filter(([title])=>title==='结果'||title==='讨论').flatMap(section=>section.slice(1));
+      const en=notes.flatMap(note=>[note.results,note.discussion]).filter(Boolean);
+      for(const text of lng(cn,en))line('p',text);
+      line('h4',lng('推荐下一步','Suggested next steps'));
+      line('p',nextQuestion(context));
+      for(const view of specs[key][4]){
+        if(!r&&!direct.has(view))continue;
+        const button=document.createElement('button');button.type='button';button.className='secondary';
+        button.textContent=specs[view]?lng(...specs[view].slice(0,2)):$(view+'Advanced')?lng(...advancedNames[view]):view==='expression'?lng('基因表达与相关性','Expression and correlation'):view;
+        button.onclick=()=>goToView(specs[view]?'extra-'+view:view);guide.append(button);
+      }
+      exportButton.textContent=lng('下载本分析图表与中英文报告','Download this analysis and both reports');
     }
-    for(const line of notes.flatMap(n=>[metal?null:n.results,n.discussion]).filter(Boolean)){
-      const p=document.createElement('p');p.textContent=line;guide.append(p);
-    }
-    if(!notes.some(n=>n.results)){const p=document.createElement('p');p.textContent=response?.summary||lng('已返回结果，请检查表格。','Review the returned tables.');guide.append(p);}
-    const next=document.createElement('h4');next.textContent=lng('推荐下一步','Suggested next steps');guide.append(next);
-    for(const view of specs[key][4]){
-      const button=document.createElement('button');button.type='button';button.className='secondary';
-      button.textContent=specs[view]?lng(...specs[view].slice(0,2)):$(view+'Advanced')?lng(...advancedNames[view]):view==='expression'?lng('基因表达与相关性','Expression and correlation'):view;
-      button.onclick=()=>goToView(specs[view]?'extra-'+view:view);guide.append(button);
-    }
-    const exportButton=document.createElement('button');exportButton.type='button';exportButton.textContent=lng('下载本分析图表与中英文报告','Download this analysis and both reports');
+    renderGuide();
     const downloadPanel=document.createElement('div');downloadPanel.className='file-ready';
     exportButton.onclick=async()=>{
       exportButton.disabled=true;
       try{
-        const references=[...new Set(notes.flatMap(n=>n.references||[]))].map((k,i)=>metal?'['+(i+1)+'] '+k:papers[k]).filter(Boolean);
-        const sections=[[(metal?'Metal coordination search':specs[key][1])+' · '+(key==='docking'?receptor+' / '+(metal?.ion||ligand||'import'):state.source)],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),...(metal?[]:['Exploratory analysis.'])],['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)],['References',...references]];
-        const [ref,test]=chineseGroups(state.source||'',r?.ref||'',r?.test||'');
-        const context={key,metal,receptor,ligand,references,source:state.source,ref,test,r,tables,cuts,hubs,profile,figures,response};
+        const label=key==='docking'?receptor+' / '+(metal?.ion||ligand||'import'):source||hubs.join(', ');
+        const sections=[[(metal?'Metal coordination search':specs[key][1])+' · '+label],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),...(metal?[]:['Exploratory analysis.'])]];
+        if(figures.length)sections.push(['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)]);
+        if(references.length)sections.push(['References',...references]);
         const zhSections=chineseStandalone(context);
         const pages=figures.map((f,i)=>({number:i+1,panels:[{canvas:f.canvas,legend:f.caption,key:'personal-'+key+'-'+i}]}));
         if(pages.length)zhSections.push(['图注',...chineseFigureLegends(pages,context)]);
@@ -216,7 +362,10 @@ if(personalWorkspace){
         const drafts=await docx(sections,pages,null,zhSections);
         archive.file('analysis.docx',await drafts.en.arrayBuffer());
         archive.file('analysis-zh.docx',await drafts.zh.arrayBuffer());
-        archive.file('settings.json',JSON.stringify(metal?{receptor,ion:metal.ion,input:ligand,taxon:s.dockSpecies,method:'Rigid metal coordination search',parameters:response.parameters,resources:sources}:{dataset:key==='docking'?null:state.source,reference:r?.ref,comparison:r?.test,nA:r?.nA,nB:r?.nB,ligand,taxon:s.dockSpecies,method:s.tfMode||s.scoreMode,thresholds:cuts,genes:hubs,resources:sources},null,2));
+        const parameters=metal?{receptor,ion:metal.ion,input:ligand,taxon:s.dockSpecies,method:'Rigid metal coordination search',parameters:response.parameters}:
+          key==='docking'?{receptor,ligand,taxon:s.dockSpecies,pocket:s.pocketCode,full:s.full,source:s.dockSource,threshold:cuts.dockCut}:
+          {dataset:source||null,reference:r?.ref,comparison:r?.test,nA:r?.nA,nB:r?.nB,method:s.tfMode||s.scoreMode,thresholds:cuts,genes:hubs,scale:s.scale,tumor:s.tumor,cancer:s.cancer,scope:s.scope,platform:s.tech};
+        archive.file('settings.json',JSON.stringify({...parameters,resources:sources},null,2));
         for(const f of figures)for(const format of ['png','pdf','tiff','svg']){
           const file=await figureFile(f.canvas,format);archive.file('figures/'+f.name+'.'+format,await file.arrayBuffer());
         }
@@ -224,7 +373,7 @@ if(personalWorkspace){
       }catch(error){downloadPanel.textContent=error.message;}finally{exportButton.disabled=false;}
     };
     node.append(guide,exportButton,downloadPanel);
-    results.set(key,{node,name:specs[key][1],notes,figures,tables,cuts,hubs,profile});
+    results.set(key,{node,name:specs[key][1],notes,figures,tables,cuts,hubs,profile,renderGuide});
     renderWordChoices();invalidateWord();
     if(active===key){renderResult();installPlotEditors();}
     addFlow(specs[key].slice(0,2),response?.summary||notes.map(n=>n.results).filter(Boolean).join(' '));
@@ -234,13 +383,57 @@ if(personalWorkspace){
     if(busy||$('demo').disabled)return;
     remember();const key=active,s=settings.get(key);
     busy=true;results.delete(key);renderWordChoices();invalidateWord();renderResult();$('personalExtraForm').querySelector('button').disabled=true;
+    $('personalExtraFields').inert=true;
     statuses.set(key,lng('正在运行…','Running…'));message('personalExtraStatus',statuses.get(key));
     await action(key,'personalExtraStatus',async()=>{
-      await execute(key,s);
-      message('personalExtraStatus',lng('分析完成。','Analysis complete.'));
+      try{
+        await execute(key,s);
+        statuses.set(key,lng('分析完成。','Analysis complete.'));
+      }catch(error){
+        statuses.set(key,error.message);
+      }
+      if(active===key)message('personalExtraStatus',statuses.get(key),!results.has(key));
     });
-    statuses.set(key,$('personalExtraStatus').textContent);busy=false;$('personalExtraForm').querySelector('button').disabled=false;
+    busy=false;
+    $('personalExtraFields').inert=false;
+    $('personalExtraForm').querySelector('button').disabled=!state.result&&!direct.has(active);
   };
-  document.addEventListener('workbenchresultsreset',()=>{results.clear();statuses.clear();renderResult();});
-  document.addEventListener('workbenchdatachange',()=>{settings.clear();if(active)renderForm();});
+  $('personalExtraFields').addEventListener('change',()=>{
+    if(!results.delete(active))return;
+    statuses.delete(active);
+    renderResult();renderWordChoices();invalidateWord();
+    message('personalExtraStatus',lng('设置已更改，请重新运行本项分析。','Settings changed. Run this analysis again.'));
+  });
+  $('language').addEventListener('click',()=>{
+    heading.textContent=lng('扩展分析','Additional analyses');
+    for(const button of tabs.children)button.textContent=lng(...specs[button.dataset.view.slice(6)].slice(0,2));
+    for(const record of results.values())record.renderGuide();
+    if(active){remember();renderForm();}
+    showPrerequisite(currentView);
+  });
+  document.addEventListener('workbenchresultsreset',()=>{
+    results.clear();statuses.clear();renderResult();
+    message('personalExtraStatus','');
+    remember();
+    // Tumor scope and input scale are specific to the previous contrast.
+    for(const options of settings.values()){
+      delete options.tumor;
+      delete options.cancer;
+      delete options.scale;
+    }
+    queueMicrotask(()=>{
+      if(active)renderForm();
+      showPrerequisite(currentView);
+    });
+  });
+  document.addEventListener('workbenchdatachange',()=>{
+    settings.clear();
+    active='';
+    message('personalExtraStatus','');
+  });
+  document.addEventListener('workbenchactioncomplete',()=>{
+    if(prerequisite.hidden||!state.result)return;
+    showPrerequisite(currentView);
+    if(active&&!panel.hidden)renderForm();
+  });
 }

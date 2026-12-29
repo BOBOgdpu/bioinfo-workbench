@@ -5,8 +5,8 @@
 function senFigures(d) {
   const pages = [];
   const width = 1080, center = width / 2;
-  const ink = '#182F43', muted = '#4D6476', grid = '#D8E2E9', white = '#FFFFFF';
-  const blue = '#256698', red = '#BD4546', teal = '#107D73', gold = '#B6731B';
+  const ink = '#182F43', muted = '#4D6476', grid = '#DFE7EC', white = '#FFFFFF';
+  const blue = '#216695', red = '#BE5237', teal = '#11776E', gold = '#B6731B';
   const palette = [blue,red,teal,gold,'#7355A4','#AB4F82','#517A39','#337C93','#815244'];
   const series = [teal,gold,red,blue];
   const valid = Number.isFinite;

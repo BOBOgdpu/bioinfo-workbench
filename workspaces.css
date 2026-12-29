@@ -43,4 +43,11 @@
 #personalAdditional .personal-extra-controls{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:16px;align-items:end;margin:18px 0}
 #personalExtraIntro,#personalExtraStatus{line-height:1.7;overflow-wrap:anywhere}
 #personalExtraFields input,#personalExtraFields select{max-width:100%}
+.personal-document #personalPrerequisite:not([hidden]){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;line-height:1.6;border-left:4px solid #695bc6}
+#personalPrerequisite span{flex:1 1 270px;overflow-wrap:anywhere}
+#personalExtraFields label:has(input[type=checkbox]){display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-direction:row-reverse}
+#personalExtraFields input[type=checkbox]{width:1.1rem;height:1.1rem;margin:0;flex-shrink:0}
+#personalExtraResult .result-guidance{line-height:1.75;overflow-wrap:anywhere;margin-bottom:16px}
+#personalExtraResult .result-guidance h4{margin-bottom:6px}
+#personalExtraResult .result-guidance button{margin:4px 8px 4px 0}
 @media(max-width:640px){#researchPlanner .layout-picker{grid-template-columns:1fr}.workspace-switch{padding:14px}}

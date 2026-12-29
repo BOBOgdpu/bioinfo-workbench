@@ -1,0 +1,185 @@
+{
+  "GSE84465": {
+    "file": "GSE84465_GBM_All_data.csv.gz",
+    "group": "tissue",
+    "donor": "patient id",
+    "label": "cell type",
+    "groups": ["Periphery", "Tumor"],
+    "scale": "counts",
+    "tissue": "Brain",
+    "reference": "PMID 29091775",
+    "annotationSource": "GEO cell type, matched by plate id and well"
+  },
+  "GSE81608": {
+    "file": "GSE81608_human_islets_rpkm.txt.gz",
+    "group": "condition",
+    "donor": "donor id",
+    "label": "cell subtype",
+    "groups": ["non-diabetic", "T2D"],
+    "scale": "normalized",
+    "tissue": "Pancreatic islets",
+    "reference": "PMID 27667665",
+    "annotationSource": "GEO cell subtype, matched by sample number"
+  },
+  "GSE115978": {
+    "file": "GSE115978_counts.csv.gz",
+    "group": "treatment-group",
+    "donor": "tumor-of-origin",
+    "label": "cell type",
+    "groups": ["treatment.naive", "post.treatment"],
+    "scale": "counts",
+    "tissue": "Melanoma",
+    "reference": "PMID 30388455",
+    "unit": "tumor sample",
+    "annotationSource": "GEO cell type, matched by title"
+  },
+  "GSE75367": {
+    "file": "GSE75367_readCounts.txt.gz",
+    "group": "er",
+    "donor": "donor",
+    "label": "source",
+    "groups": ["negative", "positive"],
+    "scale": "counts",
+    "tissue": "Blood",
+    "reference": "PMID 27556950",
+    "annotationSource": "GEO candidate circulating tumor cells, grouped by donor ER status"
+  },
+  "GSE81861": {
+    "file": "GSE81861_CRC_NM_all_cells_COUNT.csv.gz",
+    "files": ["GSE81861_CRC_NM_all_cells_COUNT.csv.gz", "GSE81861_CRC_tumor_all_cells_COUNT.csv.gz"],
+    "group": "tissue type",
+    "donor": "patient id",
+    "groups": ["Normal Mucosa", "Colorectal Tumor"],
+    "scale": "counts",
+    "tissue": "Colorectum",
+    "reference": "PMID 28319088",
+    "annotationSource": "Cell identities embedded in the two CRC all-cell column headers, matched to GEO by RHC identifier"
+  },
+  "GSE75688": {
+    "file": "GSE75688_GEO_processed_Breast_Cancer_raw_TPM_matrix.txt.gz",
+    "metadata": "GSE75688_final_sample_information.txt.gz",
+    "group": "cell type",
+    "donor": "patient id",
+    "label": "index3",
+    "groups": ["primary breast cancer", "metastatic breast cancer"],
+    "scale": "normalized",
+    "tissue": "Breast and lymph node",
+    "reference": "PMID 28474673",
+    "markers": {
+      "Immune": ["PTPRC", "LAPTM5", "IL2RG"],
+      "Stromal": ["HTRA1", "FBN1", "FAP"],
+      "Epithelial": ["KRT19", "CDH1", "EPCAM"],
+      "Myeloid": ["CD14", "CD68"]
+    },
+    "marker_source": "PMCID PMC5424158, author marker panels and monocyte/macrophage markers",
+    "annotationSource": "Author sample information, single cells only, index3 matched by sample"
+  },
+  "GSE103322": {
+    "file": "GSE103322_HNSCC_all_data.txt.gz",
+    "group": "tumor site",
+    "groups": ["Primary (oral cavity)", "Lymph node"],
+    "scale": "log",
+    "tissue": "Oral cavity and lymph node",
+    "reference": "PMID 29198524",
+    "annotationSource": "Cancer classification and non-cancer cell type in author matrix headers"
+  },
+  "GSE138852": {
+    "file": "GSE138852_counts.csv.gz",
+    "metadata": "GSE138852_covariates.csv.gz",
+    "group": "disease state",
+    "donor": "individuals",
+    "label": "oupSample.cellType",
+    "groups": ["control", "AD"],
+    "scale": "counts",
+    "tissue": "Entorhinal Cortex",
+    "reference": "PMID 31768052",
+    "unit": "two-person library pool",
+    "annotationSource": "Author covariates matched by nucleus barcode, library suffix matched to GEO individuals"
+  },
+  "GSE130148": {
+    "file": "GSE130148_raw_counts.csv.gz",
+    "metadata": "GSE130148_barcodes_cell_types.txt.gz",
+    "group": "location",
+    "donor": "ID",
+    "label": "celltype",
+    "groups": ["Dropseq_lower", "Dropseq_resection"],
+    "scale": "counts",
+    "tissue": "Lung",
+    "reference": "PMID 31209336",
+    "unit": "Drop-seq sample",
+    "annotationSource": "Author barcode table matched by cell.barcode"
+  },
+  "GSE125449": {
+    "file": "GSE125449_Set1_matrix.mtx.gz",
+    "files": ["GSE125449_Set1_matrix.mtx.gz", "GSE125449_Set2_matrix.mtx.gz"],
+    "metadata": {
+      "GSE125449_Set1_matrix.mtx.gz": "GSE125449_Set1_samples.txt.gz",
+      "GSE125449_Set2_matrix.mtx.gz": "GSE125449_Set2_samples.txt.gz"
+    },
+    "group": "cancer type",
+    "donor": "Sample",
+    "label": "Type",
+    "groups": ["Hepatocellular carcinoma", "Intrahepatic cholangiocarcinoma"],
+    "scale": "counts",
+    "tissue": "Liver",
+    "reference": "PMID 31588021",
+    "unit": "tumor sample",
+    "annotationSource": "Author Type linked by Cell Barcode and Sample within each platform (GPL18573 and GPL20301)"
+  },
+  "GSE120575": {
+    "file": "GSE120575_Sade_Feldman_melanoma_single_cells_TPM_GEO.txt.gz",
+    "group": "response",
+    "donor": "patient id (pre=baseline; post=on treatment)",
+    "groups": ["Non-responder", "Responder"],
+    "scale": "log",
+    "tissue": "Melanoma",
+    "reference": "PMID 30388456",
+    "annotationSource": "Sample identities in second matrix row linked to GEO response status, baseline samples only"
+  },
+  "GSE84133": {
+    "file": "GSE84133_RAW.tar",
+    "include": {"organism": ["Homo sapiens"]},
+    "group": "sex",
+    "donor": "gsm",
+    "label": "assigned_cluster",
+    "groups": ["male", "female"],
+    "scale": "counts",
+    "tissue": "Pancreas",
+    "reference": "PMID 27667365",
+    "annotationSource": "Author assigned_cluster in each human UMI table (GPL16791)"
+  },
+  "GSE118828": {
+    "file": "GSE118828_RAW.tar",
+    "include": {"diagnosis": ["HGSOC", "LGSOC"]},
+    "group": "site",
+    "donor": "subject id",
+    "groups": ["Primary", "Metastatic"],
+    "scale": "counts",
+    "tissue": "Ovary",
+    "reference": "PMID 30383866",
+    "annotationSource": "GEO specimen metadata restricted to high- or low-grade serous ovarian carcinoma"
+  },
+  "GSE138266": {
+    "file": "GSE138266_RAW.tar",
+    "include": {"source": ["Cerebrospinal fluid"]},
+    "group": "disease condition",
+    "donor": "title",
+    "groups": ["idiopathic intracranial hypertension", "Multiple Sclerosis"],
+    "scale": "counts",
+    "tissue": "Cerebrospinal fluid",
+    "reference": "PMID 31937773",
+    "annotationSource": "GEO disease condition, restricted to cerebrospinal fluid libraries"
+  },
+  "GSE116256": {
+    "file": "GSE116256_RAW.tar",
+    "include": {"title": ["AML1012-D0", "AML210A-D0", "AML314-D0", "AML328-D0", "AML329-D0", "AML371-D0", "AML419A-D0", "AML420B-D0", "AML475-D0", "AML556-D0", "AML707B-D0", "AML722B-D0", "AML870-D0", "AML916-D0", "AML921A-D0", "AML997-D0", "BM1", "BM2", "BM3", "BM4"]},
+    "group": "source",
+    "donor": "title",
+    "label": "CellType",
+    "groups": ["Bone marrow aspirate from healthy donor", "Bone marrow aspirate from AML patient"],
+    "scale": "counts",
+    "tissue": "Bone marrow",
+    "reference": "PMID 30827681",
+    "annotationSource": "CellType in corresponding author annotation file, diagnostic day 0 samples and unfractionated healthy marrow"
+  }
+}

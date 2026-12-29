@@ -251,6 +251,7 @@ async function ceRnaPrediction(genes,hubs,outputs){
   const refs=JSON.parse(await response('cerna-edges.json.gz').then(unzip));
   const min=outputs.cuts.ceSources;
   const measured=new Set(genes.map(row=>row.gene));
+  const assessCoverage=!outputs.personal||measured.size>0;
   const byMir=new Map();
   for(const [lnc,rows] of Object.entries(refs.lncTargets))for(const [mir,sources] of rows){
     if(sources.split(',').length<min)continue;
@@ -265,11 +266,12 @@ async function ceRnaPrediction(genes,hubs,outputs){
   links.sort((a,b)=>(b.sources+b.evidence).split(',').length-(a.sources+a.evidence).split(',').length||
     Number(measured.has(b.lnc))-Number(measured.has(a.lnc))||a.lnc.localeCompare(b.lnc));
   outputs.tsv('ceRNA-triplets',[['hub','miRNA','lncRNA','hub_sources','lncRNA_sources','lncRNA_measured','interpretation'],
-    ...links.map(x=>[x.hub,x.mir,x.lnc,x.evidence,x.sources,measured.has(x.lnc),'computationally predicted / hypothesis-generating'])]);
+    ...links.map(x=>[x.hub,x.mir,x.lnc,x.evidence,x.sources,assessCoverage?measured.has(x.lnc):'NA','computationally predicted / hypothesis-generating'])]);
   if(links.length)await outputs.figure(ceNetworkFigure(links),'ceRNA','Candidate lncRNA–miRNA–Hub paths. Edges indicate shared database annotations. Up to 12 paths are displayed across hubs.');
   const summary=links.length+' predicted ceRNA triplets linked '+new Set(links.map(x=>x.hub)).size+' of '+hubs.length+' hubs to '+new Set(links.map(x=>x.mir)).size+' miRNAs and '+new Set(links.map(x=>x.lnc)).size+' lncRNAs.';
   outputs.notes.push({supplement:true,label:'Predicted ceRNA links',references:['cerna'],methods:'We used GDCRNATools annotations to join mRNAs (miRTarBase, starBase, miRcode) and lncRNAs (miRcode, starBase, spongeScan) via a shared miRNA. Each edge required at least '+min+' database annotations.',
-    results:summary+(links.length?' One example was '+links[0].lnc+' / '+links[0].mir+' / '+links[0].hub+'.':' No triplets were detected under the prespecified criteria. Database coverage may be limited.')+' Matching lncRNA measurements were available for '+links.filter(x=>measured.has(x.lnc)).length+' paths.',
+    results:summary+(links.length?' One example was '+links[0].lnc+' / '+links[0].mir+' / '+links[0].hub+'.':' No triplets were detected under the prespecified criteria. Database coverage may be limited.')+
+      (assessCoverage?' Matching lncRNA measurements were available for '+links.filter(x=>measured.has(x.lnc)).length+' paths.':' Expression coverage was not assessed.'),
     discussion:'The ceRNA paths are computationally predicted / hypothesis-generating. Annotation overlap alone cannot demonstrate competition. Matched miRNA and lncRNA measurements and experimental validation would be needed.'});
   return {summary,brief:links.length+' predicted triplets',status:links.length?'completed':'empty'};
 }

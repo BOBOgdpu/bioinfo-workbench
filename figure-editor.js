@@ -6,10 +6,10 @@ const rawPlots=new WeakMap();
 const corePlots=['volcano','pca','heat'];
 const customPlots=new Set([...corePlots,'expressionCorrelation','venn','pathways','sampleQCPlot']);
 function plotDefaults(id){
-  const pair={up:'#ca5936',down:'#146b99'};
-  if(id==='volcano')return {...pair,neutral:'#a1acb9',radius:5,opacity:82};
-  if(id==='pca')return {...pair,ellipseUp:pair.up,ellipseDown:pair.down,fill:14,radius:9,opacity:78};
-  if(id==='heat')return {up:'#b33446',down:'#2871ac',limit:10,range:2};
+  const pair={up:'#be5237',down:'#216695'};
+  if(id==='volcano')return {...pair,neutral:'#98a6b0',radius:5,opacity:78};
+  if(id==='pca')return {...pair,ellipseUp:pair.up,ellipseDown:pair.down,fill:10,radius:10,opacity:84};
+  if(id==='heat')return {up:'#b64547',down:'#276b9a',limit:10,range:2};
   if(id==='expressionCorrelation')return {down:'#2859a8',up:'#d55864',fit:'#202e42',radius:10,opacity:78};
   if(id==='sampleQCPlot')return {down:'#316ab1',up:'#b74648',floor:0};
   if(id==='venn')return {first:'#5369c4',second:'#bb6557',fill:30};

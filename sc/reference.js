@@ -30,8 +30,9 @@ const cellReference=(()=>{
     }
     const result=[];
     for(const [cluster,rows] of Object.entries(Object.groupBy(markers,r=>r.cluster))){
-      const top=[...new Set(rows.filter(r=>+r.log2FC>0&&+r.pct>+r.pct_rest).sort((a,b)=>
-        (b.pct-b.pct_rest)*b.log2FC-(a.pct-a.pct_rest)*a.log2FC).map(r=>r.gene.toUpperCase()))].slice(0,100);
+      const effect=r=>Number(r.difference??r.log2FC);
+      const top=[...new Set(rows.filter(r=>effect(r)>0&&+r.pct>+r.pct_rest).sort((a,b)=>
+        (b.pct-b.pct_rest)*effect(b)-(a.pct-a.pct_rest)*effect(a)).map(r=>r.gene.toUpperCase()))].slice(0,100);
       const matches=signatures.map(s=>{
         const genes=top.filter(g=>s.genes.has(g));
         const score=genes.length/Math.sqrt(Math.max(1,top.length*s.genes.size));

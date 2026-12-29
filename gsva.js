@@ -124,7 +124,7 @@ function drawBoxComparison(ctx,center,halfWidth,height,q){
   ctx.restore();
 }
 
-const scoreReferenceColor='#267c94',scoreComparisonColor='#b45c45';
+const scoreReferenceColor='#216695',scoreComparisonColor='#be5237';
 function drawScoreHeatmap(id,title,subtitle,rows,nA,reference,comparison){
   const ctx=frame(id,title,subtitle,Boolean(state.cleanFigures));
   const n=rows[0].values.length;
@@ -186,7 +186,7 @@ function drawScoreBoxplots(id,title,subtitle,axis,rows,nA,reference,comparison){
     if(hasTests){
       drawBoxComparison(ctx,center,width*.18,371,row.q);
       ctx.font='25px Arial';ctx.fillText('P '+(row.p===0?'':'= ')+plotPValue(row.p),center,289,width-30);
-      ctx.fillStyle='#4e6476';ctx.fillText('FDR '+(row.q===0?'':'= ')+plotPValue(row.q),center,321,width-30);
+      ctx.fillStyle='#4e6476';ctx.fillText('BH-adjusted P '+(row.q===0?'':'= ')+plotPValue(row.q),center,321,width-30);
     }
     [row.values.slice(0,nA),row.values.slice(nA)].forEach((group,j)=>{
       const values=group.filter(Number.isFinite);
@@ -198,13 +198,17 @@ function drawScoreBoxplots(id,title,subtitle,axis,rows,nA,reference,comparison){
       for(const v of [hi,lo]){ctx.moveTo(x-15,y(v));ctx.lineTo(x+15,y(v));}
       ctx.stroke();
       ctx.fillStyle='#fff';ctx.fillRect(x-36,y(q3),72,Math.max(1,y(q1)-y(q3)));
-      ctx.strokeRect(x-36,y(q3),72,Math.max(1,y(q1)-y(q3)));
-      ctx.beginPath();ctx.moveTo(x-36,y(median));ctx.lineTo(x+36,y(median));ctx.stroke();
-      ctx.fillStyle=colors[j];ctx.globalAlpha=.48;
+      ctx.fillStyle=colors[j];ctx.globalAlpha=.16;
+      ctx.fillRect(x-36,y(q3),72,Math.max(1,y(q1)-y(q3)));
+      ctx.globalAlpha=values.length>150?.26:.48;
       values.forEach((value,k)=>{
-        ctx.beginPath();ctx.arc(x+(k*37%59)-29,y(value),5,0,Math.PI*2);ctx.fill();
+        const offset=((k+1)*.61803398875%1-.5)*60;
+        ctx.beginPath();ctx.arc(x+offset,y(value),values.length>150?3.8:5,0,Math.PI*2);ctx.fill();
       });
       ctx.globalAlpha=1;
+      ctx.strokeRect(x-36,y(q3),72,Math.max(1,y(q1)-y(q3)));
+      ctx.strokeStyle='#243546';ctx.lineWidth=4;
+      ctx.beginPath();ctx.moveTo(x-36,y(median));ctx.lineTo(x+36,y(median));ctx.stroke();
     });
   }
   ctx.font='26px Arial';ctx.textAlign='left';

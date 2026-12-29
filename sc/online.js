@@ -135,10 +135,7 @@ async function loadCohort(accession, ticket, signal){
       }
     });
   }else{
-    if(!remote){
-      el('nodeSettings').open=true;
-      throw Error('本站已发布三个示例的实测结果。计算其他 GSE 需要连接自部署服务，可在下方下载后端。');
-    }
+    if(!remote)return loadBrowserStudy(accession,report,signal);
     const api=new URL(remote);
     if(!(api.protocol==='https:' || (api.protocol==='http:' && ['localhost','127.0.0.1','[::1]'].includes(api.hostname))) ||
        api.username || api.password || api.search || api.hash)throw Error('请填写 HTTPS 服务地址，或本机 http://127.0.0.1:8787');
@@ -188,3 +185,192 @@ apiInput.onchange=()=>{
     try{localStorage.removeItem('sc.compute')}catch{}
   }
 };
+
+const scRelease=new URL(document.currentScript.src).search;
+function chooseMetadata(kind,values,reply) {
+  const panel=el('geoResolve');
+  panel.replaceChildren();
+  panel.hidden=false;
+  function select(title,items) {
+    const label=document.createElement('label');
+    label.textContent=title;
+    const input=document.createElement('select');
+    for(const [key,text] of items)input.add(new Option(text,key));
+    label.append(input);
+    panel.append(label);
+    return input;
+  }
+  const done=document.createElement('button');
+  done.className='primary';
+  done.textContent='确认并继续';
+  if(kind==='groups'){
+    const field=select('分组依据',Object.keys(values).map(k=>[k,k]));
+    const ref=select('参照组',[]),test=select('比较组',[]);
+    function refresh(){
+      for(const node of [ref,test]){
+        node.replaceChildren();
+        for(const [name,n] of Object.entries(values[field.value]))node.add(new Option(name+' · '+n+' 个细胞',name));
+      }
+      test.selectedIndex=1;
+      done.disabled=false;
+    }
+    ref.onchange=test.onchange=()=>{done.disabled=ref.value===test.value};
+    field.onchange=refresh;
+    refresh();
+    done.onclick=()=>reply([field.value,[ref.value,test.value]]);
+  }else{
+    const scale=select('表达矩阵标度',[['normalized','已标准化，未经对数转换'],['log','已做对数转换'],['counts','计数或期望计数']]);
+    done.onclick=()=>reply(scale.value);
+  }
+  panel.append(done);
+}
+
+function loadBrowserStudy(accession,report,signal){
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker('sc/compute-worker.js'+scRelease);
+    const panel=el('geoResolve');
+    function close(){
+      worker.terminate();
+      panel.hidden=true;
+      panel.replaceChildren();
+      signal.removeEventListener('abort',cancel);
+    }
+    function fail(reason){close(); reject(reason)}
+    function cancel(){fail(new DOMException('已取消','AbortError'))}
+    function reply(value){
+      if(signal.aborted)return;
+      panel.hidden=true;
+      worker.postMessage({reply:value});
+    }
+    signal.addEventListener('abort',cancel,{once:true});
+    worker.onerror=e=>fail(Error(e.message||'计算线程中断，请检查浏览器剩余内存或连接计算服务。'));
+    worker.onmessage=async({data})=>{
+      if(signal.aborted)return;
+      try{
+        if(data.progress)return report(data.progress);
+        if(data.error){
+          console.warn(data.detail);
+          throw Error(data.error);
+        }
+        const {kind,payload}=data;
+        if(kind==='markers'){
+          const {rows,tissue,species}=payload;
+          const matches=await cellReference.match(rows,tissue,species).catch(()=>[]);
+          return reply(matches);
+        }
+        if(kind==='symbols')return reply(await resolveSymbols(payload.ids,payload.species));
+        if(kind){
+          report(kind==='groups'?'有多个可用分组，请选择一组对比':'请确认表达矩阵的标度');
+          return chooseMetadata(kind,payload,reply);
+        }
+        const result=JSON.parse(data.output);
+        const zip=new JSZip();
+        for(const [name,rows] of Object.entries(result.data))zip.file(name+'.tsv',toTSV(rows));
+        for(const name of ['core','source','config','markerMap']){
+          zip.file((name==='markerMap'?'marker_map':name)+'.json',JSON.stringify(result[name]));
+        }
+        close();
+        resolve({...result,zip});
+      }catch(error){fail(error)}
+    };
+    worker.postMessage({accession});
+  });
+}
+
+// Keep the permutation unit at the donor level when both groups were sampled.
+function addDiversity(cohort) {
+  const {data,core,zip}=cohort;
+  if(!data.composition?.length||cohort.online)return;
+  const samples=new Map();
+  for(const row of data.composition){
+    const sample=row.sample||row.donor;
+    const donor=row.donor||sample;
+    const id=JSON.stringify([donor,row.group]);
+    if(!samples.has(id))samples.set(id,{sample,donor,group:row.group,counts:new Map()});
+    const group=samples.get(id).counts;
+    const amount=Number(row.cells??row.n??0);
+    group.set(row.cell_type,(group.get(row.cell_type)||0)+(amount>0?amount:+row.fraction));
+  }
+  const arms=[new Map(),new Map()];
+  data.diversity=[];
+  for(const {sample,donor,group,counts} of samples.values()){
+    const positive=[...counts.values()].filter(x=>x>0);
+    const total=positive.reduce((a,b)=>a+b,0);
+    if(!total)continue;
+    const shannon=positive.reduce((s,n)=>s-(n/total)*Math.log(n/total),0);
+    const richness=positive.length;
+    data.diversity.push({sample,donor,group,richness,shannon});
+    arms[group===core.reference?0:1].set(donor,[shannon,richness]);
+  }
+  data.diversity_tests=diversityTest(...arms);
+  for(const key of ['diversity','diversity_tests'])zip.file(key+'.tsv',toTSV(data[key]));
+}
+
+function diversityTest(a,b){
+  const shared=[...a.keys()].filter(k=>b.has(k));
+  const paired=shared.length>0;
+  const first=paired?shared.map(k=>a.get(k)):[...a.values()];
+  const second=paired?shared.map(k=>b.get(k)):[...b.values()];
+  const n=first.length,m=second.length,all=first.concat(second);
+  if(!n||!m)return [];
+  const sum=(arr,j)=>arr.reduce((s,v)=>s+v[j],0);
+  const observed=[0,1].map(j=>sum(second,j)/m-sum(first,j)/n);
+  const extreme=[0,0],limit=9999;
+  let possible=paired?2**n:1;
+  if(!paired){
+    for(let i=1;i<=Math.min(m,n)&&possible<=limit;i++)possible*=((m+n-i+1)/i);
+  }
+  const exact=Math.round(possible)<=limit;
+  const index=Array.from(all.keys());
+  const totals=[sum(all,0),sum(all,1)];
+  let trials=0,seed=3401;
+  function uniform(){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return seed/4294967296;
+  }
+  function count(){
+    for(let j=0;j<2;j++){
+      let total=0;
+      for(let i=0;i<n;i++)total+=all[index[i]][j];
+      const delta=(totals[j]-total)/m-total/n;
+      if(Math.abs(delta)+1e-10>=Math.abs(observed[j]))extreme[j]++;
+    }
+    trials++;
+  }
+  if(Math.min(m,n)>=2){
+    if(paired){
+      for(let t=0;t<Math.min(limit,possible);t++){
+        for(let i=0;i<n;i++){
+          const swap=exact?((t>>i)&1):uniform()<.5;
+          index[i]=swap?i+n:i;
+        }
+        count();
+      }
+    }else if(exact){
+      // Enumerate each subset of n reference labels once.
+      while(true){
+        count();
+        let k=n-1;
+        while(k>=0&&index[k]===m+k)k--;
+        if(k<0)break;
+        index[k]++;
+        for(let i=k+1;i<n;i++)index[i]=index[i-1]+1;
+      }
+    }else{
+      for(let t=0;t<limit;t++){
+        for(let i=0;i<n;i++){
+          const j=i+Math.floor(uniform()*(m+n-i));
+          [index[i],index[j]]=[index[j],index[i]];
+        }
+        count();
+      }
+    }
+  }
+  const p=extreme.map(x=>trials?(exact?x/trials:(x+1)/(trials+1)):'');
+  return ['Shannon','Richness'].map((metric,j)=>({
+    metric,difference:observed[j],reference_n:n,test_n:m,p:p[j],
+    padj:trials?Math.min(2*p[j],Math.max(...p)):'',
+    method:(paired?'paired ':'unpaired ')+(exact?'exact':'Monte Carlo')+' permutation',
+    permutations:trials
+  }));
+}

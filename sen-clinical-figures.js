@@ -3,8 +3,8 @@
 function senClinicalFigures(d) {
   const panels = [];
   const width = 1120;
-  const ink = '#182F43', muted = '#4D6476', grid = '#D8E2E9';
-  const blue = '#256698', red = '#BD4546', teal = '#107D73';
+  const ink = '#182F43', muted = '#4D6476', grid = '#DFE7EC';
+  const blue = '#216695', red = '#BE5237', teal = '#11776E';
   const valid = Number.isFinite;
   const number = x => String(+x.toPrecision(4)).replace(/^-/,'−');
   const label = {age:'Age (years)',grade:'Grade',sex:'Sex'};

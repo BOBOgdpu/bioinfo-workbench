@@ -126,3 +126,43 @@ dialog details{padding:12px 0;border-top:1px solid var(--line)}
 #nodeSettings .link { margin:6px 0 0; padding-left:0 }
 #inputs #paperStyle { margin-top:.6rem }
 #source,#story,#counts { overflow-wrap:anywhere }
+#plans .plans button {padding:13px 15px}
+#plans .plans small {color:var(--accent);font-weight:600;letter-spacing:.03em}
+#plans .plans span {line-height:1.55}
+#plans .plans button:focus-visible {outline:3px solid var(--accent);outline-offset:3px}
+#plans .plans [aria-disabled=true] {opacity:.72}
+#plans .plans [aria-pressed=true]::after {border-color:var(--accent);background:var(--accent)}
+#planOutline {margin-top:1rem}
+#planOutline summary {font-size:.875rem;cursor:pointer;color:var(--accent)}
+#planPreview {
+  position:fixed;z-index:25;width:min(460px,45vw);max-height:calc(100dvh - 24px);
+  overflow:auto;overscroll-behavior:contain;
+  padding:18px 22px 15px;background:#fff;border:1px solid var(--line);border-radius:14px;
+  box-shadow:0 12px 40px #27255526;
+}
+#planPreview h3 {font-size:1.05rem}
+#planPreview p,#outlineBody p {margin:.3rem 0 .4rem;color:var(--sub);line-height:1.55;font-size:.85rem}
+#planPreview ol,#outlineBody ol {padding:0;margin:.4rem 0 0;list-style:none}
+#planPreview li,#outlineBody li {padding:.52rem 0;border-top:1px solid var(--line);font-size:.84rem;line-height:1.48}
+#planPreview li strong,#outlineBody li strong {display:block;margin-bottom:.13rem;font-size:.9rem}
+#planPreview li span,#outlineBody li span {color:var(--sub)}
+#summaryCard h3 {font-size:1rem;margin-top:1.25rem}
+#coverage {margin-top:.5rem}
+#coverage div+div {border-top:1px solid var(--line)}
+#coverage span {text-align:right}
+#workspace>.bar .actions {flex-wrap:wrap}
+#workspace .plotbar .actions {min-width:0;max-width:100%}
+#workspace #tabs button {font-size:.86rem}
+#interpretation:not(:empty) {margin-top:10px;padding:12px 14px;border-left:3px solid var(--accent);background:var(--tint);border-radius:0 6px 6px 0;color:var(--ink);font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+#workspace .viewer #caption {margin-top:6px}
+@media (max-width:990px), (hover:none) {
+  #planPreview {display:none}
+  #planOutline summary {min-height:36px;line-height:36px}
+}
+@media (max-width:690px) {
+  #workspace .bar .actions,#workspace .plotbar .actions {width:100%}
+  #workspace .actions select,#workspace .actions input {flex:1}
+  #workspace #tabs {scroll-snap-type:x proximity}
+  #workspace #tabs button {min-height:42px;scroll-snap-align:start}
+  #workspace .viewer {padding-inline:10px}
+}

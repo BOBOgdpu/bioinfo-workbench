@@ -5,8 +5,8 @@
 function toxFigures(d) {
   const figures = [];
   const width = 1120, mid = width / 2;
-  const ink = '#182F43', muted = '#506579', grid = '#D6E1E9', white = '#FFFFFF';
-  const blue = '#25639B', red = '#B84244', teal = '#15796F', gray = '#727F8B';
+  const ink = '#182F43', muted = '#506579', grid = '#DFE7EC', white = '#FFFFFF';
+  const blue = '#216695', red = '#BE5237', teal = '#11776E', gray = '#727F8B';
   const fmt = n => Number(n).toLocaleString('en-US');
   const count = (n,label) => fmt(n)+' '+label+(n===1 ? '' : 's');
   const unique = values => [...new Set(values)];
