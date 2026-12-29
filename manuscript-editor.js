@@ -2,7 +2,7 @@
 
 // Assemble the two languages from one run. The same code also handles reports
 // reconstructed from an earlier archive with the original figure bytes.
-const reportingRelease='bulk-2.21.3-r1';
+const reportingRelease='bulk-2.21.3-r2';
 const sourceRepository='https://github.com/BOBOgdpu/bioinfo-workbench/tree/pages-v63';
 
 function manuscriptContext(study,zh){
@@ -92,6 +92,10 @@ function studyAbstract(c){
     const sens=(100*cv.sensitivity).toFixed(1)+'%',spec=(100*cv.specificity).toFixed(1)+'%';
     results.push(say('合并折外预测的 AUC 为 '+(+cv.AUC).toFixed(3)+'。在阈值 '+cv.cutoff+' 下，灵敏度为 '+sens+'，特异度为 '+spec+'。',
       'The pooled out-of-fold AUC was '+(+cv.AUC).toFixed(3)+'. At a threshold of '+cv.cutoff+', sensitivity was '+sens+' and specificity was '+spec+'.'));
+    const training=rows('CV-training-audit');
+    const empty=training.filter(x=>x.model_features==='intercept only').length;
+    if(empty)results.push(say('主轮交叉验证中，'+training.length+' 个训练折有 '+empty+' 个未筛得特征，仅按训练集阳性率预测。',
+      'In the primary validation, '+empty+' of '+training.length+' training folds yielded no features, so predictions for their held-out samples used the training prevalence alone.'));
   }else if(module&&hubs.length){
     const overlap=rows('WGCNA-DEG-intersection').length;
     results.push(say(module.module+' 模块中有 '+overlap+' 个基因同时通过模块和差异筛选，拓扑排名后保留 '+hubs.length+' 个候选基因。',

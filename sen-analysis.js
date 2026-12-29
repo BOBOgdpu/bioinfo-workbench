@@ -304,6 +304,33 @@ function senScoreTable(d,rows){
   return [header,...rows.slice(1)];
 }
 
+// Retained sample indices may be a subset or in a different order than GEO.
+function senPlatformAudit(d,outputs){
+  if(!d.k||!state.geoImport?.platforms?.length)return;
+  const field=state.metadata?.find(x=>x.label==='platform');
+  if(!field)return;
+  const platforms=d.indices.map(i=>String(field.values[i]||'').trim().toUpperCase());
+  const known=new Set(platforms.filter(x=>/^GPL\d+$/.test(x)));
+  if(known.size<2)return;
+  const groups=new Map();
+  platforms.forEach((value,i)=>{
+    const name=known.has(value)?value:'Unknown';
+    if(!groups.has(name))groups.set(name,Array(d.k).fill(0));
+    groups.get(name)[d.cluster[i]-1]++;
+  });
+  const rows=Array.from(groups,([label,counts])=>({label,counts}));
+  const nested=!groups.has('Unknown')&&d.cluster.every(k=>rows.filter(row=>row.counts[k-1]>0).length===1);
+  d.platformAudit={rows,nested};
+  outputs.tsv('platform-by-cluster',[
+    ['platform',...Array.from({length:d.k},(_,i)=>'C'+(i+1)),'total'],
+    ...rows.map(x=>[x.label,...x.counts,x.counts.reduce((a,b)=>a+b,0)])
+  ]);
+  outputs.tsv('sample-platform',[
+    ['sample','platform','subtype'],
+    ...d.samples.map((id,i)=>[id,known.has(platforms[i])?platforms[i]:'Unknown',d.cluster[i]])
+  ]);
+}
+
 // Inspect the partition after clustering. Source labels never enter K selection.
 function senSpecimens(d,outputs){
   const labels=d.indices.map(i=>String(state.samples[i].group||'').trim());
@@ -428,6 +455,10 @@ async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables})
   const r=senContrast(d,d.groups,...d.labels);
   d.counts=[r.nA,r.nB];
   senSpecimens(d,outputs);
+  senPlatformAudit(d,outputs);
+  if(d.platformAudit)mark('Platform by cluster','completed',d.n+' samples','Descriptive cross-tabulation','GEO',
+    d.platformAudit.rows.map(x=>x.label+' '+x.counts.join('/')).join(' · '),
+    d.platformAudit.nested?'Every cluster is confined to a single platform':'Multiple platforms in the analyzed cohort');
   if(d.specimenGroups.length)mark('Source by cluster','completed',d.n+' samples','Descriptive cross-tabulation','Input labels',
     d.specimenGroups.map(x=>x.label+' '+x.counts.join('/')).join(' · '),'Composition of C1 through C'+d.k);
   if(m)outputs.tsv('cohort-characteristics',senCohortTable(d,false));

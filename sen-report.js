@@ -38,6 +38,14 @@ function senCandidateSummary(root,m){
   root.append(details);
 }
 
+function senPlatformNote(audit,t){
+  if(!audit)return '';
+  return audit.nested?t('每个表达簇的样本均来自同一平台。平台效应可能影响分簇，尚不能据此认定生物学亚型。',
+    'Each expression cluster contained specimens from a single platform. Platform effects may contribute to this partition, limiting its interpretation as biological subtypes.'):
+    t('样本来自多个平台，平台差异可能影响表达聚类和簇间比较。',
+      'Platform differences may contribute to the clustering and the contrasts between expression clusters.');
+}
+
 function senSummary(d){
   const root=$('senResult');
   root.replaceChildren();
@@ -62,6 +70,11 @@ function senSummary(d){
     const metric=d.pac.find(x=>x.k===d.k);
     stat(lng('共识聚类','Consensus clusters'),'K = '+d.k);
     stat(lng('轮廓系数 · 共识距离 / 表达距离','Silhouette · consensus / expression'),fmt(metric.silhouette)+' / '+fmt(metric.expression));
+    if(d.platformAudit){
+      add('small',lng('各平台样本数，按表达簇顺序排列','Specimens by platform in cluster order'));
+      for(const row of d.platformAudit.rows)stat(row.label,row.counts.join(' / '));
+      add('strong',senPlatformNote(d.platformAudit,lng));
+    }
     if(d.specimenGroups.length){
       add('small',lng('各输入组在表达簇中的样本数，依次为 ','Specimens per input label in ')+Array.from({length:d.k},(_,i)=>'C'+(i+1)).join(' / '));
       for(const row of d.specimenGroups)stat(row.label,row.counts.join(' / '));
@@ -261,7 +274,7 @@ async function senExport(d,groups,outputs,audit,tables,session,revision){
     usableEndpoints:d.usableEndpoints,survivalExclusion:d.reason,LM22:d.lmEstimator,
     specimenGroups:d.specimenGroups,sensitivity:d.sensitivity&&{label:d.sensitivity.label,arms:d.sensitivity.arms,selection:'Largest labeled stratum with at least 5 specimens per arm. Full-cohort labels and scores fixed.'},
     model:d.model?.methods,warnings:d.model?.warnings,logrank:d.model?.logrank,subtypeK:d.k,subsampling:.8,reps:100,clusteringSeed:2026,
-    networkPower:d.beta,networkFallback:d.fallback,groupOrder:d.labels,panels:composites.map(x=>x.keys)},null,2));
+    platformAudit:d.platformAudit,networkPower:d.beta,networkFallback:d.fallback,groupOrder:d.labels,panels:composites.map(x=>x.keys)},null,2));
   const stem=d.model?'CellAge-ML-survival':'CellAge-subtypes';
   const name=datasetFilename(stem+'.docx');
   for(const [file,doc] of [[name,drafts.en],[chineseWordName(name),drafts.zh]]){
@@ -351,6 +364,7 @@ function senManuscript(d,figures,zh){
     t('我们在 '+d.source+' 的 '+d.n+' 份标本中分析了 '+d.matched+' 个具有表达变异的 CellAge 基因。','We examined '+d.matched+' variable CellAge genes in '+d.n+' specimens from '+d.source+'.'),
     m?methodGuide:t('我们比较各表达簇的转录谱和推断的免疫组成。','We compared transcriptional programs and inferred immune composition across expression clusters.'),
     subtype?subtype+t('。','.'):'',
+    d.platformAudit?.nested?senPlatformNote(d.platformAudit,t):'',
     m?t('死亡 '+m.events+' 例。117 种组合中，'+m.completed+' 种获得完整折外预测。嵌套筛选流程的折外 C 指数为 '+n(m.cIndex)+'。','We observed '+m.events+' deaths. Of 117 specifications, '+m.completed+' yielded complete out-of-fold predictions. The nested selection procedure achieved a pooled C index of '+n(m.cIndex)+'.'):'',
     example,
     d.immune.length?immuneCount+t('。','.'):'',
@@ -435,6 +449,11 @@ function senManuscript(d,figures,zh){
       subtype+t('，分别为 ', ' comprising ')+join(sizes)+
       t('。按共识距离计算的平均轮廓系数为 '+n(metric.silhouette)+'，PAC 为 '+n(metric.pac)+'。按标准化表达谱欧氏距离计算，轮廓系数为 '+n(metric.expression),
         '. The mean silhouette was '+n(metric.silhouette)+' on consensus distances (PAC '+n(metric.pac)+') and '+n(metric.expression)+' on Euclidean distances in standardized expression space')+cite('consensus','pac','cdf')+t('。','.'));
+    if(d.platformAudit){
+      const distribution=d.platformAudit.rows.map(x=>x.label+' ('+x.counts.join('/')+')').join(t('、',', '));
+      results.push(t('按 C1 至 C'+d.k+' 顺序，各平台的样本数为 '+distribution+'。',
+        'Sample counts across C1 to C'+d.k+' were '+distribution+'. ')+senPlatformNote(d.platformAudit,t));
+    }
     if(strata.length){
       const distribution=strata.map(x=>label(x.label)+' ('+x.total+')').join(t('、',', '));
       results.push(t('标本来源包括'+distribution,'The cohort comprised '+distribution)+cite('specimens')+t('。','. ')+
