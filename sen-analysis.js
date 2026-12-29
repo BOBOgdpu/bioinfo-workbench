@@ -456,9 +456,10 @@ async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables})
   d.expressionByGene=new Map(related.map(g=>[g.name,g.values]));
   senSummary(d);
   const groups=senFigureGroups(d);
-  for(const g of groups){
-    for(const p of g.panels){
-      figureNames[p.name]=[p.titleZh,p.titleEn];
+  for(const [i,g] of groups.entries()){
+    for(const [j,p] of g.panels.entries()){
+      const label=String(i+1)+(g.panels.length>1?figurePanelLetter(j):'');
+      figureNames[p.name]=['图 '+label+'　'+p.titleZh,'Figure '+label+'  '+p.titleEn];
       outputs.progress(lng('正在生成图件 · ','Rendering · ')+lng(p.titleZh,p.titleEn));
       await outputs.figure(p.canvas,p.name,p.en,false);
       p.canvas=previews.at(-1).canvas;

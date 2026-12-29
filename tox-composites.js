@@ -69,19 +69,21 @@ function toxFigureCanvas(panels,labelPanels=true) {
   const tiles = [];
   let y = margin;
   for (let i=0; i<panels.length;) {
-    const summary = i===0 && panels[i].name==='tox-dock-scores' && panels.length%2===1;
+    const workflow = i===0 && panels[i].name==='sen-workflow' && panels.length%2===1;
+    const summary = workflow || (i===0 && panels[i].name==='tox-dock-scores' && panels.length%2===1);
     const row = panels.slice(i,i+(summary ? 1 : columns));
     i += row.length;
     const slot = (width - 2*margin - gap*(row.length-1)) / row.length;
     const wide = row.length === 1 && columns === 2;
-    const height = Math.min(wide ? width*.71 : width*1.14,
+    const height = Math.min(workflow ? width*.47 : wide ? width*.71 : width*1.14,
       Math.max(...row.map(({canvas}) => slot * canvas.height / canvas.width)));
-    for (const [j,{canvas}] of row.entries()) {
+    for (const [j,{canvas,name}] of row.entries()) {
       const scale = Math.min(slot/canvas.width, height/canvas.height);
       const w = canvas.width*scale, h = canvas.height*scale;
       const x = margin + j*(slot+gap) + (slot-w)/2;
       const top = y + heading + (height-h)/2;
-      tiles.push({canvas, x, top, w, h, scale, baseline:y+48});
+      const letterX=name?.startsWith('sen-')?margin+j*(slot+gap):x;
+      tiles.push({canvas, x, top, w, h, scale, letterX, baseline:y+48});
     }
     y += heading + Math.ceil(height) + gap;
   }
@@ -94,12 +96,12 @@ function toxFigureCanvas(panels,labelPanels=true) {
   ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = '#16283e';
   ctx.font = 'bold 52px Arial, sans-serif';
-  for (const [i,{canvas,x,top,w,h,scale,baseline}] of tiles.entries()) {
+  for (const [i,{canvas,x,top,w,h,scale,letterX,baseline}] of tiles.entries()) {
     if (!(w>0 && h>0 && x>=margin-.1 && top>=baseline &&
           x+w<=page.width-margin+.1 && top+h<=page.height-margin+.1)) {
       throw Error('Invalid panel bounds for '+panels[i].name);
     }
-    if(labelPanels)ctx.fillText(figurePanelLetter(i),x+6,baseline);
+    if(labelPanels)ctx.fillText(figurePanelLetter(i),letterX+6,baseline);
     ctx.drawImage(canvas,x,top,w,h);
     // Embed unmodified drawing commands. vectorFile applies the paper palette
     // once to the complete sheet, preserving panel-specific color edits.
