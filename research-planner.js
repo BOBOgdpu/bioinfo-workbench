@@ -584,7 +584,22 @@ function installResearchPlanner(){
   let manualSelection=['toxicology','senescence'].includes(requested);
   if(manualSelection)selection=requested;
   installSenOptions();
-  $('senGSE').addEventListener('input',()=>{if(!checking&&!running)clearPlanOutput();});
+  let clinicalSource='';
+  function resetFollowUp(){
+    $('senUpload').value='';
+    $('senUnit').value='auto';
+    clinicalSource='';
+  }
+  for(const field of ['senUpload','senUnit']){
+    $(field).addEventListener('change',()=>{
+      clinicalSource=senRequestedGSE()||state.source||'';
+    });
+  }
+  $('senGSE').addEventListener('input',()=>{
+    if(checking||running)return;
+    if(clinicalSource&&clinicalSource!==senRequestedGSE())resetFollowUp();
+    clearPlanOutput();
+  });
   installToxOptions();
   const choices = new Map();
   for (const [key, plan] of Object.entries(researchProtocols)) {
@@ -701,11 +716,12 @@ function installResearchPlanner(){
     if(state.matrix!==currentMatrix){
       // Retain a manually selected protocol across data changes. Recheck all new inputs.
       currentMatrix=state.matrix;
-      if(!checking){
-        $('senGSE').value=/^GSE\d+$/.test(state.source)?state.source:'';
-        $('senUpload').value='';
-        $('senUnit').value='auto';
-      }
+      const loadedGSE=/^GSE\d+$/.test(state.source)?state.source:'';
+      // Only a follow-up file supplied for this specific pending import can carry over.
+      const pendingSen=checking&&selection==='senescence'&&loadedGSE&&senRequestedGSE()===loadedGSE;
+      if(!pendingSen||(clinicalSource&&clinicalSource!==loadedGSE))resetFollowUp();
+      else clinicalSource=loadedGSE;
+      $('senGSE').value=loadedGSE;
       $('rpPackageStatus').replaceChildren();
       contrastKey='';
       message('rpReuseStatus','');

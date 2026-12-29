@@ -275,6 +275,10 @@ $('demo').onclick=()=>action('demo','geoStatus',demo);
 $('geo').onclick=()=>action('geo','geoStatus',async()=>{
   clearImportStatus();
   const id=$('accession').value.trim().toUpperCase();
+  if(state.matrix&&id!==state.source){
+    $('confirmGroups').checked=false;
+    resetResults();
+  }
   if (!/^GSE[1-9]\d{0,8}$/.test(id)) throw Error(lng('请输入有效的 GSE 编号。','Enter a valid GSE accession.'));
   await importGeo(id);
 });

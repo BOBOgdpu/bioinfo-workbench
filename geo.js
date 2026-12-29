@@ -29,14 +29,19 @@ async function readGeoSeries(url,preview=false){
   const res=await geoFetch(url);
   const reader=res.body.pipeThrough(new DecompressionStream('gzip')).getReader();
   const decoder=new TextDecoder();
-  let text='',length=0;
+  let text='',length=0,readingTable=false;
   try {
     for(;;){
       const {done,value}=await reader.read();
       if(done)return text+decoder.decode();
       length+=value.byteLength;
       text+=decoder.decode(value,{stream:true});
-      if(!text.includes('!series_matrix_table_begin') || length===value.byteLength){
+      if(length>100*1024*1024)throw Error('Series Matrix exceeds the browser import limit');
+      // Once the header is complete, avoid flattening and rescanning the entire
+      // growing matrix on every decompression chunk.
+      if(readingTable&&!preview)continue;
+      readingTable=text.includes('!series_matrix_table_begin');
+      if(!readingTable || length===value.byteLength){
         const header=text.slice(0,text.lastIndexOf('\n')+1);
         if(geoAssay(seriesMetadata(header)))return header;
       }
@@ -49,7 +54,6 @@ async function readGeoSeries(url,preview=false){
         }
         if(length>8*1024*1024)return text.slice(0,text.lastIndexOf('\n')+1);
       }
-      if(length>100*1024*1024)throw Error('Series Matrix exceeds the browser import limit');
     }
   } finally {await reader.cancel().catch(()=>{});}
 }
@@ -121,8 +125,13 @@ function geoSeriesScale(series,matrix){
       if(value>100)high[i]++;
     }
   }
-  const logged=series.processing.some(s=>/\blog(?:\s*[-_]?\s*2|₂|arithm(?:ic)?)?\b/i.test(s));
-  if(logged)return maximum<50 && minimum>-50?'log':'unknown';
+  // A survival log-rank test describes the endpoint, not the expression scale.
+  const logged=series.processing.some(s=>/\blog(?:\s*[-_]?\s*2|₂|arithm(?:ic)?)?\b/i.test(
+    s.replace(/\blog[\s‐‑–—-]*rank\b/gi,'')
+  ));
+  const rma=series.processing.some(s=>/\b(?:gcrma|rma|robust multi[- ]?array average)\b/i.test(s));
+  if(logged)return maximum<50&&minimum>-50?'log':'unknown';
+  if(rma&&observed.every(n=>n>=100)&&minimum>-50&&maximum<50)return 'log';
   if(minimum<0 || series.processing.some(s=>/\bratios?\b/i.test(s)))return 'unknown';
   if(!observed.every((count,i)=>count>=100 && high[i]>count*.01))return 'unknown';
   for(const {values} of matrix.rows){

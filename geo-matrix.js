@@ -112,7 +112,7 @@ const GeoMatrix = (() => {
     if (combined) return combined;
     const fields = options.filter(m => binary(m.values));
     const priorities = [
-      /^(?:group|group name|disease(?: state| status)?|diagnosis|phenotype|condition|experimental group|sample group|case.control|tumou?r status|disease type|tumou?r\/non[- ]?tumou?r)$/i,
+      /^(?:group|group name|disease(?: state| status)?|affected status(?: \(disease state\))?|diagnosis|phenotype|condition|experimental group|sample group|case.control|tumou?r status|disease type|tumou?r\/non[- ]?tumou?r)$/i,
       /^(?:treatment|treatment group|stimulus|genotype|tissue type|sample type|tissue|source name ch1)$/i
     ];
     for (const pattern of priorities) {
