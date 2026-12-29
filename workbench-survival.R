@@ -1,3 +1,4 @@
+survival_split <- function() {
 # A single training split for the senescence signature. p counts gene
 # columns; any trailing columns are predeclared clinical covariates.
 dataFile <- "/tmp/wb-surv-data.tsv"
@@ -294,3 +295,140 @@ lines <- vapply(requests, function(request) {
 }, character(1))
 header <- paste(csv(means), csv(sd), csv(z), sep="\t")
 paste(c(header, lines), collapse="\n")
+}
+
+survival_metrics <- function(mode, x, targets) {
+  if (mode == "screen") {
+    p <- 2 * pnorm(-abs(x[1,]))
+    return(cbind(p,p.adjust(p, "BH")))
+  }
+  t <- x[1,]
+  e <- x[2,]
+  n <- length(t)
+  scores <- x[-(1:2),,drop=FALSE]
+  if (mode == "concordance") {
+    credit <- numeric(nrow(scores))
+    pairs <- 0
+    for (i in which(e==1)) {
+      mask <- t > t[i] | (t == t[i] & e == 0)
+      pairs <- pairs + sum(mask)
+      other <- scores[,mask,drop=FALSE]
+      own <- scores[,i]
+      credit <- credit + rowSums(own > other) + 0.5*rowSums(own == other)
+    }
+    return(cbind(pairs,credit,if (pairs) credit/pairs else -1))
+  }
+  if (mode == "baseline") {
+    # Held-out outcomes are masked, and only training scores set the scale.
+    train <- which(t > 0)
+    train <- train[order(-t[train], method="radix")]
+    times <- sort(unique(t[train]))
+    end <- which(c(diff(t[train]) != 0, TRUE))
+    d <- rev(diff(c(0,cumsum(e[train])[end])))
+    return(do.call(rbind,lapply(seq_len(nrow(scores)), function(i) {
+      eta <- scores[i,]
+      z <- eta[train]
+      cutoff <- median(z)
+      mu <- mean(z)
+      scale <- sd(z)
+      hazard <- cumsum(d/rev(cumsum(exp(z))[end]))
+      h <- c(0,hazard)[1+findInterval(targets,times)]
+      prob <- unlist(lapply(h, function(v) if (v>0) -expm1(-v*exp(eta)) else numeric(n)))
+      relative <- if (scale>0) (eta-mu)/scale else numeric(n)
+      c(cutoff,mu,scale,if (scale>0) (cutoff-mu)/scale else 0,hazard[d>0],relative,prob)
+    })))
+  }
+
+  riskTable <- function(indices) {
+    tt <- sort(unique(t[indices]))
+    index <- match(t[indices],tt)
+    count <- tabulate(index,nbins=length(tt))
+    deaths <- tabulate(index[e[indices]==1],nbins=length(tt))
+    atRisk <- rev(cumsum(rev(count)))
+    list(time=tt,count=count,d=deaths,risk=atRisk,survival=cumprod(1-deaths/atRisk))
+  }
+  full <- riskTable(seq_len(n))
+  tt <- full$time
+  risk <- full$risk
+  d <- full$d
+  g <- c(1,cumprod(ifelse(risk>d,(risk-full$count)/(risk-d),1)))
+  if (mode=="horizons") {
+    horizon <- function(a) {
+      cases <- sum(t<=a & e>0)
+      controls <- sum(t>a)
+      censor <- g[1+findInterval(a,tt)]
+      if (a<targets[1] && cases>=5 && controls>=5 && censor>=.05)
+        c(a,cases,controls,censor)
+    }
+    standard <- do.call(rbind,lapply(c(12,36,60),horizon))
+    if (!is.null(standard)) return(standard)
+    times <- tt[d>0]
+    for (a in times[order(abs(times-median(t[e>0])),method="radix")]) {
+      candidate <- horizon(a)
+      if (!is.null(candidate)) return(matrix(candidate, nrow=1L))
+    }
+    return(matrix(0,1L,4L))
+  }
+  if (mode!="summary") stop("Invalid validation mode")
+  # Row tags 1–7 give high/low KM, log-rank, metrics, ROC, DCA, calibration.
+  high <- scores[1,]>0
+  curve <- function(indices, tag) {
+    r <- riskTable(indices)
+    initial <- c(tag,0,1,length(indices),0,0)
+    if (!length(indices)) return(matrix(initial,nrow=1L))
+    rbind(initial,cbind(tag,r$time,r$survival,r$risk,r$d,r$count-r$d))
+  }
+  highN <- tabulate(match(t[high],tt),nbins=length(tt))
+  f <- rev(cumsum(rev(highN)))/risk
+  delta <- sum(e[high])-sum(d*f)
+  variance <- sum(d*f*(1-f)*(risk-d)/pmax(1,risk-1))
+  chi <- if (variance>0) delta^2/variance else -1
+  logrank <- c(3,chi,if (chi>=0) pchisq(chi,1,lower.tail=FALSE) else -1,0,0,0)
+  out <- rbind(curve(which(high),1),curve(which(!high),2),logrank)
+  before <- g[match(t,tt)]
+  for (j in seq_along(targets)) {
+    a <- targets[j]
+    pred <- scores[j+1L,]
+    positive <- (t <= a & e>0)/before
+    negative <- (t > a)/g[1+findInterval(a,tt)]
+    cases <- sum(positive)
+    controls <- sum(negative)
+    use <- which(positive+negative>0)
+    ix <- use[order(-pred[use],method="radix")]
+    end <- c(diff(pred[ix])!=0,TRUE)
+    fp <- c(0,pmin(1,cumsum(negative[ix])[end]/controls))
+    tp <- c(0,pmin(1,cumsum(positive[ix])[end]/cases))
+    auc <- sum(diff(fp)*(tp[-1]+tp[-length(tp)])/2)
+    brier <- mean(positive*(1-pred)^2 + negative*pred^2)
+    thresholds <- seq_len(80L)/100
+    cost <- thresholds/(1-thresholds)
+    benefit <- vapply(seq_along(cost),function(i)
+      sum((positive-negative*cost[i])[pred>=thresholds[i]])/n, numeric(1))
+    out <- rbind(out,c(4,j,auc,brier,0,0),cbind(5,j,fp,tp,0,0),
+                 cbind(6,j,thresholds,benefit,(cases-controls*cost)/n,0))
+    ix <- order(pred,method="radix")
+    bins <- min(5,max(2,floor(n/15)))
+    start <- 0L
+    for (k in seq_len(bins)) {
+      end <- floor(k*n/bins+0.5)
+      if (end<=start) next
+      while (end<n && pred[ix[end]]==pred[ix[end+1L]]) end <- end+1L
+      members <- ix[(start+1L):end]
+      r <- riskTable(members)
+      observed <- 1-c(1,r$survival)[1+findInterval(a,r$time)]
+      if (max(r$time)>=a || observed==1)
+        out <- rbind(out,c(7,j,mean(pred[members]),observed,length(members),0))
+      start <- end
+    }
+  }
+  out
+}
+
+if (exists("validationMode",inherits=FALSE)) {
+  result <- survival_metrics(validationMode,x,validationTargets)
+  # write.table rounds to 15 significant digits. Preserve near-tied
+  # probabilities, event times and thresholds across the worker boundary.
+  result <- matrix(sprintf("%.17g", result), nrow=nrow(result))
+} else {
+  survival_split()
+}

@@ -366,6 +366,8 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     await step('TF–hub annotations',d.hubs.length,'Exact targets','TRRUST human v2','Regulation',()=>toxRegulators(d,outputs));
   }
   if(d.profile.docking&&d.hubs.length){
+    // Vina needs its own WASM heap. Release the Python worker after the last statistical test.
+    bulkSession?.releasePython?.();
     await step('Hub–pollutant docking',d.hubs.length,'Human receptors · PubChem CID','AutoDock Vina 1.2.7','Exploratory',()=>toxScreenHubs(d,outputs));
   }else mark('Hub–pollutant docking','empty',d.hubs.length,'Human receptors','AutoDock Vina 1.2.7',d.profile.docking?'No prioritized hubs':'Disabled by user','Exploratory');
   if($('toxDock').files.length)await step('Imported TF docking',d.tf.length,'Matched TF only','Imported scores','Exploratory',()=>toxDocking(d,outputs));

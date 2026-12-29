@@ -25,7 +25,10 @@ async function networkFiles(tsv,labels,fit){
     if(available.includes(key)){
       try{
         const data=JSON.parse(await unzip(await response('network-cache/'+key+'.json.gz')));
-        if(data.traits&&data.membership)return {...data,version:data.version+' (exact-input WebR cache)'};
+        if(data.traits&&data.membership){
+          recordBulkCache('runNetwork');
+          return {...data,version:data.version+' (exact-input WebR cache)'};
+        }
       }catch{ /* Run the same R code if the cached file is unavailable. */ }
     }
   }

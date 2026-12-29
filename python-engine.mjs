@@ -65,6 +65,7 @@ export const participantContrasts = (...args) => call('participant_contrasts', .
 export const pathwayActivity = (...args) => call('empirical_gsva', ...args);
 export const fitRidge = (...args) => call('fit_ridge', ...args);
 export const overlapTests = (...args) => call('overlap_tests', ...args);
+export const fisherExact = table => call('response_fisher', table);
 export const bootstrapEffects = (...args) => call('bootstrap_effects', ...args);
 export const rankHubs = (...args) => call('rank_hubs', ...args);
 export const geneSetTest = (...args) => call('run_gsea', ...args);
@@ -79,3 +80,4 @@ export const fitModel2Pathways = (...args) => call('fit_model2_pathways', ...arg
 export const model3Spearman = (...args) => call('model3_spearman', ...args);
 export const hubContrasts = (...args) => call('hub_contrasts', ...args);
 export const cvMetrics = (...args) => call('cv_metrics', ...args);
+export const survivalMetrics = (mode, matrix, targets=[]) => call('survival_metrics', mode, matrix, targets);

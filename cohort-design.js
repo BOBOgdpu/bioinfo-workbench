@@ -156,7 +156,7 @@ async function assessSelection(r,outputs,selections=tissueSelections(r)){
 
 async function recordCohort(r,outputs,mark){
   const c=r.cohort,d=r.design;
-  const designLabel=r.method+' '+r.version;
+  const designLabel=engineMethod(r.method)+' '+r.version;
   const selections=d.repeated?tissueSelections(r):[];
   const included=new Set(r.indices);
   outputs.tsv('samples',[['sample','group','participant','histology','subtype'],...r.indices.map(i=>{
@@ -191,6 +191,8 @@ async function recordCohort(r,outputs,mark){
 }
 
 function countProtocol(r){
+  if(pythonPlan()&&r.method==='voom')return 'We removed features with fewer than 10 total counts. Python estimated observation-level precision weights from the mean–variance trend using prefilter library totals without TMM rescaling.'+
+    (r.fitInfo.includes('blocked')?' We re-estimated weights with the consensus participant correlation.':'');
   return r.method==='voom'?'Features with fewer than 10 total counts were removed. Normalization used prefilter library totals (no TMM rescaling) and voom observation-level precision weights.'+
     (r.fitInfo.includes('blocked')?' We re-estimated voom weights with the consensus participant correlation.':''):
     'DESeq2 used size-factor normalization after retaining features with at least 10 total counts.';

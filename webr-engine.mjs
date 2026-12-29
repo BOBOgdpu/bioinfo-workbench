@@ -770,6 +770,11 @@ export async function overlapTests(tests) {
   return values.map(row => row[0]);
 }
 
+export async function fisherExact(table) {
+  const [[p]] = await numericAnalysis(table, 'result <- matrix(stats::fisher.test(x, alternative="two.sided")$p.value,1)');
+  return p;
+}
+
 export async function participantContrasts(scores, blocks) {
   const group = [], subject = [];
   blocks.forEach((arms, id) => arms.forEach((ids, arm) => ids.forEach(i => {
@@ -879,4 +884,11 @@ export async function cvMetrics(prob, labels, decision=0.5) {
   if (!Number.isFinite(decision)) throw Error('Invalid threshold');
   return numericAnalysis([prob,labels],(await bulkProgram('workbench-contrasts.R'))+
     '\nresult <- cv_metrics(x[1,],x[2,],'+decision+')');
+}
+
+export async function survivalMetrics(mode, matrix, targets=[]) {
+  if (!['screen','concordance','baseline','horizons','summary'].includes(mode) ||
+      !targets.every(Number.isFinite)) throw Error('Invalid survival validation settings');
+  const settings = 'validationMode <- "' + mode + '"\nvalidationTargets <- as.numeric(c(' + targets.join(',') + '))\n';
+  return numericAnalysis(matrix, settings + await bulkProgram('workbench-survival.R'));
 }

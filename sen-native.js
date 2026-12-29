@@ -1,6 +1,6 @@
 'use strict';
 
-// Shared fold allocation, validation metrics and audit for both native engines.
+// Shared fold allocation and audit. All validation statistics run in the selected engine.
 // Rows are subjects, times are positive months and 1 denotes an observed death.
 async function senNativeSurvival(X, time, event, names, clinical, progress, engine, language) {
   const n = X.length;
@@ -34,21 +34,6 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
   const inner = 3;
   const seed = 20251107;
   const sum = values => values.reduce((total, x) => total + x, 0);
-  const squared = x => x * x;
-  function median(values) {
-    const sorted = Array.from(values).sort((a, b) => a - b);
-    return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
-  }
-
-  // Two-sided normal tail, also used for a one-degree-of-freedom chi-square.
-  function normalTail(z) {
-    const x = Math.abs(z) / Math.SQRT2;
-    const t = 1 / (1 + 0.5 * x);
-    const poly = [-1.26551223, 1.00002368, 0.37409196, 0.09678418, -0.18628806,
-      0.27886807, -1.13520398, 1.48851587, -0.82215223, 0.17087277];
-    return Math.min(1, t * Math.exp(-x * x + poly.reduceRight((value, c) => value * t + c)));
-  }
-
   function partitions(subjects, count, state) {
     const sets = Array.from({length: count}, () => []);
     let offset = 0;
@@ -70,22 +55,13 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
     });
   }
 
-  // A death is observable before a censoring at the same time. Simultaneous
-  // deaths do not establish an ordering. Equal predictions earn half credit.
-  function concordance(subjects, scores) {
-    let pairs = 0, credit = 0;
-    for (let a = 0; a < subjects.length; a++) {
-      const i = subjects[a];
-      if (!event[i]) continue;
-      for (let b = 0; b < subjects.length; b++) {
-        const j = subjects[b];
-        if (time[i] > time[j] || (time[i] === time[j] && event[j])) continue;
-        pairs++;
-        if (scores[a] > scores[b]) credit++;
-        else if (scores[a] === scores[b]) credit += 0.5;
-      }
-    }
-    return {pairs, credit, cIndex: pairs ? credit / pairs : null};
+  // Keep held-out outcomes outside the fit. Evaluate all options for a split
+  // together, after prediction, to avoid one interpreter call per model.
+  async function concordances(subjects, predictions) {
+    if (!predictions.length) return [];
+    return engine.survivalMetrics('concordance', [
+      subjects.map(i => time[i]), subjects.map(i => event[i]), ...predictions
+    ]);
   }
 
   // In decreasing time order the prefix ending at each tied group is its
@@ -177,20 +153,22 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
       ({model, parameter, pairs: 0, credit: 0, errors: []})));
     for (const [k, {train, test}] of partitions(subjects, inner, state).entries()) {
       const split = await trainingSplit(train, state * 10 + k, options.flat());
-      for (const family of options) {
-        for (const option of family) {
-          try {
-            const fit = split.fitModel(option);
-            const scores = test.map(fit.predict);
-            if (!scores.every(Number.isFinite)) throw Error('Nonfinite validation scores');
-            const {pairs, credit} = concordance(test, scores);
-            option.pairs += pairs;
-            option.credit += credit;
-          } catch (error) {
-            option.errors.push('inner ' + (k + 1) + ': ' + error.message);
-          }
+      const available = [];
+      for (const option of options.flat()) {
+        try {
+          const fit = split.fitModel(option);
+          const scores = test.map(fit.predict);
+          if (!scores.every(Number.isFinite)) throw Error('Nonfinite validation scores');
+          available.push({option, scores});
+        } catch (error) {
+          option.errors.push('inner ' + (k + 1) + ': ' + error.message);
         }
       }
+      const values = await concordances(test, available.map(v => v.scores));
+      available.forEach(({option}, i) => {
+        option.pairs += values[i][0];
+        option.credit += values[i][1];
+      });
     }
     return options.map(family => {
       const valid = family.filter(o => !o.errors.length && o.pairs);
@@ -206,62 +184,17 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
     const eta = data.order.map(fit.predict);
     if (!eta.every(v => Number.isFinite(v) && Math.abs(v) < 300)) throw Error('Unstable training predictors');
 
-    const cutoff = median(eta);
-    const mean = sum(eta) / eta.length;
-    const sd = Math.sqrt(sum(eta.map(x => squared(x - mean))) / (eta.length - 1));
-    const baseline = [];
-    let risk = 0, hazard = 0;
-    for (const group of data.groups) {
-      for (let r = group.start; r < group.end; r++) risk += Math.exp(eta[r]);
-      if (group.d) baseline.push({time: group.time, hazard: group.d / risk});
-    }
-    baseline.reverse();
-    for (const point of baseline) {
-      hazard += point.hazard;
-      point.hazard = hazard;
-    }
-    const scoreCutoff = sd ? (cutoff - mean) / sd : 0;
-    return {...fit, cutoff, mean, sd, scoreCutoff, baseline, innerC: option.credit / option.pairs};
+    return {...fit, innerC: option.credit / option.pairs};
   }
 
   const splits = partitions(ids, outer, seed);
   const fold = Array(n), high = Array(n), folds = [];
-  const evaluation = riskSets(ids);
-  const ascending = evaluation.groups.slice().reverse();
-  // Estimate marginal censoring survival G(t) with deaths preceding censorings
-  // at ties. These evaluation weights never enter training or model selection.
-  let g = 1;
-  const caseWeight = Array(n);
-  for (const group of ascending) {
-    const survivors = group.end - group.d;
-    for (let j = group.start; j < group.end; j++) caseWeight[evaluation.order[j]] = 1 / g;
-    if (survivors) g *= group.start / survivors;
-    group.g = g;
-  }
   const followup = Math.min(...splits.map(({train}) => Math.max(...train.map(i => time[i]))));
-  function horizonAt(t) {
-    const cases = ids.filter(i => event[i] && time[i] <= t).length;
-    const controls = ids.filter(i => time[i] > t).length;
-    let censorSurvival = 1;
-    for (const group of ascending) {
-      if (group.time > t) break;
-      censorSurvival = group.g;
-    }
-    if (t >= followup || cases < 5 || controls < 5 || censorSurvival < 0.05) return null;
-    return {time: t, cases, controls, censorSurvival};
-  }
-  let targets = [12, 36, 60].map(horizonAt).filter(Boolean);
-  if (!targets.length) {
-    const middle = median(ids.filter(i => event[i]).map(i => time[i]));
-    const alternatives = ascending.filter(group => group.d)
-      .sort((a, b) => Math.abs(a.time - middle) - Math.abs(b.time - middle));
-    for (const group of alternatives) {
-      const target = horizonAt(group.time);
-      if (target) {
-        targets = [target];
-        break;
-      }
-    }
+  const horizons = await engine.survivalMetrics('horizons', [time, event], [followup]);
+  const targets = horizons.filter(row => row[0] > 0).map(([time, cases, controls, censorSurvival]) =>
+    ({time, cases, controls, censorSurvival}));
+  const targetTimes = targets.map(t => t.time);
+  if (!targets.length || ![12,36,60].includes(targetTimes[0])) {
     warnings.push(targets.length
       ? 'Standard horizons lacked support. The exploratory horizon is the supported event time nearest the median death time.'
       : 'Insufficient follow-up for time-specific evaluation with at least five cases and five controls.');
@@ -273,22 +206,22 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
   }
   const oof = ledger();
   const records = new Map(analyses.map(model => [model, ledger()]));
-  function predictFold(fit, test, record, k) {
-    const eta = test.map(fit.predict);
-    test.forEach((i, j) => {
-      record.rawScores[i] = eta[j];
-      record.scores[i] = fit.sd ? (eta[j] - fit.mean) / fit.sd : 0;
-    });
-    record.foldC[k] = concordance(test, eta).cIndex;
-    targets.forEach((target, k) => {
-      let hazard = 0;
-      for (const point of fit.baseline) {
-        if (point.time > target.time) break;
-        hazard = point.hazard;
-      }
-      test.forEach((i, j) => {
-        record.predictions[k][i] = hazard ? -Math.expm1(-hazard * Math.exp(eta[j])) : 0;
-      });
+  async function estimateBaselines(subjects, data, fits) {
+    if (!fits.length) return;
+    const train = new Set(subjects);
+    const times = data.groups.filter(g => g.d).map(g => g.time).reverse();
+    const estimates = await engine.survivalMetrics('baseline', [
+      ids.map(i => train.has(i) ? time[i] : 0), ids.map(i => train.has(i) ? event[i] : 0),
+      ...fits.map(({fit}) => ids.map(fit.predict))
+    ], targetTimes);
+    fits.forEach((v, j) => {
+      const row = estimates[j];
+      const [cutoff, mean, sd, scoreCutoff] = row;
+      const baseline = times.map((time,i) => ({time, hazard:row[i+4]}));
+      Object.assign(v.fit, {cutoff, mean, sd, scoreCutoff, baseline});
+      const offset = 4 + times.length;
+      v.scores = row.slice(offset,offset+n);
+      v.predictions = targets.map((_,k) => row.slice(offset+(k+1)*n,offset+(k+2)*n));
     });
   }
 
@@ -297,22 +230,29 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
   async function trainCandidates(subjects, state, foldNumber) {
     const choices = await tune(subjects, state);
     const split = await trainingSplit(subjects, state, choices);
-    const valid = [];
+    const fittedModels = [];
     for (const option of choices) {
       const row = {fold: foldNumber, algorithm: option.model.name, parameter: option.parameter,
         innerC: option.invalid ? null : option.credit / option.pairs};
       attempts.push(row);
       try {
         const fit = fitted(split, option);
-        if (!fit.sd) throw Error('Constant training predictor');
+
         Object.assign(row, {parameter: fit.parameter, lambda: fit.lambda, features: fit.features,
           genes: fit.weights.map(w => w.gene), status: 'fitted'});
-        valid.push({model:option.model, fit, row});
+        fittedModels.push({model:option.model, fit, row});
       } catch (error) {
         row.status = 'unavailable';
         row.reason = error.message;
       }
     }
+    await estimateBaselines(subjects, split.data, fittedModels);
+    const valid = fittedModels.filter(({fit, row}) => {
+      if (fit.sd > 0) return true;
+      row.status = 'unavailable';
+      row.reason = 'Constant training predictor';
+      return false;
+    });
     const ranking = valid.filter(v => !v.model.inputs).sort((a, b) => b.fit.innerC - a.fit.innerC);
     if (!ranking.length) throw Error('No eligible survival combination in split ' + foldNumber + '. Check follow-up and variable genes.');
     ranking[0].row.chosen = true;
@@ -322,15 +262,22 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
   for (const [k, {train, test}] of splits.entries()) {
     progress({step:k+1,total:outer+1});
     const {valid, chosen, data} = await trainCandidates(train, seed + k + 1, k + 1);
-    for (const {model, fit, row} of valid) {
+    const evaluable = valid.filter(({fit, row}) => {
+      if (test.every(i => Number.isFinite(fit.predict(i)))) return true;
+      if (fit === chosen) throw Error('Nonfinite score from the selected survival model.');
+      row.status = 'unavailable';
+      row.reason = 'Nonfinite held-out score';
+      return false;
+    });
+    const estimates = await concordances(test, evaluable.map(v => test.map(v.fit.predict)));
+    for (const [j, {model, fit, row, scores, predictions}] of evaluable.entries()) {
       const record = records.get(model);
-      if (test.some(i => !Number.isFinite(fit.predict(i)))) {
-        if (fit === chosen) throw Error('Nonfinite score from the selected survival model.');
-        row.status = 'unavailable';
-        row.reason = 'Nonfinite held-out score';
-        continue;
+      for (const i of test) {
+        record.rawScores[i] = fit.predict(i);
+        record.scores[i] = scores[i];
+        targets.forEach((_, h) => { record.predictions[h][i] = predictions[h][i]; });
       }
-      predictFold(fit, test, record, k);
+      record.foldC[k] = estimates[j][0] ? estimates[j][2] : null;
       row.testC = record.foldC[k];
       if (fit !== chosen) continue;
       record.selected++;
@@ -351,117 +298,50 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
     }
   }
 
-  function kmCurve(subjects) {
-    const data = riskSets(subjects);
-    const curve = [{time: 0, survival: 1, atRisk: subjects.length, events: 0, censored: 0}];
-    let survival = 1;
-    for (const {time, start, end, d} of data.groups.reverse()) {
-      survival *= 1 - d / end;
-      curve.push({time, survival, atRisk: end, events: d, censored: end - start - d});
+  // Numeric row tags are shared by the R and Python validation interfaces.
+  // This layer only restores the named plot and manuscript data structures.
+  const km = {high:[],low:[]};
+  const logrank = {};
+  async function metrics(record) {
+    const horizons = targets.map((target,k) => ({
+      ...target, predictions:record.predictions[k], roc:[], dca:[], calibration:[]
+    }));
+    const rows = await engine.survivalMetrics('summary',
+      [time,event,high.map(Number),...record.predictions], targetTimes);
+    for (const [tag, id, a, b, c, d] of rows) {
+      if (tag <= 2 && record === oof) {
+        (tag === 1 ? km.high : km.low).push({time:id,survival:a,atRisk:b,events:c,censored:d});
+      } else if (tag === 3 && record === oof) {
+        logrank.chi2 = id < 0 ? null : id;
+        logrank.p = a < 0 ? null : a;
+      } else if (tag === 4) {
+        Object.assign(horizons[id-1], {auc:a,brier:b});
+      } else if (tag === 5) {
+        horizons[id-1].roc.push({fpr:a,tpr:b});
+      } else if (tag === 6) {
+        horizons[id-1].dca.push({threshold:a,model:b,all:c,none:d});
+      } else if (tag === 7) {
+        horizons[id-1].calibration.push({predicted:a,observed:b,n:c});
+      }
     }
-    return curve;
+    const [pairs,,value] = pooled.get(record);
+    return {cIndex:pairs ? value : null,pairs,horizons,scores:record.scores,
+      rawScores:record.rawScores,foldC:record.foldC};
   }
-
-  function logRank() {
-    let atRisk = 0, difference = 0, variance = 0;
-    for (const {start, end, d} of evaluation.groups) {
-      let observed = 0;
-      for (let j = start; j < end; j++) {
-        const i = evaluation.order[j];
-        if (high[i]) {
-          atRisk++;
-          observed += event[i];
-        }
-      }
-      const fraction = atRisk / end;
-      difference += observed - d * fraction;
-      if (end > 1) variance += d * fraction * (1 - fraction) * (end - d) / (end - 1);
-    }
-    if (variance <= 0) return {chi2: null, p: null};
-    const chi2 = squared(difference) / variance;
-    return {chi2, p: normalTail(Math.sqrt(chi2))};
-  }
-
-  function calibrationBins(t, probabilities) {
-    const order = ids.slice().sort((i, j) => probabilities[i] - probabilities[j]);
-    const bins = Math.min(5, Math.max(2, Math.floor(n / 15)));
-    const points = [];
-    let start = 0;
-    for (let k = 1; k <= bins; k++) {
-      let end = Math.round(k * n / bins);
-      if (end <= start) continue;
-      while (end < n && probabilities[order[end - 1]] === probabilities[order[end]]) end++;
-      const members = order.slice(start, end);
-      const curve = kmCurve(members);
-      const predicted = sum(members.map(i => probabilities[i])) / members.length;
-      let survival = 1;
-      for (const point of curve) {
-        if (point.time > t) break;
-        survival = point.survival;
-      }
-      if (curve[curve.length - 1].time >= t || survival === 0) {
-        points.push({predicted, observed: 1 - survival, n: members.length});
-      }
-      start = end;
-    }
-    return points;
-  }
-
-  function timeMetrics(target, predictions, detailed) {
-    const {time: t, censorSurvival} = target;
-    const positive = ids.map(i => event[i] && time[i] <= t ? caseWeight[i] : 0);
-    const negative = ids.map(i => time[i] > t ? 1 / censorSurvival : 0);
-    const cases = sum(positive), controls = sum(negative);
-    const order = ids.filter(i => positive[i] || negative[i]).sort((a, b) => predictions[b] - predictions[a]);
-    const roc = [{fpr: 0, tpr: 0}];
-    let tp = 0, fp = 0, auc = 0, brier = 0;
-    for (let start = 0; start < order.length;) {
-      const score = predictions[order[start]];
-      let end = start;
-      while (end < order.length && predictions[order[end]] === score) {
-        const i = order[end++];
-        tp += positive[i];
-        fp += negative[i];
-        brier += positive[i] * squared(1 - score) + negative[i] * squared(score);
-      }
-      const fpr = Math.min(1, fp / controls), tpr = Math.min(1, tp / cases);
-      const last = roc[roc.length - 1];
-      auc += (fpr - last.fpr) * (tpr + last.tpr) / 2;
-      roc.push({fpr, tpr});
-      start = end;
-    }
-    if (!detailed) return {auc};
-    const dca = Array.from({length: 80}, (_, k) => {
-      const threshold = (k + 1) / 100;
-      const cost = threshold / (1 - threshold);
-      let benefit = 0;
-      for (const i of order) {
-        if (predictions[i] >= threshold) benefit += positive[i] - negative[i] * cost;
-      }
-      return {threshold, model: benefit / n, all: (cases - controls * cost) / n, none: 0};
-    });
-    return {...target, auc, roc, predictions, brier: brier / n, dca,
-      calibration: calibrationBins(t, predictions)};
-  }
-
-  function metrics(record) {
-    const {cIndex, pairs} = concordance(ids, record.scores);
-    const horizons = targets.map((target, k) => timeMetrics(target, record.predictions[k], true));
-    return {cIndex, pairs, horizons, scores: record.scores, rawScores: record.rawScores,
-      foldC: record.foldC};
-  }
-  const km = {high: kmCurve(ids.filter(i => high[i])), low: kmCurve(ids.filter(i => !high[i]))};
-  const logrank = logRank();
 
   // Retune on all patients using new inner folds, without using outer test performance.
   progress({step:outer+1,total:outer+1});
   const refit = await trainCandidates(ids, seed + outer + 1, 'refit');
   const full = refit.data;
   const {predict: unused, ...final} = refit.chosen;
+  const completeRecords = [oof,...records.values()].filter(r => r.scores.every(Number.isFinite));
+  const summary = await concordances(ids, completeRecords.map(r => r.scores));
+  const pooled = new Map(completeRecords.map((record,i) => [record,summary[i]]));
+  const primary = await metrics(oof);
   const candidates = models.map(model => {
     const record = records.get(model);
     const complete = record.scores.every(Number.isFinite);
-    const cIndex = complete ? concordance(ids, record.scores).cIndex : null;
+    const cIndex = complete && pooled.get(record)[0] ? pooled.get(record)[2] : null;
     const history = attempts.filter(item => item.algorithm === model.name);
     const failures = history.filter(item => item.reason).map(item => item.fold + ': ' + item.reason);
     return {name:model.name, selector:model.selector, kind:model.kind,
@@ -470,13 +350,9 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
       status:complete ? 'complete OOF' : 'incomplete OOF', failures};
   });
   const completed = candidates.filter(c => Number.isFinite(c.cIndex)).length;
-  const screen = full.ranked.map(({gene, z}) => ({gene, z, p: normalTail(z),
-    selected: folds.filter(f => f.genes.includes(gene)).length}));
-  let q = 1;
-  for (let j = screen.length - 1; j >= 0; j--) {
-    q = Math.min(q, screen[j].p * screen.length / (j + 1));
-    screen[j].q = q;
-  }
+  const tests = await engine.survivalMetrics('screen', [full.ranked.map(r => r.z)]);
+  const screen = full.ranked.map(({gene,z}, i) => ({gene,z,p:tests[i][0],q:tests[i][1],
+    selected:folds.filter(f => f.genes.includes(gene)).length}));
   let comparisons = null;
   if (covariates.length) {
     const clinicalFits = refit.valid.filter(v => v.model.inputs);
@@ -484,7 +360,7 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
       comparisons = {};
       for (const {model, fit} of clinicalFits) {
         const {predict, ...params} = fit;
-        comparisons[model.inputs] = {...params, ...metrics(records.get(model))};
+        comparisons[model.inputs] = {...params, ...await metrics(records.get(model))};
       }
     } else warnings.push('Clinical comparison unavailable in at least one split.');
   }
@@ -504,7 +380,7 @@ async function senNativeSurvival(X, time, event, names, clinical, progress, engi
     'We retuned and refitted the final specification on the full cohort. Full-data screening P values used Benjamini–Hochberg adjustment. Internal performance estimates describe the selection procedure.'
   ].filter(Boolean).join(' ');
   return {n, events, outer, inner, seed, method: 'Nested survival cross-validation',
-    ...final, ...metrics(oof), high, fold, km, logrank, candidates, screen, folds, attempts, completed,
+    ...final, ...primary, high, fold, km, logrank, candidates, screen, folds, attempts, completed,
     clinical: comparisons, warnings, methods};
 }
 

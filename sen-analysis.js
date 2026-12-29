@@ -390,24 +390,16 @@ async function senWithinLabel(d,genes,contrast,outputs){
     ...result.scores.map(x=>x.family+' '+x.rows.filter(r=>r.q<.05).length+'/'+x.rows.length)].filter(Boolean).join(' · ')};
 }
 
-function senResponse(d,outputs){
+async function senResponse(d,outputs){
   const rows=[0,1].map(group=>{
     const values=d.ici.filter((x,i)=>d.groups[i]===group&&x!==null);
     return {n:values.length,hits:values.reduce((a,b)=>a+b,0)};
   });
   if(rows.some(x=>x.n<2))return;
   const [a,b]=rows;
-  const k=a.hits+b.hits,n=a.n+b.n;
-  // Two-sided Fisher test conditional on the observed margins.
-  const logFact=[0];
-  for(let i=1;i<=n;i++)logFact.push(logFact.at(-1)+Math.log(i));
-  const choose=(x,y)=>logFact[x]-logFact[y]-logFact[x-y];
-  const logProb=x=>choose(a.n,x)+choose(b.n,k-x)-choose(n,k);
-  let p=0;
-  for(let x=Math.max(0,k-b.n);x<=Math.min(a.n,k);x++){
-    if(logProb(x)<=logProb(a.hits)+1e-10)p+=Math.exp(logProb(x));
-  }
-  d.response={a,b,p:Math.min(1,p)};
+  const table=rows.map(({hits,n})=>[hits,n-hits]);
+  const p=await (await analysisEngine()).fisherExact(table);
+  d.response={a,b,p};
   outputs.tsv('ICI-response',[['group','known_response','responders','fraction','Fisher_two_sided_P'],
     ...rows.map((x,i)=>[d.labels[i],x.n,x.hits,x.hits/x.n,d.response.p])]);
 }
@@ -466,7 +458,7 @@ async function runSenescence({outputs,audit,mark,step,previews,savePlot,tables})
     }else if(!m&&d.specimenGroups.length){
       mark('Within-label sensitivity','dependency','Input groups','≥5 per arm','Fixed clusters','No eligible stratum','Same-cohort sensitivity');
     }
-    senResponse(d,outputs);
+    await senResponse(d,outputs);
   }else mark('Group comparison','dependency',d.counts.join(' / '),'n ≥ 2 per group','OOF','Insufficient risk group support','Descriptive analysis');
   mark('ICI response',d.response?'completed':'dependency',d.ici.filter(x=>x!==null).length+' known','≥2 per group','Fisher',
     d.response?'P = '+reportP(d.response.p):'Observed ICI outcomes required','Association');

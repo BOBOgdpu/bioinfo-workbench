@@ -33,11 +33,27 @@ function engineText(label) {
     .replace(/WebR/g,'Pyodide');
 }
 
-function renderBulkEngine() {
+function configureBulkMethod(survival) {
+  const menu=$('method');
+  const hideDESeq=pythonPlan()||survival;
+  if (hideDESeq && menu.value==='DESeq2') menu.value='voom';
+  for (const option of menu.options) {
+    option.dataset.rText ??= option.textContent;
+    if (option.value==='DESeq2') option.disabled=option.hidden=hideDESeq;
+    else option.textContent=pythonPlan() ? (option.value==='limma'?'Python · EB · log₂':'Python · weighted EB · counts') : option.dataset.rText;
+  }
+}
+
+function renderBulkEngine(survival=false) {
+  configureBulkMethod(survival);
   $('rpEngineTitle').textContent=lng('分析语言','Analysis language');
   $('rpEngineHelp').textContent=pythonPlan()
     ?lng('SciPy · scikit-learn。首次运行需加载 Python，聚类与 R 可能有差异。','SciPy · scikit-learn. Python loads on first use. Clusters can differ from R.')
     :lng('limma · e1071。五套方案共用此选择，计算在浏览器内完成。','limma · e1071. Applies to all five protocols in this browser.');
+  if(survival && $('method').value==='voom'){
+    const model=engineMethod('voom');
+    $('rpEngineHelp').textContent=lng('本方案对 counts 使用 '+model+'。','This protocol analyzes counts with '+model+'.');
+  }
   $('rpEngineInfo').textContent=lng('计算说明与源码','Implementation and source');
   $('rpEngineScope').textContent=lng(
     '所选语言运行统计模型。Python 对 log₂ 表达量使用经验贝叶斯线性模型，对 counts 使用精度加权模型。DESeq2 仅供 R 选择。数据读取、分折、汇总、绘图及文档生成共用网页代码，对接使用独立的 Vina 引擎。',
@@ -45,13 +61,6 @@ function renderBulkEngine() {
   const link=$('rpEngineSource');
   link.href='https://github.com/BOBOgdpu/bioinfo-workbench/blob/pages-v63/'+(pythonPlan()?'python':'webr')+'-engine.mjs';
   link.textContent=lng('查看 '+bulkLanguage()+' 计算入口 ↗',bulkLanguage()+' implementation ↗');
-  const menu=$('method');
-  if (pythonPlan() && menu.value==='DESeq2') menu.value='voom';
-  for (const option of menu.options) {
-    option.dataset.rText ??= option.textContent;
-    if (option.value==='DESeq2') option.disabled=option.hidden=pythonPlan();
-    else option.textContent=pythonPlan() ? (option.value==='limma'?'Python · EB · log₂':'Python · weighted EB · counts') : option.dataset.rText;
-  }
 }
 
 function changeBulkEngine() {
@@ -66,7 +75,7 @@ async function withBulkEngine(protocol, run) {
   const language=bulkLanguage();
   message('researchRunStatus',lng('正在加载 '+language+' 计算环境，首次运行需要下载依赖…','Loading '+language+' and dependencies…'));
   const module=await bulkEngine();
-  const audit={language,protocol,source:state.source,release:releaseQuery,calls:{},failures:[],
+  const audit={language,protocol,source:state.source,release:releaseQuery,calls:{},cached:{},failures:[],
     shared:'JavaScript coordinates data input, matching, resampling, post-processing, visualization and export. External resources and optional tools have their own implementations.'};
   const engine={};
   for (const [name,fn] of Object.entries(module)) {
@@ -84,7 +93,7 @@ async function withBulkEngine(protocol, run) {
       }
     };
   }
-  bulkSession={language,engine};
+  bulkSession={language,engine,releasePython:language==='Python'?module.shutdown:null};
   archivedEngine=audit;
   try {
     if (language==='Python') audit.packages=await engine.checkAnalysisPackages();
@@ -100,6 +109,12 @@ function saveEngineAudit(folder,path) {
   if (!archivedEngine) return;
   archivedEngine.source=state.source;
   folder.file(path+'/engine-audit.json',JSON.stringify(archivedEngine,null,2));
+}
+
+function recordBulkCache(method) {
+  if (!bulkSession) return;
+  const cached=archivedEngine.cached;
+  cached[method]=(cached[method]||0)+1;
 }
 
 async function planRankHubs(edges, top, count, maxVisits=200000) {

@@ -1,6 +1,11 @@
 """Statistical calculations for optional bulk analyses."""
 import numpy as np
-from scipy.stats import false_discovery_control, hypergeom
+from scipy.stats import false_discovery_control, fisher_exact, hypergeom
+
+
+def response_fisher(table):
+    """Conditional two-sided test of observed binary response counts."""
+    return float(fisher_exact(table, alternative="two-sided").pvalue)
 
 
 def cmap_scores(matrix):

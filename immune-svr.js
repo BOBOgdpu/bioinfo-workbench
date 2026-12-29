@@ -72,6 +72,7 @@ async function runImmuneSvr(r,planScale=null){
     }
   }
   const {immuneSvr}=await analysisEngine();
+  if(saved)recordBulkCache('immuneSvr');
   const results=saved??await immuneSvr(matched,22);
   const detailed=[],stats=[];
   for(const [i,name] of names.entries()){

@@ -249,7 +249,7 @@ async function planTf(r,hubs,outputs){
   const defs=advancedGmt(gmt).filter(([name])=>name.endsWith(' human')).map(([name,set])=>[name.slice(0,-6),set]);
   const text=defs.map(([name,set])=>[name,'TRRUST',...set].join('\t')).join('\n');
   const input=genes.map(row=>({gene:row.gene,call:selected.has(row.gene)?'up':''}));
-  const ora=overrepresentation(input,text,'up');
+  const ora=await bulkOra(input,text,'up');
   const tables=[['TF','hub_overlap','p','padj','targets'],...ora.terms.map(x=>[x.name,x.overlap.length,x.p,x.q,x.overlap.join(';')])];
   outputs.tsv('TRRUST-hub-enrichment',tables);
   const ranked=ora.terms.filter(row=>row.overlap.length).map(row=>[row.name,new Set(row.overlap)]);

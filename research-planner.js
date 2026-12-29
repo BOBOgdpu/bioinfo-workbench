@@ -766,6 +766,7 @@ function installResearchPlanner(){
     refresh();
   }
   function refresh(){
+    renderBulkEngine(selection==='senescence');
     const files={dgidb:$('rpDrug').files[0]};
     const ref=$('reference').value,test=$('case').value;
     const selected=(state.samples||[]).filter(s=>s.group&&(s.group===ref||s.group===test));

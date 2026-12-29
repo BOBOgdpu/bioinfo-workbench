@@ -281,3 +281,134 @@ def survival_split(tsv, grid, p, seed):
         except (ValueError, FloatingPointError, RuntimeError, np.linalg.LinAlgError) as exc:
             lines.append("error\t" + " ".join(str(exc).split())[:200])
     return "\n".join(lines)
+
+
+def survival_metrics(mode, matrix, targets):
+    """Validation is separate from fitting. Rows are endpoints followed by predictions."""
+    from math import erfc
+
+    x = np.asarray(matrix, dtype=float)
+    if mode == "screen":
+        p = np.array([erfc(abs(z)/np.sqrt(2)) for z in x[0]])
+        q = np.minimum.accumulate((p*len(p)/np.arange(1, len(p)+1))[::-1])[::-1]
+        return np.column_stack((p, np.minimum(1, q))).tolist()
+
+    t, e = x[:2]
+    n = len(t)
+    scores = x[2:]
+    if mode == "concordance":
+        # At a tied time an event precedes censoring. Tied deaths are incomparable.
+        credit = np.zeros(len(scores))
+        pairs = 0
+        for i in np.flatnonzero(e):
+            mask = (t > t[i]) | ((t == t[i]) & (e == 0))
+            pairs += mask.sum()
+            other = scores[:, mask]
+            own = scores[:, i, None]
+            credit += (own > other).sum(axis=1) + .5*(own == other).sum(axis=1)
+        return [[int(pairs), float(c), float(c/pairs) if pairs else -1] for c in credit]
+
+    if mode == "baseline":
+        # Validation times and event indicators arrive masked as zero.
+        train = np.flatnonzero(t > 0)
+        train = train[np.argsort(-t[train], kind="stable")]
+        times, count = np.unique(t[train], return_counts=True)
+        end = np.cumsum(count[::-1])-1
+        deaths = np.diff(np.r_[0, np.cumsum(e[train])[end]])[::-1]
+        out = []
+        for eta in scores:
+            z = eta[train]
+            mu, cutoff, sd = np.mean(z), np.median(z), np.std(z, ddof=1)
+            denom = np.cumsum(np.exp(z))[end][::-1]
+            hazard = np.cumsum(deaths/denom)
+            h = np.r_[0, hazard][np.searchsorted(times, targets, side="right")]
+            prob = np.zeros((len(h), n))
+            with np.errstate(over="ignore"):
+                keep = h > 0
+                prob[keep] = -np.expm1(-h[keep, None]*np.exp(eta))
+            relative = (eta-mu)/sd if sd else eta*0
+            out.append(np.r_[cutoff, mu, sd, (cutoff-mu)/sd if sd else 0,
+                             hazard[deaths > 0], relative, prob.ravel()].tolist())
+        return out
+
+    def risk_table(mask):
+        times, index, count = np.unique(t[mask], return_inverse=True, return_counts=True)
+        deaths = np.bincount(index, weights=e[mask], minlength=len(count))
+        risk = np.cumsum(count[::-1])[::-1]
+        survival = np.cumprod(1-deaths/risk)
+        return times, count, deaths, risk, survival
+
+    times, count, deaths, risk, _ = risk_table(np.ones(n, dtype=bool))
+    surv = np.cumprod(np.divide(risk-count, risk-deaths,
+                               out=np.ones_like(deaths), where=risk > deaths))
+    if mode == "horizons":
+        def horizon(a):
+            cases, controls = np.sum((t <= a) & (e > 0)), np.sum(t > a)
+            g = np.r_[1, surv][np.searchsorted(times, a, side="right")]
+            if a < targets[0] and cases >= 5 and controls >= 5 and g >= .05:
+                return [float(a), int(cases), int(controls), float(g)]
+        valid = [h for h in map(horizon, (12, 36, 60)) if h]
+        if valid:
+            return valid
+        center = np.median(t[e > 0])
+        for a in sorted(times[deaths > 0], key=lambda v: abs(v-center)):
+            candidate = horizon(a)
+            if candidate:
+                return [candidate]
+        return [[0, 0, 0, 0]]
+
+    if mode != "summary":
+        raise ValueError("Invalid validation mode")
+    # Numeric row tags encode KM curves, log-rank, horizon metrics, ROC, DCA
+    # and calibration respectively. Each horizon has a one-based index.
+    high = scores[0] > 0
+    out = []
+    for tag, subset in ((1, high), (2, ~high)):
+        out.append([tag, 0, 1, int(subset.sum()), 0, 0])
+        tt, total, d, r, s = risk_table(subset)
+        out.extend(np.column_stack((np.full(len(tt), tag), tt, s, r, d, total-d)).tolist())
+    high_n = np.bincount(np.searchsorted(times, t[high]), minlength=len(times))
+    f = np.cumsum(high_n[::-1])[::-1]/risk
+    delta = e[high].sum()-deaths @ f
+    variance = np.sum(deaths*f*(1-f)*(risk-deaths)/np.maximum(1, risk-1))
+    chi = delta**2/variance if variance > 0 else -1
+    out.append([3, float(chi), erfc(np.sqrt(chi/2)) if chi >= 0 else -1, 0, 0, 0])
+
+    g = np.r_[1, surv]
+    before = g[np.searchsorted(times, t)]
+    for j, a in enumerate(targets, 1):
+        pred = scores[j]
+        positive = ((t <= a) & (e > 0))/before
+        negative = (t > a)/g[np.searchsorted(times, a, side="right")]
+        cases, controls = positive.sum(), negative.sum()
+        use = np.flatnonzero((positive+negative) > 0)
+        order = use[np.argsort(-pred[use], kind="stable")]
+        end = np.r_[np.diff(pred[order]) != 0, True]
+        fp = np.r_[0, np.minimum(1, np.cumsum(negative[order])[end]/controls)]
+        tp = np.r_[0, np.minimum(1, np.cumsum(positive[order])[end]/cases)]
+        auc = np.sum(np.diff(fp)*(tp[1:]+tp[:-1])/2)
+        brier = np.mean(positive*(1-pred)**2 + negative*pred**2)
+        out.append([4, j, float(auc), float(brier), 0, 0])
+        out.extend([5, j, float(u), float(v), 0, 0] for u, v in zip(fp, tp))
+        for k in range(1, 81):
+            threshold = k/100
+            cost = threshold/(1-threshold)
+            benefit = np.sum((positive-negative*cost)[pred >= threshold])/n
+            out.append([6, j, threshold, float(benefit), float((cases-controls*cost)/n), 0])
+
+        order = np.argsort(pred, kind="stable")
+        bins = min(5, max(2, n//15))
+        start = 0
+        for k in range(1, bins+1):
+            stop = int(k*n/bins + .5)
+            if stop <= start:
+                continue
+            while stop < n and pred[order[stop-1]] == pred[order[stop]]:
+                stop += 1
+            members = order[start:stop]
+            tt, _, _, _, s = risk_table(members)
+            observed = 1-np.r_[1, s][np.searchsorted(tt, a, side="right")]
+            if tt[-1] >= a or observed == 1:
+                out.append([7, j, float(pred[members].mean()), float(observed), len(members), 0])
+            start = stop
+    return out
