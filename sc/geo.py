@@ -191,7 +191,11 @@ def text_matrix(content):
         blocks.append(sparse.csr_matrix(np.stack(chunk)))
     if not blocks:
         raise ValueError('表达矩阵为空。')
-    return sparse.vstack(blocks, format='csc').T, genes, cells, attrs
+    # Stack along the compressed axis before transposing. Building a full COO
+    # copy here exhausted browser memory on dense, full-length RNA libraries.
+    by_gene = sparse.vstack(blocks, format='csr')
+    blocks.clear()
+    return by_gene.T.tocsr(), genes, cells, attrs
 
 
 def read_mtx(raw, features, barcodes):
@@ -304,7 +308,7 @@ def bind_samples(sheet,cells,attrs,annotations,filename):
             lookup.append('-'.join(match.groups()))
         base = next((index[x] for x in lookup if index.get(x)),{})
         row = {**base,**extra,**attr}
-        if '__' in cell and re.match(r'^RHC\d+__',cell):
+        if re.match(r'^RH[CL]\d+__',cell):
             row['author'] = cell.split('__')[1]
         if 'non cancer cell type' in attr:
             row['author'] = 'Malignant' if attr.get('classified as cancer cell')=='1' else attr['non cancer cell type']
@@ -366,7 +370,9 @@ def select_groups(attrs, source):
 def choose_matrix(files):
     matrices = [n for n in files if re.search(r'\.(mtx|h5|h5ad|hdf5)(\.gz)?$',n,re.I) and not re.search('antibody|atac|peaks|molecule_info',n,re.I)]
     if matrices:
-        return matrices
+        filtered = [n for n in matrices if 'filtered' in n.lower() and 'unfiltered' not in n.lower()]
+        return filtered or matrices
+    rds = [n for n in files if re.search(r'\.rds(\.gz)?$',n,re.I) and not re.search('metadata|marker|annotation|annot_table|umap|clustered_labels',n,re.I)]
     names = [n for n in files if re.search(TABLE,n,re.I) and not re.search(r'metadata|cluster|annotat|\.anno\.|covariate|barcode|feature|genes\.|sample[_\.]|marker|bulk|readme|_DEG|_DE\.',n,re.I)]
     if names:
         dem = [n for n in names if '.dem.' in n]
@@ -375,10 +381,12 @@ def choose_matrix(files):
         counts = [n for n in names if re.search('count|umi',n,re.I) and not re.search('norm|bulk',n,re.I)]
         if counts:
             return counts
+        if rds and not any(re.search('tpm|rpkm|fpkm|expression|matrix',n,re.I) for n in names):
+            return rds
         if len(names)==1 or all(re.search('GSM[0-9]+',n) for n in names):
             return names
         return [max(names,key=lambda n:len(re.findall(r'matrix|all|tpm|rpkm|fpkm|expression',n.lower())))]
-    return [n for n in files if re.search(r'\.(?:tar(?:\.gz)?|tgz)$',n,re.I)]
+    return rds or [n for n in files if re.search(r'\.(?:tar(?:\.gz)?|tgz)$',n,re.I)]
 
 
 async def retrieve(accession,source,get,ask,progress):
@@ -405,7 +413,7 @@ async def retrieve(accession,source,get,ask,progress):
     listing = await files('suppl')
     chosen = source.get('files') or ([source['file']] if source.get('file') else choose_matrix(listing))
     if not chosen:
-        raise ValueError('未找到公开的表达矩阵。RDS 需要 R 计算服务，原始测序文件需先定量。')
+        raise ValueError('未找到可直接读取的公开表达矩阵。仅有原始测序文件时需先定量。')
     items = []
     used = []
     async def fetch(name):
@@ -453,6 +461,8 @@ async def retrieve(accession,source,get,ask,progress):
                 if 'ensure_h5' in globals():
                     await ensure_h5()
                 item = read_h5(gzip.decompress(raw) if name.endswith('.gz') else raw)
+            elif re.search(r'\.rds(\.gz)?$',name,re.I):
+                item = await read_rds(raw,get)
             else:
                 item = text_matrix(raw)
             del raw
@@ -540,6 +550,8 @@ async def retrieve(accession,source,get,ask,progress):
             genes[i] = mapping.get(genes[i]) or genes[i]
         source['mapped'] = len(mapping)
     positions = {cell:i for i,cell in enumerate(cells)}
+    if len(positions) != len(cells):
+        raise ValueError('同一文库中存在重复细胞编号，无法唯一匹配作者注释。')
     use = [positions[r['cell']] for r in obs]
     source['input_cells'] = len(cells)
     source['excluded'] = len(cells)-len(obs)

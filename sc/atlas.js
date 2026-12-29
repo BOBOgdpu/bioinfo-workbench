@@ -28,7 +28,7 @@ const plotNames={qc:'Cell retention after quality control',pca:'Principal compon
 // Keep display transformations separate from source tables and their adjusted P values.
 const contrasts={
   composition_tests:['组成变化','Cell fraction change (percentage points)','composition_tests'],
-  de_summary:['表达变化概览','Genes with differential expression by population','de_audit'],
+  de_summary:['表达检验覆盖与差异','Expression tests and discoveries by population','de_audit'],
   browser_correlation:['标记共表达','Marker coexpression across samples (Pearson r)','coexpression'],
   browser_stability:['组成稳健性','Direction retained after leaving out one unit (%)','stability'],
   network_shift:['组间共表达变化','Within-population shifts in correlation (Δr)','network_shift'],
@@ -59,13 +59,14 @@ function resultPanels(){
   })));
   const hits=new Map();
   for(const row of getRows('de')){
-    if(!valid(row.padj))continue;
-    const total=hits.get(row.cell_type)||{label:row.cell_type,value:0,n:0};
+    if(!valid(row.padj)||!valid(expressionEffect(row)))continue;
+    const total=hits.get(row.cell_type)||{label:row.cell_type,value:0,n:0,minP:1};
     total.n++;
+    total.minP=Math.min(total.minP,+row.padj);
     if(hit(row))total.value++;
     hits.set(row.cell_type,total);
   }
-  add('de_summary',[...hits.values()]);
+  if(hits.size)panels.de_summary=[...hits.values()].sort((a,b)=>b.value-a.value||b.n-a.n);
   if(browserStudy()){
     if(plan===2)add('browser_correlation',getRows('coexpression').map(r=>({
       label:r.gene_a+' / '+r.gene_b,value:r.r,padj:r.padj
@@ -354,16 +355,22 @@ function setPlan(id){
     if(valid(source.author_cells))el('source').append(fmt(source.author_cells)+' 个质控后细胞沿用作者原始标签。');
     if(source.file)el('source').append('矩阵来源：'+source.file+'。');
     if(source.group)el('source').append('分组依据：'+source.group+'。');
-    if(source.annotationSource)el('source').append('注释或映射依据：'+source.annotationSource+'。');
+    if(source.annotationSource)el('source').append('注释或映射依据：'+(source.annotationSourceZh||source.annotationSource)+'。');
+    if(source.marker_source)el('source').append('作者标记来源：'+source.marker_source+'。');
+    const unresolved=getRows('cells').filter(r=>r.annotation_source==='unresolved').length;
+    if(unresolved)el('source').append(fmt(unresolved)+' 个细胞缺少充分注释证据，保留簇编号。');
     if(sampleUnitsOnly())el('source').append('统计单位为'+browserUnit(true)+'，供者独立性待核实。');
   }
   if(!c.mito_available&&!study.online)el('source').append(' 线粒体计数不可用，跳过该项过滤。');
   if(c.harmony_skipped)el('source').append(' 可用于跨组校正的批次或供者不足，未运行 Harmony。');
   if(c.cell_type==='cluster only')el('source').append(' 缺少可信注释，细胞身份用簇编号暂代。');
   if(c.cell_type==='provisional')el('source').append(' 参考库提供候选注释，请核对原文标记。');
-  const focus=config.focus;
-  const testable=unique(getRows('de').filter(r=>valid(r.padj)&&valid(expressionEffect(r))).map(r=>r.cell_type));
-  const options=testable.map(name=>[name,name]);
+  study.panels=resultPanels();
+  const populations=study.panels.de_summary||[];
+  const options=populations.map(({label})=>[label,label]);
+  // Match the manuscript's lead hit. With no discoveries, prioritize test coverage.
+  const leading=populations.filter(r=>r.value>0).sort((a,b)=>a.minP-b.minP)[0];
+  const focus=study.selectedPopulation||config.focus||leading?.label||populations[0]?.label;
   selectList(el('population'),options,focus);
   const images=Object.keys(study.zip.files).filter(n=>n.endsWith('.png')&&/^[\w-]+\.png$/.test(n)).map(n=>n.slice(0,-4));
   for(const [key,title] of Object.entries(enrichmentNames)){
@@ -372,7 +379,6 @@ function setPlan(id){
   }
   const order=Object.keys(figureNames);
   images.sort((a,b)=>(order.indexOf(a)+1||Infinity)-(order.indexOf(b)+1||Infinity));
-  study.panels=resultPanels();
   const coordinates=d.pca;
   const hasPCA=coordinates?.length===d.cells.length&&coordinates.every((r,i)=>r.cell===d.cells[i].cell&&valid(r.PC1)&&valid(r.PC2));
   const embedding=browserStudy()?'spectral':'umap';
@@ -573,14 +579,18 @@ async function showPlot(key){
     browser_stability:'依次去掉一个供者或样本，计算细胞比例差与完整数据同向的百分比。最多展示 12 类细胞。'
   });
   Object.assign(descriptions,{
-    diversity:'每点代表一个统计单位，横线为均值，细线连接配对单位。Shannon 指数采用自然对数，检出类型数只计比例大于零的群体。组间双侧置换，两个指标间 BH 校正。',
+    diversity:'每点代表一个统计单位，横线为均值，细线连接配对单位。Shannon 指数采用自然对数，检出类型数只计比例大于零的群体。'+
+      (getRows('diversity_tests').some(r=>valid(r.padj))?'组间双侧置换，两个指标间 BH 校正。':'重复数不足，仅作描述。'),
     network_shift:'同一细胞群内分别计算标记基因对的 Pearson 相关。Δr 为 '+c.comparison+' 减 '+c.reference+'，图示绝对变化最大的至多 12 对，仅作描述。',
     expression_stability:'各细胞群按原始分析的 BH 校正 P 纳入前 10 个可检验基因，逐一剔除统计单位后复核差异方向。图中按校正 P 展示至多 12 项。右侧 P 值属于原始表达检验。',
-    composition_tests:'按绝对差展示至多 12 类细胞。差值为 '+c.comparison+' 减 '+c.reference+'，以百分点计。右侧为组间检验的 BH 校正 P。',
-    de_summary:'按每个细胞群达到 BH 校正 P < 0.05 的基因数排序。分母为有有效校正值的基因数。最多展示 12 类。',
+    composition_tests:'按绝对差展示至多 12 类细胞。差值为 '+c.comparison+' 减 '+c.reference+'，以百分点计。'+
+      (study.panels?.composition_tests?.slice(0,12).some(r=>valid(r.padj))?'右侧为组间检验的 BH 校正 P。':'当前展示的差值仅作描述。'),
+    de_summary:'每行显示有效检验数及其中达到 BH 校正 P < 0.05 的基因数。优先展示显著基因较多的细胞群，数量相同时按有效检验数排序，最多展示 12 类。',
     candidate_evidence:'按表达变化绝对值展示至多 12 条基因、细胞群和候选角色记录。右侧为对应伪批量检验的 BH 校正 P。',
     branch_counts:'在各网络和非灰色模块内，统计 BEAM 检验 BH 校正 P < 0.05 的不同基因。最多展示 12 项。'
   });
+  if(+c.paired_donors)descriptions.diversity+='仅显示完整配对。全部样本的组成见堆叠图。';
+  if(browserStudy())descriptions.de+='默认展示含最低显著校正 P 的细胞群，无显著结果时展示有效检验最多的细胞群。可在上方切换。';
   if(!getRows('composition_tests').some(r=>valid(r.padj)))descriptions.composition='每根堆叠柱代表一个样本，仅展示细胞群的相对组成。';
   if(study.online)Object.assign(descriptions,{pca:'浏览器 PCA · 前 10 个主成分用于 K 均值聚类。',composition:'每个柱代表一个样本。',marker_expression:'簇内检出率与相对平均表达，每簇最多选两个正标记。',[liveKeys[plan]]:liveDetails[plan]});
   if(study.source?.donor_note&&!browserStudy())descriptions.composition=descriptions.composition.replace('按供者','按 GSM');
@@ -631,6 +641,7 @@ el('filter').oninput=filterRows;
 el('whichTable').onchange=resetTable;
 el('saveTable').onclick=()=>saveFile(new Blob(['\uFEFF',toTSV(activeRows)],{type:'text/tab-separated-values'}),filename()+'_'+el('whichTable').value+'.tsv');
 el('colorBy').onchange=el('population').onchange=()=>{
+  if(active==='de')study.selectedPopulation=el('population').value;
   draw(el('chart'),active,el('colorBy').value,el('population').value);
   if(active==='de'||active==='marker_expression')resetTable();
   interpretPlot();

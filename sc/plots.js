@@ -11,7 +11,8 @@ function makePlot(canvas,key,title,options){
   function label(value,x,y,size=17,align='left',fill=ink,weight=400,width=980){
     c.fillStyle=fill;c.textAlign=align;c.textBaseline='middle';
     c.font=weight+' '+size+'px Arial, sans-serif';
-    c.fillText(String(value),x,y,width);
+    const text=typeof value==='number'?String(value).replace(/^-/, '−').replace(/e-/,'e−'):String(value);
+    c.fillText(text,x,y,width);
   }
   function line(a,b,x,y,stroke='#cfd8df',thickness=1){
     c.strokeStyle=stroke;c.lineWidth=thickness;c.beginPath();c.moveTo(a,b);c.lineTo(x,y);c.stroke();
@@ -71,10 +72,13 @@ function makePlot(canvas,key,title,options){
     }
   }else if(key==='diversity'){
     const tests=getRows('diversity_tests');
+    const paired=+study.core.paired_donors>0;
+    const members=labels.map(group=>new Set(rows.filter(r=>r.group===group).map(r=>r.donor)));
+    const eligible=paired?rows.filter(r=>members.every(ids=>ids.has(r.donor))):rows;
     for(const [index,name] of ['Shannon','Richness'].entries()){
       const field=name.toLowerCase(),left=70+index*526;
       const test=tests.find(r=>r.metric===name);
-      const data=rows.filter(r=>valid(r[field]));
+      const data=eligible.filter(r=>valid(r[field]));
       if(!data.length)continue;
       const peak=data.reduce((max,row)=>Math.max(max,+row[field]),0);
       const scale=field==='richness'?Math.max(4,4*Math.ceil(peak/4)):Math.max(.4,Math.ceil(peak*2.5)*.4);
@@ -89,11 +93,16 @@ function makePlot(canvas,key,title,options){
       const points=labels.map((group,j)=>{
         const part=data.filter(r=>r.group===group);
         const x=left+102+198*j;
-        label(group,x,566,17,'center',ink,500,186);
-        label('n = '+part.length,x,593,16,'center',dim);
+        const words=group.split(/\s+/);
+        if(group.length>21&&words.length>1){
+          const middle=Math.ceil(words.length/2);
+          label(words.slice(0,middle).join(' '),x,552,16,'center',ink,500,184);
+          label(words.slice(middle).join(' '),x,571,16,'center',ink,500,184);
+        }else label(group,x,566,17,'center',ink,500,184);
+        label('n = '+part.length,x,595,16,'center',dim);
         return part.map((r,i)=>({x:x+((i*.618034+.42)%1-.5)*68,y:y(+r[field]),id:r.donor}));
       });
-      if(+study.core.paired_donors){
+      if(paired){
         const right=new Map(points[1].map(p=>[p.id,p]));
         for(const a of points[0]){
           const b=right.get(a.id);
@@ -108,7 +117,7 @@ function makePlot(canvas,key,title,options){
         line(x-39,mean,x+39,mean,ink,3);
       });
     }
-    label('Each point represents one sampling unit. Horizontal bars indicate means.',540,628,16,'center',dim);
+    label(paired?'Lines connect complete pairs. Horizontal bars indicate means.':'Each point represents one sampling unit. Horizontal bars indicate means.',540,628,16,'center',dim);
   }else if(key in enrichmentNames){
     const terms=rows.filter(r=>valid(r.padj)&&valid(r.overlap)&&r.term).sort((a,b)=>a.padj-b.padj||a.p-b.p).slice(0,9);
     const score=r=>-Math.log10(Math.max(1e-300,Number(r.padj)));
@@ -139,15 +148,45 @@ function makePlot(canvas,key,title,options){
     });
     label('−log₁₀ (BH-adjusted P)',(x0+x1)/2,615,18,'center');
     label('Dashed line: BH-adjusted P = 0.05',24,615,16,'left',dim);
+  }else if(key==='de_summary'){
+    const visible=rows.slice(0,12);
+    const max=Math.max(...visible.map(r=>r.n));
+    const step=Math.min(116,450/visible.length);
+    const top=317-step*visible.length/2;
+    const height=Math.min(31,.52*step);
+    label('Population',286,87,18,'right',dim,600);
+    label('Testable genes',563,87,18,'center',dim,600);
+    label('Tested',878,87,18,'center',dim,600);
+    label('BH hits',994,87,18,'center',dim,600);
+    line(35,108,1048,108);
+    visible.forEach((row,i)=>{
+      const y=top+step*(i+.5);
+      label(row.label,286,y,18,'right',ink,500,269);
+      c.fillStyle='#d5dfeb';
+      c.fillRect(312,y-height/2,485*row.n/max,height);
+      c.fillStyle=colors[0];
+      c.fillRect(312,y-height/2,485*row.value/max,height);
+      label(fmt(row.n),878,y,18,'center',ink,500,90);
+      label(fmt(row.value),994,y,18,'center',row.value?colors[0]:dim,600,90);
+    });
+    const ticks=Math.min(max,4);
+    for(let i=0;i<=ticks;i++){
+      const x=312+i*485/ticks;
+      line(x,563,x,572,dim);
+      label(fmt(Math.round(max*i/ticks)),x,590,16,'center',dim);
+    }
+    line(312,563,797,563,dim);
+    label('Dark segment: BH-adjusted P < 0.05 within each population',540,627,17,'center',dim);
   }else if(key in contrasts){
     const visible=rows.slice(0,12);
-    const count=key==='de_summary'||key==='branch_counts',percent=key==='browser_stability'||key==='expression_stability';
+    const count=key==='branch_counts',percent=key==='browser_stability'||key==='expression_stability';
     const signed=!count&&!percent;
     const showP=visible.some(r=>valid(r.padj));
-    const max=percent?100:key==='browser_correlation'?1:Math.max(.00001,...visible.map(r=>Math.abs(+r.value)));
+    const observedMax=Math.max(...visible.map(r=>Math.abs(+r.value)));
+    const max=percent?100:key==='browser_correlation'?1:observedMax||1;
     const zero=signed?555:316,span=signed?220:458;
     const step=Math.min(62,464/visible.length),top=326-step*visible.length/2;
-    const titles=key==='de_summary'?'BH hits / tested':count?'Genes':percent?'Agreement':key==='composition_tests'?'Δ (pp)':key==='candidate_evidence'?'log₂FC':key==='network_shift'?'Δr':'r';
+    const titles=count?'Genes':percent?'Agreement':key==='composition_tests'?'Δ (pp)':key==='candidate_evidence'?'log₂FC':key==='network_shift'?'Δr':'r';
     label('Measure',300,78,16,'right',dim,600);
     label(titles,showP?865:945,78,16,'center',dim,600);
     if(showP)label('BH-adjusted P',990,78,16,'center',dim,600);
@@ -161,7 +200,7 @@ function makePlot(canvas,key,title,options){
       line(316,y,775,y,'#e5e9f2');
       line(zero,y,x,y,hue,4);
       point(x,y,7,hue);
-      const value=key==='de_summary'?fmt(r.value)+' / '+fmt(r.n):count?fmt(r.value):percent?(+r.value).toFixed(1)+'%':Number((+r.value).toPrecision(3));
+      const value=count?fmt(r.value):percent?(+r.value).toFixed(1)+'%':Number((+r.value).toPrecision(3));
       label(value,showP?865:945,y,17,'center',ink,500,showP?104:186);
       if(showP)label(pval(r.padj),990,y,16,'center',ink,hit(r)?700:400,118);
     }
@@ -172,7 +211,6 @@ function makePlot(canvas,key,title,options){
       label(Number(value.toPrecision(3)),zero+t*span,588,16,'center',dim);
     }
     if(signed&&key!=='browser_correlation')label(labels[1]+' − '+labels[0],550,623,16,'center',ink,500,900);
-    if(key==='de_summary')label('BH-adjusted P < 0.05 within each population',540,623,16,'center',dim);
   }else if(liveKeys.includes(key)){
     const list=rows.slice(0,12),max=Math.max(.001,...list.map(r=>Math.abs(r.value)));
     const step=480/list.length;
@@ -274,20 +312,24 @@ function makePlot(canvas,key,title,options){
     if(!points.length){label('Insufficient eligible pseudobulks',540,325,24,'center');return}
     const s=r=>-Math.log10(Math.max(1e-300,Number(r.padj)));
     const extent=points.reduce((mx,r)=>Math.max(mx,Math.abs(+r.log2FC)),1)*1.1;
-    const ymax=points.reduce((mx,r)=>Math.max(mx,s(r)),2)*1.1;
-    const X=r=>560+r.log2FC*444/extent, Y=r=>553-s(r)*436/ymax;
+    const ymax=points.reduce((mx,r)=>Math.max(mx,s(r)),-Math.log10(.05))*1.12;
+    const X=r=>560+r.log2FC*444/extent, Y=r=>540-s(r)*428/ymax;
     for(let i=0;i<=4;i++){
-      const y=553-109*i;
+      const y=540-107*i;
       line(116,y,1004,y);label(+(ymax*i/4).toPrecision(3),102,y,16,'right');
       label(+(extent*(i-2)/2).toFixed(2),116+222*i,576,16,'center');
     }
-    c.setLineDash([6,5]);line(560,100,560,553,dim);
+    c.setLineDash([6,5]);line(560,103,560,540,dim);
     line(116,Y({padj:.05}),1004,Y({padj:.05}),dim);c.setLineDash([]);
-    c.globalAlpha=.72;
-    for(const p of points)point(X(p),Y(p),3.7,+p.padj>=.05?'#9caaba':+p.log2FC>0?colors[1]:colors[0]);
+    const significant=points.filter(hit).sort((a,b)=>a.padj-b.padj);
+    const higher=significant.filter(p=>+p.log2FC>0).length;
+    const lower=significant.filter(p=>+p.log2FC<0).length;
+    c.globalAlpha=points.length>2500?.45:.74;
+    for(const p of points)if(!hit(p))point(X(p),Y(p),points.length>2500?2.45:3.2,'#8293ab');
     c.globalAlpha=1;
+    for(const p of significant)point(X(p),Y(p),3.8,+p.log2FC>0?colors[1]:colors[0]);
     const marked=[];
-    for(const p of points.filter(p=>+p.padj<.05).sort((a,b)=>+a.padj- +b.padj)){
+    for(const p of significant){
       const x=Math.min(981,Math.max(153,X(p))),y=Y(p)-18;
       if(marked.some(([u,v])=>Math.abs(u-x)<128&&Math.abs(v-y)<29))continue;
       c.fillStyle='#ffffffec';c.fillRect(x-59,y-12,118,24);
@@ -296,7 +338,9 @@ function makePlot(canvas,key,title,options){
     }
     axis('−log₁₀ (BH-adjusted P)',35,330);
     label((browserStudy()?'Mean difference in '+expressionUnit():'log₂ fold change')+'  ·  '+labels[1]+' vs '+labels[0],560,617,18,'center',ink,500,975);
-    label('Lower',173,78,17,'center',colors[0],600);label('Higher',949,78,17,'center',colors[1],600);
+    label('Lower · '+fmt(lower),185,77,18,'center',colors[0],600);
+    label('Higher · '+fmt(higher),937,77,18,'center',colors[1],600);
+    label('BH-adjusted P < 0.05',560,77,17,'center',dim);
   }else if(key==='marker_expression'){
     const annotated=!!rows[0]?.cell_type;
     const rowKey=annotated?'cell_type':'cluster';
@@ -330,7 +374,7 @@ function makePlot(canvas,key,title,options){
         line(x-dx/2,76,x-dx/2,468);
       }
       c.save();c.translate(x,481);c.rotate(-Math.PI/2);
-      label(gene,0,0,annotated?17:14,'right',ink,500,91);c.restore();
+      label(gene,0,0,Math.min(17,dx*.85),'right',ink,500,104);c.restore();
     });
     for(const r of rows){
       const ix=genes.indexOf(r.gene),iy=types.indexOf(r[rowKey]);

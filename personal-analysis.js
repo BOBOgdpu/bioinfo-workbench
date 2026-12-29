@@ -17,28 +17,166 @@ if(personalWorkspace){
   const prerequisite=document.createElement('section');
   prerequisite.id='personalPrerequisite';
   prerequisite.hidden=true;
-  const need=document.createElement('span'),prepare=document.createElement('button');
+  const need=document.createElement('strong'),prepare=document.createElement('button');
   prepare.type='button';
-  prerequisite.append(need,prepare);
+  prepare.id='personalPrepare';
+  const contrast=document.createElement('div'),progress=document.createElement('p');
+  contrast.className='settings';
+  progress.setAttribute('role','status');
+  progress.id='personalPrepareStatus';
+  const controls=['reference','case','method','alpha','effect'].map(id=>{
+    const label=document.createElement('label'),caption=document.createElement('span');
+    const field=$(id).cloneNode(false);
+    field.id='personal'+id[0].toUpperCase()+id.slice(1);
+    field.disabled=false;field.required=true;
+    label.append(caption,field);contrast.append(label);
+    return field;
+  });
+  const [reference,comparison,method,alpha,effect]=controls;
+  prerequisite.append(need,contrast,prepare,progress);
   $('outputNav').after(prerequisite);
-  prepare.onclick=()=>{
+  let preparing=false;
+  const triggerFor=view=>{
+    const buttons={qc:'qcRun',network:'networkForm',expression:'expressionForm',enrichment:'enrich',word:'word'};
+    const host=view.startsWith('extra-')?$('personalExtraForm'):buttons[view]?$(buttons[view]):$(view+'Advanced');
+    return host?.tagName==='BUTTON'?host:host?.querySelector('form button,button[type=submit],button');
+  };
+  function updateComparison(){
+    const preferred=comparison.value||$('case').value;
+    const choices=[...reference.options].filter(o=>o.value!==reference.value);
+    comparison.replaceChildren(...choices.map(o=>new Option(o.text,o.value)));
+    if(choices.some(o=>o.value===preferred))comparison.value=preferred;
+  }
+  function updateDefaults(){
+    const fields=$('personalExtraFields');
+    const tumorField=fields.querySelector('[name=tumor]');
+    if(tumorField)tumorField.checked=isTumorComparison(comparison.value);
+    const cancer=fields.querySelector('[name=cancer]');
+    if(cancer)cancer.value=/melanoma/i.test(comparison.value)?'Melanoma':'Other';
+  }
+  function isTumorComparison(group){
+    return Boolean(state.tcga&&group===tumor||state.bundledGeo&&group==='Primary melanoma');
+  }
+  reference.onchange=()=>{updateComparison();updateDefaults();};
+  comparison.onchange=updateDefaults;
+  method.onchange=()=>{
+    const scale=method.value==='limma'?personalExpressionScale('limma'):'linear';
+    const entry=$('personalExtraFields').querySelector('[name=scale]');
+    if(entry)entry.value=scale;
+    $('immuneScale').value=scale;
+  };
+  function showPrerequisite(view){
+    if(preparing)return;
+    const needsResult=['qc','expression','enrichment','network','word',...Object.keys(advancedNames)].includes(view)||
+      view.startsWith('extra-')&&!direct.has(view.slice(6));
+    prerequisite.hidden=!needsResult||!!state.result;
+    const nested=Object.hasOwn(analysisTabs,view)&&!state.result;
+    $('results').classList.toggle('personal-before-analysis',nested);
+    for(const node of document.querySelectorAll('.personal-waiting-trigger'))node.classList.remove('personal-waiting-trigger');
+    if(prerequisite.hidden)return;
+    triggerFor(view)?.classList.add('personal-waiting-trigger');
+    progress.textContent='';
+    contrast.hidden=!state.matrix||$('reference').options.length<2;
+    if(contrast.hidden){
+      need.textContent=state.matrix?lng('请指定至少两组，每组至少两个样本。','Assign at least two samples to each of two groups.'):
+        lng('本项分析需要表达矩阵和两组样本。','This analysis requires an expression matrix and two groups.');
+      prepare.textContent=state.matrix?lng('填写样本分组','Assign groups'):lng('导入数据','Import data');
+      return;
+    }
+    const labels=lng(['参照组','比较组','分析方法','FDR 阈值','最小 |log₂FC|'],['Reference','Comparison','Method','FDR cutoff','Minimum |log₂FC|']);
+    controls.forEach((field,i)=>field.previousElementSibling.textContent=labels[i]);
+    reference.replaceChildren(...[...$('reference').options].map(o=>new Option(o.text,o.value)));
+    reference.value=$('reference').value;
+    comparison.replaceChildren();
+    updateComparison();
+    method.replaceChildren(...[...$('method').options].map(o=>new Option(o.text,o.value)));
+    method.value=$('method').value;
+    alpha.value=$('alpha').value;effect.value=$('effect').value;
+    for(const option of method.options){
+      if(state.geoCounts)option.disabled=option.value==='limma';
+      else if(state.tcga||state.bundledGeo||state.geoImport?.converted||state.geoImport?.kind==='log')option.disabled=option.value!=='limma';
+    }
+    const target=$('outputNav').querySelector('[data-view="'+view+'"]').textContent;
+    need.textContent=state.source+lng(' · 先计算比较组相对参照组的差异，再用结果运行当前分析。',' · Compute differential expression relative to the reference, then run this analysis.');
+    prepare.textContent=lng('确认分组并运行 ','Confirm and run ')+target;
+    if(view==='prediction')progress.textContent=lng('请在下方输入预先指定的预测基因。留空时只准备比较数据。','Enter prespecified predictors below. With no predictors, only the comparison will be prepared.');
+    if(view==='expression'||view==='deletion')progress.textContent=lng('在下方填写目标基因或特征 ID。留空时只准备比较数据。','Enter a gene or feature ID below. If blank, only the comparison will be prepared.');
+    if(view==='pathwayScores')progress.textContent=lng('在下方选择要评分的 Hallmark 通路。','Choose a Hallmark pathway below.');
+    if(view==='extra-association')progress.textContent=lng('可在下方指定基因。留空时按 BH 校正 P 值选择最多 5 个显著差异基因。','Optional genes can be supplied below. If blank, up to five significant DE genes are chosen by BH-adjusted P.');
+    if(view==='enrichment')options('direction',['all','up','down'].map(key=>[key,directionLabel(key)]),$('direction').value);
+  }
+  document.addEventListener('submit',event=>{
+    if(prerequisite.hidden||event.target!==triggerFor(currentView)?.form)return;
+    event.preventDefault();
+    event.stopPropagation();
+    prepare.focus();
+  },true);
+  new MutationObserver(()=>{
+    if(preparing&&$('runStatus').textContent)progress.textContent=$('runStatus').textContent;
+  }).observe($('runStatus'),{childList:true});
+  prepare.onclick=async()=>{
+    if(preparing||$('demo').disabled)return;
     if(!state.matrix){
       (window.parent===window?document:window.parent.document).getElementById('data')?.scrollIntoView({block:'start'});
       return;
     }
-    goToView('charts');
-    $('design').scrollIntoView({block:'start'});
+    if(contrast.hidden){
+      goToView('charts');$('sampleDetails').open=true;
+      $('sampleDetails').scrollIntoView({block:'start'});return;
+    }
+    if(!controls.every(field=>field.reportValidity()))return;
+    const view=currentView,trigger=triggerFor(view),matrix=state.matrix;
+    // Independent gene-list analyses may have been completed before the first contrast.
+    const overlap=state.overlap,overlapInfo=state.overlapInfo,overlapText=$('overlapResult').textContent;
+    const previousSteps=flowSteps.slice();
+    const requestedDirection=$('direction').value;
+    if(view.startsWith('extra-'))remember();
+    $('reference').value=reference.value;
+    updateContrast();
+    $('case').value=comparison.value;
+    $('method').value=method.value;
+    $('alpha').value=alpha.value;$('effect').value=effect.value;
+    $('confirmGroups').checked=true;
+    preparing=true;
+    prepare.disabled=true;
+    contrast.inert=$('outputNav').inert=true;
+    if(trigger.form)trigger.form.inert=true;
+    progress.textContent=lng('正在准备比较数据…','Preparing the contrast…');
+    try{
+      await action('run','runStatus',async()=>{
+        try{await runDifferential();}
+        catch(error){state.result=null;throw error;}
+      });
+    }finally{
+      preparing=false;
+      prepare.disabled=false;
+      contrast.inert=$('outputNav').inert=false;
+      if(trigger.form)trigger.form.inert=false;
+    }
+    if(state.matrix!==matrix)return;
+    if(overlap){
+      Object.assign(state,{overlap,overlapInfo});
+      $('vennPanel').hidden=$('overlapDownload').hidden=false;
+      message('overlapResult',overlapText);
+    }
+    if(previousSteps.length){flowSteps.unshift(...previousSteps);renderFlow();}
+    if(!state.result){
+      message('personalPrepareStatus',$('runStatus').textContent,true);
+      return;
+    }
+    renderWordChoices();
+    selectView(view);
+    if(view==='enrichment'&&$('direction').value!==requestedDirection){
+      message('oraStatus',lng('所选方向没有可匹配的差异基因。请核对阈值或选择其他方向。','No matched differential genes for this direction. Review thresholds or choose another direction.'),true);
+      return;
+    }
+    const required={prediction:'mlGenes',deletion:'koGene',expression:'expressionGene',pathwayScores:'scorePathway'}[view];
+    if(required&&!$(required).value.trim()){
+      const field=$(required);
+      field.required=true;field.focus();field.reportValidity();return;
+    }
+    trigger.click();
   };
-  function showPrerequisite(view){
-    const needsResult=['qc','expression','enrichment','network','word',...Object.keys(advancedNames)].includes(view)||
-      view.startsWith('extra-')&&!direct.has(view.slice(6));
-    prerequisite.hidden=!needsResult||!!state.result;
-    if(prerequisite.hidden)return;
-    need.textContent=state.matrix?
-      lng('当前矩阵 '+state.source+'。请在本工作区核对两组并运行一次差异分析，后续模块共用该结果。','Current dataset: '+state.source+'. Confirm the comparison and run differential expression once for this workspace.'):
-      lng('本项分析需要表达矩阵和两组样本。','This analysis requires an expression matrix and two groups.');
-    prepare.textContent=state.matrix?lng('核对分组与差异分析','Review the comparison'):lng('导入数据','Import data');
-  }
   const panel=document.createElement('section');
   panel.id='personalAdditional';
   panel.hidden=true;
@@ -59,6 +197,7 @@ if(personalWorkspace){
   // Existing navigation owns normal module visibility; this handler extends it.
   const originalSelect=selectView;
   selectView=function(view){
+    if(preparing)return;
     const key=view.startsWith('extra-')?view.slice(6):'';
     originalSelect(view);
     currentView=view;
@@ -105,7 +244,7 @@ if(personalWorkspace){
     $('personalExtraTitle').textContent=lng(zh,en);
     $('personalExtraIntro').textContent=extraHint(active);
     const comparison=state.result?.test||$('case').value;
-    const knownTumor=Boolean(state.tcga&&comparison===tumor||state.bundledGeo&&comparison==='Primary melanoma');
+    const knownTumor=isTumorComparison(comparison);
     box.replaceChildren();
     function control(name,label,type,value,opts){
       const wrap=document.createElement('label');
@@ -412,6 +551,7 @@ if(personalWorkspace){
     showPrerequisite(currentView);
   });
   document.addEventListener('workbenchresultsreset',()=>{
+    if(preparing)return;
     results.clear();statuses.clear();renderResult();
     message('personalExtraStatus','');
     remember();
@@ -432,7 +572,7 @@ if(personalWorkspace){
     message('personalExtraStatus','');
   });
   document.addEventListener('workbenchactioncomplete',()=>{
-    if(prerequisite.hidden||!state.result)return;
+    if(preparing||prerequisite.hidden||!state.result)return;
     showPrerequisite(currentView);
     if(active&&!panel.hidden)renderForm();
   });

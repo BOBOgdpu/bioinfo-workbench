@@ -8,7 +8,8 @@
     "scale": "counts",
     "tissue": "Brain",
     "reference": "PMID 29091775",
-    "annotationSource": "GEO cell type, matched by plate id and well"
+    "annotationSource": "GEO cell type, matched by plate id and well",
+    "annotationSourceZh": "按孔板和孔位关联 GEO 中作者提供的细胞类型"
   },
   "GSE81608": {
     "file": "GSE81608_human_islets_rpkm.txt.gz",
@@ -19,7 +20,8 @@
     "scale": "normalized",
     "tissue": "Pancreatic islets",
     "reference": "PMID 27667665",
-    "annotationSource": "GEO cell subtype, matched by sample number"
+    "annotationSource": "GEO cell subtype, matched by sample number",
+    "annotationSourceZh": "根据样本编号匹配 GEO 中的细胞亚型"
   },
   "GSE115978": {
     "file": "GSE115978_counts.csv.gz",
@@ -31,7 +33,8 @@
     "tissue": "Melanoma",
     "reference": "PMID 30388455",
     "unit": "tumor sample",
-    "annotationSource": "GEO cell type, matched by title"
+    "annotationSource": "GEO cell type, matched by title",
+    "annotationSourceZh": "通过样本标题匹配 GEO 中的细胞类型"
   },
   "GSE75367": {
     "file": "GSE75367_readCounts.txt.gz",
@@ -42,7 +45,8 @@
     "scale": "counts",
     "tissue": "Blood",
     "reference": "PMID 27556950",
-    "annotationSource": "GEO candidate circulating tumor cells, grouped by donor ER status"
+    "annotationSource": "GEO candidate circulating tumor cells, grouped by donor ER status",
+    "annotationSourceZh": "采用 GEO 中的候选循环肿瘤细胞标签，按供者雌激素受体状态分组"
   },
   "GSE81861": {
     "file": "GSE81861_CRC_NM_all_cells_COUNT.csv.gz",
@@ -53,7 +57,8 @@
     "scale": "counts",
     "tissue": "Colorectum",
     "reference": "PMID 28319088",
-    "annotationSource": "Cell identities embedded in the two CRC all-cell column headers, matched to GEO by RHC identifier"
+    "annotationSource": "Cell identities embedded in the two CRC all-cell column headers, matched to GEO by RHC or RHL identifier",
+    "annotationSourceZh": "读取两份矩阵列名中的作者细胞标签，以 RHC 或 RHL 编号核对 GEO 元数据"
   },
   "GSE75688": {
     "file": "GSE75688_GEO_processed_Breast_Cancer_raw_TPM_matrix.txt.gz",
@@ -72,7 +77,8 @@
       "Myeloid": ["CD14", "CD68"]
     },
     "marker_source": "PMCID PMC5424158, author marker panels and monocyte/macrophage markers",
-    "annotationSource": "Author sample information, single cells only, index3 matched by sample"
+    "annotationSource": "Author sample information, single cells only, index3 matched by sample",
+    "annotationSourceZh": "按样本编号关联作者样本表中的 index3 字段，仅纳入单细胞文库"
   },
   "GSE103322": {
     "file": "GSE103322_HNSCC_all_data.txt.gz",
@@ -81,7 +87,8 @@
     "scale": "log",
     "tissue": "Oral cavity and lymph node",
     "reference": "PMID 29198524",
-    "annotationSource": "Cancer classification and non-cancer cell type in author matrix headers"
+    "annotationSource": "Cancer classification and non-cancer cell type in author matrix headers",
+    "annotationSourceZh": "读取作者矩阵表头中的恶性细胞分类与非恶性细胞类型"
   },
   "GSE138852": {
     "file": "GSE138852_counts.csv.gz",
@@ -94,7 +101,8 @@
     "tissue": "Entorhinal Cortex",
     "reference": "PMID 31768052",
     "unit": "two-person library pool",
-    "annotationSource": "Author covariates matched by nucleus barcode, library suffix matched to GEO individuals"
+    "annotationSource": "Author covariates matched by nucleus barcode, library suffix matched to GEO individuals",
+    "annotationSourceZh": "根据细胞核条码关联作者协变量表，以文库后缀映射 GEO 记录中的个体"
   },
   "GSE130148": {
     "file": "GSE130148_raw_counts.csv.gz",
@@ -107,7 +115,8 @@
     "tissue": "Lung",
     "reference": "PMID 31209336",
     "unit": "Drop-seq sample",
-    "annotationSource": "Author barcode table matched by cell.barcode"
+    "annotationSource": "Author barcode table matched by cell.barcode",
+    "annotationSourceZh": "通过 cell.barcode 匹配作者提供的条码和细胞类型表"
   },
   "GSE125449": {
     "file": "GSE125449_Set1_matrix.mtx.gz",
@@ -124,7 +133,8 @@
     "tissue": "Liver",
     "reference": "PMID 31588021",
     "unit": "tumor sample",
-    "annotationSource": "Author Type linked by Cell Barcode and Sample within each platform (GPL18573 and GPL20301)"
+    "annotationSource": "Author Type linked by Cell Barcode and Sample within each platform (GPL18573 and GPL20301)",
+    "annotationSourceZh": "在 GPL18573 和 GPL20301 平台内分别按细胞条码与样本匹配作者 Type 字段"
   },
   "GSE120575": {
     "file": "GSE120575_Sade_Feldman_melanoma_single_cells_TPM_GEO.txt.gz",
@@ -134,7 +144,8 @@
     "scale": "log",
     "tissue": "Melanoma",
     "reference": "PMID 30388456",
-    "annotationSource": "Sample identities in second matrix row linked to GEO response status, baseline samples only"
+    "annotationSource": "Sample identities in second matrix row linked to GEO response status, baseline samples only",
+    "annotationSourceZh": "将第二行的样本标识关联至 GEO 疗效分组，仅纳入基线样本"
   },
   "GSE84133": {
     "file": "GSE84133_RAW.tar",
@@ -146,7 +157,8 @@
     "scale": "counts",
     "tissue": "Pancreas",
     "reference": "PMID 27667365",
-    "annotationSource": "Author assigned_cluster in each human UMI table (GPL16791)"
+    "annotationSource": "Author assigned_cluster in each human UMI table (GPL16791)",
+    "annotationSourceZh": "读取 GPL16791 人源 UMI 矩阵中作者给出的 assigned_cluster 字段"
   },
   "GSE118828": {
     "file": "GSE118828_RAW.tar",
@@ -157,7 +169,8 @@
     "scale": "counts",
     "tissue": "Ovary",
     "reference": "PMID 30383866",
-    "annotationSource": "GEO specimen metadata restricted to high- or low-grade serous ovarian carcinoma"
+    "annotationSource": "GEO specimen metadata restricted to high- or low-grade serous ovarian carcinoma",
+    "annotationSourceZh": "按 GEO 标本信息筛选高级别或低级别浆液性卵巢癌"
   },
   "GSE138266": {
     "file": "GSE138266_RAW.tar",
@@ -168,7 +181,8 @@
     "scale": "counts",
     "tissue": "Cerebrospinal fluid",
     "reference": "PMID 31937773",
-    "annotationSource": "GEO disease condition, restricted to cerebrospinal fluid libraries"
+    "annotationSource": "GEO disease condition, restricted to cerebrospinal fluid libraries",
+    "annotationSourceZh": "按 GEO 疾病状态分组，仅纳入脑脊液文库"
   },
   "GSE116256": {
     "file": "GSE116256_RAW.tar",
@@ -180,6 +194,7 @@
     "scale": "counts",
     "tissue": "Bone marrow",
     "reference": "PMID 30827681",
-    "annotationSource": "CellType in corresponding author annotation file, diagnostic day 0 samples and unfractionated healthy marrow"
+    "annotationSource": "CellType in corresponding author annotation file, diagnostic day 0 samples and unfractionated healthy marrow",
+    "annotationSourceZh": "逐样本匹配作者注释表的 CellType，纳入诊断当日样本与未分选健康骨髓"
   }
 }

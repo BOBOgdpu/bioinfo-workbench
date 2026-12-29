@@ -25,8 +25,8 @@ function updateImmuneMethod(){
 $('immuneMethod').addEventListener('change',updateImmuneMethod);
 updateImmuneMethod();
 
-function personalExpressionScale(){
-  if(state.geoCounts||$('method').value!=='limma')return 'linear';
+function personalExpressionScale(method=$('method').value){
+  if(state.geoCounts||method!=='limma')return 'linear';
   if(state.tcga||state.geoImport?.converted)return 'log1';
   if(state.bundledGeo||state.geoImport?.kind==='log')return 'log';
   return '';

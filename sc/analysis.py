@@ -1,6 +1,8 @@
 """Two-group single-cell analysis. No cell-level pseudoreplicates in group tests."""
 import json
 import re
+import sys
+import scipy
 from collections import Counter, defaultdict
 from itertools import combinations
 import numpy as np
@@ -65,9 +67,13 @@ def preprocess(x, genes, obs, scale):
             keep.append(i)
     if len(keep)<12 or len({obs[i]['group'] for i in keep})!=2:
         raise ValueError('过滤后细胞不足 12 个或仅剩一组。请核对表达标度与组织质控阈值。')
-    x = x[keep].tocsr()
+    if len(keep)!=len(obs):
+        x = x[keep]
+    x = x.tocsr()
     if scale=='counts':
-        x.data *= np.repeat(1e4/total[keep], np.diff(x.indptr))
+        factors = 1e4/total[keep]
+        for i,factor in enumerate(factors):
+            x.data[x.indptr[i]:x.indptr[i+1]] *= factor
     if scale!='log':
         np.log1p(x.data,out=x.data)
         x.data /= np.log(2)
@@ -124,7 +130,7 @@ def graph_clusters(pc):
             members = coords[labels==c]
             if len(members):
                 centers[c] = members.mean(axis=0)
-    return embedding[:,:2], np.unique(assigned,return_inverse=True)[1]+1
+    return embedding[:,:2], np.unique(assigned,return_inverse=True)[1]+1, k, clusters
 
 
 def marker_stats(x,genes,labels):
@@ -329,7 +335,7 @@ async def analyze(accession,source,x,genes,obs,ask,progress):
     progress(f'随机化 PCA · 全部 {len(obs):,} 个合格细胞')
     pc,hvg = reduce_dimensions(x)
     progress('构建近邻图并进行谱聚类')
-    coords,labels = graph_clusters(pc)
+    coords,labels,neighbors,requested_clusters = graph_clusters(pc)
     pca = []
     for i,r in enumerate(obs):
         r.update(cluster=str(labels[i]),DC1=float(coords[i,0]),DC2=float(coords[i,1]))
@@ -341,6 +347,8 @@ async def analyze(accession,source,x,genes,obs,ask,progress):
     groups = source['groups']
     tables,sizes = summarize(x,genes,obs,groups,display,progress)
     core = dict(cells=len(obs),**sizes,reference=groups[0],comparison=groups[1],clusters=len(set(labels)),
+                software=dict(python=sys.version.split()[0],numpy=np.__version__,scipy=scipy.__version__),
+                neighbors=neighbors,requested_clusters=requested_clusters,
                 min_genes_exclusive=200,min_counts=0,max_counts=None,max_mito_exclusive=15,
                 mito_available=has_mt,scale=scale,min_cells=MIN_CELLS,hvg=hvg,pcs=pc.shape[1],seed=SEED)
     source['author_cells'] = sum(bool(r['author']) for r in obs)

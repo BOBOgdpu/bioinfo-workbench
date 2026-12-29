@@ -43,8 +43,17 @@
 #personalAdditional .personal-extra-controls{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:16px;align-items:end;margin:18px 0}
 #personalExtraIntro,#personalExtraStatus{line-height:1.7;overflow-wrap:anywhere}
 #personalExtraFields input,#personalExtraFields select{max-width:100%}
-.personal-document #personalPrerequisite:not([hidden]){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;line-height:1.6;border-left:4px solid #695bc6}
-#personalPrerequisite span{flex:1 1 270px;overflow-wrap:anywhere}
+.personal-document #personalPrerequisite:not([hidden]){display:grid;grid-template-columns:1fr auto;align-items:center;gap:14px;line-height:1.6;border-left:4px solid #695bc6}
+#personalPrerequisite strong{font-size:.98rem;overflow-wrap:anywhere}
+#personalPrerequisite .settings{grid-column:1/-1;grid-row:2;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px}
+#personalPrerequisite .settings label{min-width:0}
+#personalPrerequisite .settings select,#personalPrerequisite .settings input{width:100%;min-width:0}
+#personalPrepareStatus{grid-column:1/-1;margin:0}
+#personalPrepareStatus:empty,.personal-waiting-trigger,.personal-before-analysis #resultEmpty,.personal-before-analysis #metrics{display:none!important}
+.personal-before-analysis #resultBody[hidden]{display:block!important}
+#personalPrepare:disabled::before{content:"";display:inline-block;width:.8em;height:.8em;margin-right:.6em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:personal-prepare-spin 1s linear infinite}
+@keyframes personal-prepare-spin{to{transform:rotate(360deg)}}
+@media(max-width:760px){.personal-document #personalPrerequisite:not([hidden]){grid-template-columns:1fr}#personalPrepare{grid-row:3}}
 #personalExtraFields label:has(input[type=checkbox]){display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-direction:row-reverse}
 #personalExtraFields input[type=checkbox]{width:1.1rem;height:1.1rem;margin:0;flex-shrink:0}
 #personalExtraResult .result-guidance{line-height:1.75;overflow-wrap:anywhere;margin-bottom:16px}

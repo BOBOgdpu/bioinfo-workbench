@@ -21,17 +21,19 @@ async function response(url) {
 async function start(accession) {
   progress('加载 Python、NumPy 和 SciPy，首次打开需要下载计算组件');
   importScripts(runtime+'pyodide.js');
-  const [py, geo, stats, profiles] = await Promise.all([
+  const [py, geo, stats, profiles, rds] = await Promise.all([
     loadPyodide({indexURL:runtime}),
     response('geo.py'+location.search).then(r=>r.text()),
     response('analysis.py'+location.search).then(r=>r.text()),
-    response('studies.json'+location.search).then(r=>r.json())
+    response('studies.json'+location.search).then(r=>r.json()),
+    response('rds.py'+location.search).then(r=>r.text())
   ]);
   await py.loadPackage(['numpy','scipy']);
   py.globals.set('accession',accession);
   py.globals.set('profile',JSON.stringify(profiles[accession]||{}));
   py.globals.set('progress',progress);
   py.globals.set('ensure_h5',async()=>{await py.loadPackage('h5py')});
+  py.globals.set('ensure_rds',async()=>{await py.loadPackage('lzma')});
   py.globals.set('download',async url=>{
     const r=await response(url);
     if(Number(r.headers.get('content-length'))>850e6)throw Error('单文件超过浏览器内存预算，请使用计算服务。');
@@ -42,6 +44,7 @@ async function start(accession) {
     postMessage({kind,payload:JSON.parse(payload)});
   }));
   py.runPython(geo);
+  py.runPython(rds);
   py.runPython(stats);
   const output=await py.runPythonAsync(`
 async def ask(kind, value):
@@ -51,8 +54,7 @@ async def get(url):
     return bytes(data.to_py())
 async def compute():
     source = json.loads(profile)
-    x,genes,obs = await retrieve(accession,source,get,ask,progress)
-    result = await analyze(accession,source,x,genes,obs,ask,progress)
+    result = await analyze(accession,source,*(await retrieve(accession,source,get,ask,progress)),ask,progress)
     progress("汇总细胞坐标、统计表与注释证据")
     return json.dumps(result,allow_nan=False,separators=(',',':'),ensure_ascii=False)
 await compute()
