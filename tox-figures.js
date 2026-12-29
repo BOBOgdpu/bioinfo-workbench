@@ -75,7 +75,7 @@ function toxFigures(d) {
         d.tf.length ? count(unique(d.tf.map(e=>e.tf)).length,'annotated TF') : 'Degree ∩ MCC']);
     }
     if(d.structures.runs.length){
-      branches.push(['Hub docking',count(d.structures.runs.length,'receptor'),'PubChem CID '+d.structures.cid]);
+      branches.push([d.structures.separate?'Dimer docking':'Hub docking',count(d.structures.runs.length,'receptor'),'PubChem CID '+d.structures.cid]);
     }
     const tail = branches.length ? 650 : 483;
     panel('workflow',tail + (d.immune.length ? 119 : 0),'Study design and evidence integration',
@@ -458,7 +458,7 @@ function toxFigures(d) {
 
 // Render all structural panels from the current run's PDBQT coordinates.
 function toxDockFigures(d){
-  const {runs,cid}=d.structures;
+  const {runs,cid,ligand,separate}=d.structures;
   if(!runs.length)return [];
   const figures=[];
   const ink='#193447',muted='#4D6575',teal='#146F74',blue='#35679B',orange='#CF7225';
@@ -499,9 +499,9 @@ function toxDockFigures(d){
   }
 
   const repeated=runs.some(x=>x.record.repeat);
-  panel('tox-dock-scores',['Hub 对接评分','Docking scores'],'Docking scores by receptor',d.chemical+'   ·   PubChem CID '+cid,
-    '各蛋白首位构象的 Vina 评分。'+(repeated?'空心点为独立种子复算。':''),
-    'Vina scores for the top pose of each receptor.'+(repeated?' Open markers show a second seed.':''));
+  panel('tox-dock-scores',['Hub 对接评分','Docking scores'],separate?'Styrene dimer docking':'Docking scores by receptor',ligand+'   ·   PubChem CID '+cid,
+    (separate?'仅对接苯乙烯二聚体（CID '+cid+'）。':'')+'各蛋白首位构象的 Vina 评分。'+(repeated?'空心点为独立种子复算。':''),
+    (separate?'Styrene dimer only (CID '+cid+'). ':'')+'Vina scores for the top pose of each receptor.'+(repeated?' Open markers show a second seed.':''));
   const scores=runs.flatMap(x=>[x.best,x.record.repeat?.score]).filter(Number.isFinite);
   const low=Math.floor(Math.min(...scores)-.4),high=Math.ceil(Math.max(...scores)+.4);
   const step=Math.max(1,Math.ceil((high-low)/6));
@@ -530,11 +530,12 @@ function toxDockFigures(d){
   for(const [i,run] of runs.entries()){
     const {gene,record:r,contacts,pose}=run;
     const qc=run.validation.rmsd[0];
-    const search=r.blind?'Blind search':qc==null?'No redocking validation':'Redocking RMSD '+qc.toFixed(2)+' Å';
+    const search=r.prediction?'P2Rank · low confidence ('+r.prediction.probability+')':
+      r.blind?'Blind search':qc==null?'No redocking validation':'Redocking RMSD '+qc.toFixed(2)+' Å';
     panel('tox-dock-pose-'+(i+1),[gene+' 预测构象',gene+' pose'],gene+'   ·   PDB '+r.pdb+'  '+r.chain,
-      search+'     /     '+run.best.toFixed(3)+' kcal/mol',
-      gene+' 的首位构象与邻近残基（PDB '+r.pdb+'，链 '+r.chain+'）。',
-      'Top pose and nearby residues for '+gene+' (PDB '+r.pdb+', chain '+r.chain+').');
+      (separate?'Styrene dimer   ·   ':'')+search+'     /     '+run.best.toFixed(3)+' kcal/mol',
+      (separate?'苯乙烯二聚体与 ':'')+gene+' 的首位构象与邻近残基（PDB '+r.pdb+'，链 '+r.chain+'）。'+(r.prediction?'P2Rank 低置信预测位点。':''),
+      'Top '+(separate?'styrene dimer ':'')+'pose and nearby residues for '+gene+' (PDB '+r.pdb+', chain '+r.chain+').'+(r.prediction?' Low-confidence P2Rank site.':''));
     const near=contacts.filter(([,dist])=>dist<5);
     const ids=new Set(near.map(([id])=>id));
     const neighbors=structureAtoms(run.protein).filter(a=>ids.has(a.residue));

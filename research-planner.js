@@ -972,7 +972,8 @@ function installResearchPlanner(){
       if(file.size>500000)throw Error();
       const saved=JSON.parse(await file.text());
       if(matrix!==currentMatrix||running||checking)return;
-      if(!['bulk-2.0','bulk-2.1','bulk-2.2','bulk-2.3','bulk-2.4','bulk-2.5','bulk-2.6','bulk-2.7','bulk-2.8'].includes(saved.workflow)||typeof saved.protocol!=='string'||!Object.hasOwn(researchProtocols,saved.protocol)||
+      const toxExport=saved.protocol==='toxicology'&&/^bulk-2\.\d+\.\d+$/.test(saved.workflow);
+      if((!toxExport&&!['bulk-2.0','bulk-2.1','bulk-2.2','bulk-2.3','bulk-2.4','bulk-2.5','bulk-2.6','bulk-2.7','bulk-2.8'].includes(saved.workflow))||typeof saved.protocol!=='string'||!Object.hasOwn(researchProtocols,saved.protocol)||
         !Number.isFinite(saved.alpha)||saved.alpha<.0001||saved.alpha>1||
         !Number.isFinite(saved.effect)||saved.effect<0||!saved.plots||!['samples','mean','off'].includes(saved.ellipse))throw Error();
       const styles=readProtocolStyles(saved.plots);

@@ -83,6 +83,7 @@ function toxSummary(d){
   }
   if(d.missing.includes('STRING and hub selection'))add(lng('未能完成网络筛选。请在运行记录中查看原因。','Network prioritization was incomplete. See the run log for details.'));
   const {runs,skip,cid,failures}=d.structures;
+  if(d.structures.separate)add(lng('补充配体 · 苯乙烯二聚体（2,4-二苯基-1-丁烯）。评分仅适用于二聚体，不能外推至聚苯乙烯颗粒。','Supplementary ligand · 2,4-diphenyl-1-butene. Scores apply only to the dimer and cannot be extrapolated to polystyrene particles.'),'strong');
   if(skip)add(lng('已跳过对接。','Docking skipped. ')+lng(...skip));
   if(runs.length){
     add(lng('探索性对接 · ','Exploratory docking · ')+runs.length+'/'+d.hubs.length+' · PubChem CID '+cid,'strong');
@@ -94,9 +95,13 @@ function toxSummary(d){
       node.append(row);
       if(r.review.length)add(lng('需复核 · ','Review · ')+toxDockReview(r,lng(true,false)),'small');
     }
+    if(runs.some(x=>x.record.prediction))add(lng('P2Rank 预测口袋置信度低，缺少重对接验证。','Low-confidence P2Rank sites have no redocking validation.'));
     if(runs.some(x=>x.record.blind))add(lng('盲对接未进行共晶配体重对接验证。评分仅供结构探索，位置偏移超过 5 Å 的结果需重点复核。','Blind searches lack native ligand redocking. Review shifts above 5 Å. Scores support structural exploration only.'));
   }
-  for(const item of failures)add(item.gene+' · '+item.reason);
+  for(const item of failures){
+    const why=/^No eligible experimental PDB/.test(item.reason)?lng('未找到符合条件的实验结构。','No eligible experimental structure.'):item.reason;
+    add(item.gene+' · '+why);
+  }
   if(!failures.length&&d.missing.includes('Hub–pollutant docking'))add(lng('对接依赖加载失败，详见运行记录。','Docking resources unavailable. See the run log.'));
   if(d.degCount&&d.overlap.length<2)add(lng('交集不足 2 个基因，无法构建互作网络。','Fewer than two shared genes preclude a network.'));
   add(lng('本次结果来自一个队列。基因重叠无法确定个体暴露。','The analysis used a single cohort. Gene overlap cannot establish individual exposure.'));
@@ -111,7 +116,10 @@ function toxManuscript(d,r,composites,zh){
   const dock=d.structures;
   const {runs}=dock;
   const blind=runs.filter(x=>x.record.blind);
-  const pockets=runs.filter(x=>!x.record.blind);
+  const pockets=runs.filter(x=>!x.record.blind&&!x.record.prediction);
+  const predicted=runs.filter(x=>x.record.prediction);
+  const nmr=runs.filter(x=>x.record.experimentalMethod==='SOLUTION NMR');
+  const ligand=dock.separate?t('苯乙烯二聚体 2,4-二苯基-1-丁烯','the styrene dimer 2,4-diphenyl-1-butene'):chem;
   const figRef=key=>{
     const i=composites.findIndex(g=>g.keys.includes(key));
     if(i<0)return '';
@@ -194,10 +202,13 @@ function toxManuscript(d,r,composites,zh){
     d.correlations.length?t((r.design.repeated?'先对每名参与者的重复测量取均值。':'')+'计算基因表达与 LM22 相对比例的 Spearman 相关，以双侧 t 近似检验并在全部可估计组合中做 BH 校正。',(r.design.repeated?'We averaged repeated samples within participant. ':'')+'We computed Spearman correlations between hub expression and LM22 fractions and applied a two-sided t approximation with BH adjustment across estimable pairs.'):'',
     t('统计计算使用 '+r.runtime+'。次要分析中的多重检验以 BH 校正 P < 0.05 为判据。','Statistical analyses used '+r.runtime+'. Secondary test families used BH-adjusted P < 0.05.'),
     runs.length?{heading:t('分子对接方法','Molecular docking')}:null,
-    runs.length?t('将优选基因映射至人类 UniProt 条目，按 PDB 链核对实验结构。去除水和异源分子后，用 Open Babel 3.1.1 在名义 pH 7.4 下处理刚性受体和'+chem+'的 PubChem 三维构象（CID '+dock.cid+'），赋予 Gasteiger 电荷。AutoDock Vina 1.2.7 的主分析种子为 2026，搜索强度为 8，评估预算为 100,000，最多保留 9 个构象。',
-      'We mapped prioritized genes to human UniProt entries and verified experimental PDB chains. After removing waters and heteroatoms, we prepared rigid receptors and the PubChem conformer of '+chem+' (CID '+dock.cid+') with Open Babel 3.1.1 at nominal pH 7.4 using Gasteiger charges. AutoDock Vina 1.2.7 used seed 2026, exhaustiveness 8, an evaluation budget of 100,000 and up to nine poses.'):'',
-    blind.length?t('缺少合适共晶配体时，搜索框覆盖所选结构各轴并向两侧各扩展 6 Å。以种子 4319 重复盲搜，比较两次首位构象的重原子质心。距离超过 5 Å 标记为需复核，主评分始终取第一次结果。',
-      'For structures lacking a suitable co-crystallized ligand, the blind search box extended 6 Å beyond each side of the retained coordinates. We repeated the search with seed 4319 and flagged shifts above 5 Å between the two top-pose heavy-atom centroids for review. The first seed defined the primary score.'):'',
+    runs.length&&dock.separate?t('聚苯乙烯相关基因用于网络筛选。该聚合物缺少唯一的小分子结构，因此另行选用曾在聚苯乙烯制品中检出的苯乙烯二聚体进行补充结构探索。','The network retained the polystyrene gene set. As the polymer lacks a unique small-molecule structure, we examined a styrene dimer identified in polystyrene products in a separate structural analysis.'):'',
+    runs.length?t('将优选基因映射至人类 UniProt 条目，按 PDB 链核对实验结构。去除水和异源分子后，用 Open Babel 3.1.1 在名义 pH 7.4 下处理刚性受体和'+ligand+'的 PubChem 三维构象（CID '+dock.cid+'），赋予 Gasteiger 电荷。AutoDock Vina 1.2.7 的主分析种子为 2026，搜索强度为 8，评估预算为 100,000，最多保留 9 个构象。',
+      'We mapped prioritized genes to human UniProt entries and verified experimental PDB chains. After removing waters and heteroatoms, we prepared rigid receptors and the PubChem conformer of '+ligand+' (CID '+dock.cid+') with Open Babel 3.1.1 at nominal pH 7.4 using Gasteiger charges. AutoDock Vina 1.2.7 used seed 2026, exhaustiveness 8, an evaluation budget of 100,000 and up to nine poses.'):'',
+    blind.length?t('盲搜框覆盖所选结构各轴并向两侧各扩展 6 Å。','Blind search boxes covered the receptor coordinates with a 6 Å margin on each side.'):'',
+    predicted.length?t('实验结构超出全蛋白搜索范围时，若有匹配同一受体坐标的 P2Rank 2.5.1 预测，则以排名第一的预测口袋为中心设置边长 24 Å 的立方搜索框。','For oversized structures with matching P2Rank 2.5.1 predictions, we centered a 24 Å cube on the first-ranked pocket in the verified receptor coordinate frame.'):'',
+    nmr.length?t(nmr.map(x=>x.gene).join('、')+' 仅取溶液核磁共振结构集合的第一个模型。','We used only the first model of the solution NMR ensemble for '+nmr.map(x=>x.gene).join(', ')+'.'):'',
+    blind.length||predicted.length?t('对无共晶配体的结构，以种子 4319 复算并比较两次首位构象的重原子质心。距离超过 5 Å 标记为需复核，主评分始终取第一次结果。','For receptors without an eligible native ligand we attempted a second search with seed 4319. Shifts above 5 Å between top-pose heavy-atom centroids prompted review. The first seed defined the primary score.'):'',
     pockets.length?t('有合适共晶配体时，以其重原子质心为搜索中心，在同一框中重对接共晶配体，按受体坐标系中的重原子 RMSD 评价一致性。','For eligible co-complexes, we centered the box on the native ligand heavy-atom centroid and redocked that ligand to determine heavy-atom RMSD in the receptor frame.'):'',
     d.dock.length?t('根据转录因子符号匹配外部对接结果，每个转录因子和配体保留一个代表构象。','We matched supplied docking results to linked factors by gene symbol, using one representative pose per factor and ligand.'):'' );
   const groups=[];
@@ -240,18 +251,21 @@ function toxManuscript(d,r,composites,zh){
     d.dock.length?t('外部对接记录中与当前转录因子匹配的代表构象如下。','Imported representative poses for the linked transcription factors are listed below.'):'',
     ...d.dock.map(x=>[x.tf,x.pdb,x.ligand,x.method,x.score+' kcal/mol'].join(' · ')));
   if(runs.length){
-    const displaced=blind.filter(x=>x.record.repeat?.centroidShift_A>5);
-    const repeated=blind.filter(x=>x.record.repeat);
+    const repeated=runs.filter(x=>x.record.repeat);
+    const displaced=repeated.filter(x=>x.record.repeat.centroidShift_A>5);
     section(t('结构探索','Exploratory docking'),
-      t('对 '+d.hubs.length+' 个候选中的 '+runs.length+' 个受体完成了'+chem+'对接'+figRef('tox-dock-scores')+'。表中列出首位构象的 Vina 评分（kcal/mol）和复算结果。',
-        'Docking of '+chem+' yielded poses for '+runs.length+' of '+d.hubs.length+' prioritized proteins'+figRef('tox-dock-scores')+'. The table reports top-pose Vina scores in kcal/mol and repeat checks.'),
+      t('对 '+d.hubs.length+' 个候选中的 '+runs.length+' 个受体完成了'+ligand+'对接'+figRef('tox-dock-scores')+'。表中列出首位构象的 Vina 评分（kcal/mol）和复算结果。',
+        'Docking of '+ligand+' yielded poses for '+runs.length+' of '+d.hubs.length+' prioritized proteins'+figRef('tox-dock-scores')+'. The table reports top-pose Vina scores in kcal/mol and repeat checks.'),
       {table:[t(['蛋白 · PDB（链）','主评分','复算','质心偏移 / 重对接'],['Target · PDB (chain)','Primary','Repeat','Shift or redocking']),
         ...runs.map(({record:r,gene,best,validation})=>[gene+' · '+r.pdb+' ('+r.chain+')',best.toFixed(3),r.repeat?.score.toFixed(3)??'—',
           r.repeat?t('偏移 ','Shift ')+r.repeat.centroidShift_A.toFixed(2)+' Å':validation.rmsd.length?'RMSD '+validation.rmsd[0].toFixed(2)+' Å':t('未验证','Unverified')])]},
-      repeated.length?t('在 '+repeated.length+' 个完成复算的盲搜受体中，'+(displaced.length?displaced.map(x=>x.gene).join('、')+' 的质心偏移超过复核阈值，预测位置对种子敏感。':'均未超过预设的位置偏移复核阈值。'),
-        'We repeated the blind search for '+repeated.length+' receptor'+(repeated.length===1?'':'s')+'. '+(displaced.length?'The top pose shifted beyond the review threshold for '+displaced.map(x=>x.gene).join(' and ')+', indicating seed-sensitive localization.':'All centroid shifts fell within the review threshold.')):'',
+      repeated.length?t('在 '+repeated.length+' 个完成复算的受体中，'+(displaced.length?displaced.map(x=>x.gene).join('、')+' 的质心偏移超过复核阈值，预测位置对种子敏感。':'均未超过预设的位置偏移复核阈值。'),
+        'We repeated the search for '+repeated.length+' receptor'+(repeated.length===1?'':'s')+'. '+(displaced.length?'The top pose shifted beyond the review threshold for '+displaced.map(x=>x.gene).join(' and ')+', indicating seed-sensitive localization.':'All centroid shifts fell within the review threshold.')):'',
+      predicted.length?t('预测口袋置信度低，未完成共晶配体重对接。以下为 P2Rank 输出的位点概率。','The predicted sites had low confidence and lacked native-ligand redocking. P2Rank site probabilities were as follows.')+' '+predicted.map(x=>x.gene+' ('+x.record.prediction.probability+')').join(', ')+'.':'',
+      ...runs.filter(x=>x.record.deletions).map(({gene,record:v})=>gene+t(' 使用缺失构建体，缺失的 UniProt 残基为 ',' used a deletion construct lacking UniProt residues ')+v.deletions[0]+'–'+v.deletions.at(-1)+'.'),
       ...runs.filter(x=>x.record.warning||x.record.repeatError||x.validation.rmsd[0]>2).map(x=>x.gene+' · '+toxDockReview(x.record,zh)));
   }
+  if(dock.error)section(t('结构可用性','Structure availability'),t('对接依赖加载或核验失败，未生成评分。','Docking resources could not be loaded or verified. No scores were generated.'));
   if(dock.skip)section(t('结构适用性','Structural eligibility'),t('已跳过自动对接。','We omitted automated docking. ')+t(...dock.skip));
   const human=d.screens.find(row=>row.scope==='human'&&row.screen==='BH');
   const all=d.screens.find(row=>row.scope==='all'&&row.screen==='BH');
@@ -275,8 +289,11 @@ function toxManuscript(d,r,composites,zh){
     experiment?t('参考选自具有可检出应答的公开实验。A549 细胞系的体外应答及处理条件限制了向其他组织的外推。','We selected an experiment with a detectable response among public studies. Transferability is limited by the A549 cell model and exposure conditions.'):'',
     lm.length?t('LM22 为相对组成估计，采用独立 ν-SVR 实现。'+(d.quality?'质控来自另行提供的文件。':'缺少外部置换检验质控子集。'),'LM22 estimates are relative and use an independent ν-SVR implementation. '+(d.quality?'Quality scores were supplied separately.':'No external permutation-filtered subset was available.')):'',
     runs.length?t('对接评分用于提出结构假设，无法据此确定实验亲和力、受体特异性或毒性。结构仅代表所选链的已解析区域，未建模的残基和构象变化会影响结果。','Docking scores generate structural hypotheses. They cannot establish measured affinity, selectivity or toxicity. The models cover only resolved regions of selected chains and omit receptor flexibility.'):'',
+    runs.length&&dock.separate?t('二聚体的预测构象仅适用于该小分子，不能据此推断聚苯乙烯颗粒与蛋白的结合。','The dimer poses apply only to the modeled small molecule and cannot establish particle–protein binding.'):'',
     blind.length?t('盲搜覆盖较大的空间，采样可能不充分。'+blind.map(x=>x.gene).join('、')+' 缺少合适的共晶配体，未做重对接验证。','Large blind search boxes may be undersampled. No redocking validation was available for '+blind.map(x=>x.gene).join(', ')+' because the structures lacked a suitable native ligand.'):'',
-    dock.failures.length?dock.failures.map(x=>x.gene).join(t('、',', '))+t(' 未获得可用的对接构象。',' yielded no usable docking pose.'):'',
+    ...dock.failures.map(x=>x.gene+(/^No eligible experimental PDB/.test(x.reason)?
+      t(' 未检索到符合条件的实验结构，未计算评分。',' lacked an eligible experimental structure in the search and was not scored.'):
+      t(' 未获得可用的对接构象。',' yielded no usable docking pose.'))),
     d.dock.length?t('对接分数为外部计算结果，仅用于提出结构假设。','Externally supplied docking scores support structural hypotheses only.'):'',
     d.background<MIN_ORA_BACKGROUND?t('可比背景小于 '+MIN_ORA_BACKGROUND+' 个基因，省略交集显著性与通路富集检验。','The eligible universe was smaller than '+MIN_ORA_BACKGROUND+' genes. We omitted overlap and pathway tests.'):'',
     d.missing.length?t('缺少可解释输出的步骤包括 ','Unavailable analyses included ')+d.missing.join(', ')+'.':'');
@@ -289,7 +306,9 @@ function toxManuscript(d,r,composites,zh){
   section(t('数据与代码','Data and code'),/^GSE\d+$/.test(d.source)?geoUrl(d.source):d.source,
     ctd?chem+' · CTD '+d.chemicalId+' · '+toxCTDLink(d.chemicalId):d.origin,ctdAttribution,
     runs.length?'PubChem CID '+dock.cid+' · https://pubchem.ncbi.nlm.nih.gov/compound/'+dock.cid:'',
-    ...runs.map(x=>x.gene+' · UniProt '+x.record.accession+' · '+x.record.resolution_A+' Å · https://www.rcsb.org/structure/'+x.record.pdb),
+    runs.length&&dock.separate?dock.reference:'',
+    predicted.length?'P2Rank 2.5.1 · https://github.com/rdk/p2rank/releases/tag/2.5.1 · doi:10.1186/s13321-018-0285-8':'',
+    ...runs.map(x=>x.gene+' · UniProt '+x.record.accession+' · '+(x.record.experimentalMethod==='SOLUTION NMR'?'NMR, model 1':x.record.resolution_A+' Å')+' · https://www.rcsb.org/structure/'+x.record.pdb),
     'https://github.com/BOBOgdpu/bioinfo-workbench/tree/pages-v63');
   section(t('图注','Figure Legends'),...composites.map((g,i)=>t('图 '+(i+1)+'。'+g.zh,'Figure '+(i+1)+'. '+g.en)));
   const keys=[/^GSE/.test(d.source)&&'geo',r.method,'bh',d.terms.length&&'go',d.terms.length&&'kegg',d.networkSource&&'ppi',
@@ -300,7 +319,9 @@ function toxManuscript(d,r,composites,zh){
 
 function toxDockReview(record,zh){
   if(!zh)return record.review.join(', ');
-  return [record.warning&&'受体芳香性识别警告',record.repeatError&&'复算失败',
+  return [record.prediction&&'P2Rank 低置信预测位点（'+record.prediction.probability+'）',
+    record.experimentalMethod==='SOLUTION NMR'&&'仅使用首个 NMR 模型',record.deletions&&'缺失构建体',
+    record.warning&&'受体芳香性识别警告',record.repeatError&&'复算失败',
     record.repeat?.centroidShift_A>5&&'质心偏移 '+record.repeat.centroidShift_A.toFixed(2)+' Å',
     record.redocking.rmsd[0]>2&&'重对接 RMSD 超过 2 Å'].filter(Boolean).join('，');
 }

@@ -17,6 +17,9 @@ const toxPaper='https://doi.org/10.1016/j.envpol.2026.129582';
 const toxCTDLink=id=>'https://ctdbase.org/detail.go?type=chem&acc='+encodeURIComponent(id);
 const toxCitation='Davis AP et al. Comparative Toxicogenomics Database: update 2027. Nucleic Acids Res. 2026. doi:10.1093/nar/gkag1041.';
 const toxDemo='GSE24807';
+const toxDefaultChemical='C006780';
+const toxPolystyrene='D011137';
+const toxDimerCID='519286';
 
 
 const toxGroups={
@@ -28,7 +31,7 @@ const toxGroups={
   pesticides:['农药','Pesticides'],
   other:['其他污染物','Other pollutants']
 };
-let toxCatalog, toxCatalogRequest, toxOriginalGroups;
+let toxCatalog, toxCatalogRequest, toxOriginalGroups, toxLigandIndex;
 
 function toxUsesCTD(){
   return ['all','retained','human'].includes($('toxSource').value);
@@ -36,6 +39,32 @@ function toxUsesCTD(){
 
 function toxChemical(){
   return toxCatalog?.chemicals.find(item=>item.id===$('toxPollutant').value);
+}
+
+function toxPolystyreneStudy(){
+  return $('toxSource').value==='experiment'||(toxUsesCTD()&&toxChemical()?.id===toxPolystyrene);
+}
+
+function toxDockOptions(){
+  const ps=toxPolystyreneStudy();
+  const entry=toxUsesCTD()?toxLigandIndex?.[toxChemical()?.id]:null;
+  const available=!ps&&!entry?.reason;
+  $('toxDirectChoice').hidden=!available;
+  $('toxDimerChoice').hidden=!ps;
+  $('toxDimerLabel').textContent=lng('补充对接苯乙烯二聚体','Dock a styrene dimer separately');
+  const note=$('toxAutoNote');
+  note.hidden=false;
+  if(ps){
+    note.textContent=lng('基因集仍取自聚苯乙烯相关研究。勾选后单独对接 2,4-二苯基-1-丁烯（CID 519286），评分仅适用于该二聚体。','The gene set remains specific to polystyrene. Opt in to dock 2,4-diphenyl-1-butene (CID 519286) separately. Scores apply only to this dimer.');
+  }else if(entry?.reason){
+    note.textContent=lng('仅做网络分析。'+entry.reasonZh+' 如需自动对接，请选标有 Vina 的条目。','Network analysis only. '+entry.reason+' Choose an entry marked Vina for docking.');
+  }else if($('toxSource').value==='custom'){
+    note.textContent=lng('填写小分子 PubChem CID 后可对接。','Enter a small-molecule PubChem CID to enable docking.');
+  }else{
+    note.textContent=entry?.cid?'PubChem CID '+entry.cid+lng(' · 有合格 Hub 结构时自动运行 Vina，约需数分钟。',' · Vina runs for eligible hub structures and may take several minutes.'):
+      lng('运行时将核对配体与蛋白结构。','Ligand and receptor structures will be checked at run time.');
+  }
+  if(available)note.hidden=!$('toxAutoDock').checked;
 }
 
 function toxChemicalList(preferred){
@@ -57,7 +86,10 @@ function toxChemicalList(preferred){
       const alias=entry.alias.split(',')[0];
       const name=lng(entry.zh,entry.en);
       const shortName=alias.length<=10&&/^[a-z0-9()]+$/i.test(alias)&&alias!==name?' · '+alias:'';
-      category.append(new Option(name+shortName,entry.id));
+      const ligand=toxLigandIndex?.[entry.id];
+      const tag=entry.id===toxPolystyrene?lng(' · 二聚体可选',' · Optional dimer'):
+        ligand?.cid?' · Vina':ligand?.reason?lng(' · 仅网络',' · Network only'):'';
+      category.append(new Option(name+shortName+tag,entry.id));
     }
     if(category.childElementCount)select.append(category);
   }
@@ -73,15 +105,7 @@ function toxChemicalList(preferred){
 function showToxReference(){
   const item=toxChemical();
   $('toxCite').hidden=!item;
-  if(item&&toxUsesCTD())loadToxLigands().then(entries=>{
-    if(!toxUsesCTD()||toxChemical()?.id!==item.id)return;
-    const ligand=entries[item.id];
-    if(!ligand)return;
-    $('toxAutoNote').textContent=ligand.cid?'PubChem CID '+ligand.cid+lng(' · 自动获取 PDB 结构并运行 Vina，约需数分钟。',' · PDB retrieval and Vina docking can take several minutes.'):
-      lng('本次将跳过对接。'+ligand.reasonZh,'Docking skipped. '+ligand.reason);
-  }).catch(()=>{
-    if(toxUsesCTD()&&toxChemical()?.id===item.id)$('toxAutoNote').textContent=lng('配体库暂时不可用，运行时重试。','Ligand library unavailable. Retrying at run time.');
-  });
+  toxDockOptions();
   if(!item)return;
   $('toxCTD').textContent='CTD · '+item.id;
   $('toxCTD').href=toxCTDLink(item.id);
@@ -96,7 +120,10 @@ async function loadToxCatalog(){
   if(toxCatalog)return toxCatalog;
   if(!toxCatalogRequest){
     toxCatalogRequest=(async()=>{
-      const res=await fetch('ctd-panel/manifest.json',{cache:'no-cache'});
+      const [res,entries]=await Promise.all([
+        fetch('ctd-panel/manifest.json',{cache:'no-cache'}),
+        loadToxLigands().catch(()=>null)
+      ]);
       if(!res.ok)throw Error('CTD '+res.status);
       const catalog=await res.json();
       if(!catalog.version||!catalog.chemicals.length||!catalog.chemicals.every(x=>
@@ -104,7 +131,8 @@ async function loadToxCatalog(){
         throw Error('Invalid CTD catalog');
       }
       toxCatalog=catalog;
-      toxChemicalList('D011137');
+      toxLigandIndex=entries;
+      toxChemicalList(toxDefaultChemical);
       $('toxRetry').hidden=true;
       return catalog;
     })().catch(error=>{
@@ -161,8 +189,9 @@ function installToxOptions(){
       <button type="button" class="secondary" id="toxRetry" hidden></button>
       <div id="toxCite" hidden><a id="toxCTD" target="_blank" rel="noopener"></a><span id="toxRelease"></span></div>
     </div>
-    <label class="tox-switch"><input type="checkbox" id="toxAutoDock" checked><span id="toxAutoLabel"></span></label>
-    <small id="toxAutoNote"></small>
+    <label class="tox-switch" id="toxDirectChoice"><input type="checkbox" id="toxAutoDock" checked aria-describedby="toxAutoNote"><span id="toxAutoLabel"></span></label>
+    <label class="tox-switch" id="toxDimerChoice" hidden><input type="checkbox" id="toxDimer" aria-describedby="toxAutoNote"><span id="toxDimerLabel"></span></label>
+    <small id="toxAutoNote" aria-live="polite"></small>
     <details id="toxAdvanced"><summary id="toxAdvancedTitle"></summary>
       <label><span id="toxLabel"></span><select id="toxSource"></select></label>
       <div id="toxImport">
@@ -203,6 +232,7 @@ function installToxOptions(){
   };
   $('toxSearch').onchange=event=>event.stopPropagation();
   $('toxOptions').addEventListener('change',event=>{
+    if(['toxSource','toxPollutant'].includes(event.target.id))$('toxDimer').checked=false;
     if(['toxQuality','toxDock'].includes(event.target.id))event.target.dataset.cohort=toxRequestedGSE()||state.source||'';
     if(['toxSource','toxPollutant','toxName','toxTargets','toxLocal','toxCTDFile'].includes(event.target.id))$('toxDock').value='';
     if(event.target.id==='toxLocal')$('toxCTDFile').value='';
@@ -290,11 +320,7 @@ function drawToxOptions(selected,profile,busy){
   $('toxTargetLabel').textContent=lng('人类基因符号（首列，每行一个）','Human symbols in the first column');
   $('toxCidLabel').textContent=lng('PubChem CID（自动对接时填写）','PubChem CID for docking');
   $('toxAutoLabel').textContent=lng('自动对接 Hub 蛋白与污染物','Dock the pollutant to hub proteins');
-  $('toxAutoNote').textContent=experiment?
-    lng('微塑料缺少唯一的小分子结构，自动跳过对接。','Microplastics lack a single small-molecule structure. Docking will be skipped.'):
-    lng('自动获取 PDB 和 PubChem 结构并运行 Vina，约需数分钟。聚合物、混合物或不适用的离子会注明原因。','PDB and PubChem structures are loaded automatically. Vina can take several minutes. Unsuitable ligands are flagged.');
-  if(custom)$('toxAutoNote').textContent=lng('在下方填写小分子 PubChem CID，留空跳过对接。','Enter a small-molecule PubChem CID below to enable docking.');
-  $('toxAutoNote').hidden=!$('toxAutoDock').checked;
+  if(!toxUsesCTD())toxDockOptions();
   $('toxExtras').textContent=lng('补充免疫质控或外部 TF 对接','Add immune QC or external TF docking');
   $('toxQualityLabel').textContent=lng('CIBERSORT 置换 P 值 · TSV','CIBERSORT permutation P · TSV')+' (sample, p)';
   $('toxDockLabel').textContent=lng('外部 TF 对接 · TSV','External TF docking · TSV')+' (tf, pdb, ligand, score, method)';
@@ -318,7 +344,10 @@ function validateToxOptions(){
 }
 
 function toxSettings(profile){
-  const settings={evidence:$('toxSource').value,docking:$('toxAutoDock').checked,customCID:$('toxSource').value==='custom'?$('toxCid').value.trim():'',scale:profile.scale,type:profile.type,disease:profile.disease,
+  const ps=toxPolystyreneStudy();
+  const dimer=ps&&$('toxDimer').checked;
+  const settings={evidence:$('toxSource').value,docking:ps?dimer:$('toxAutoDock').checked,
+    separateLigandCID:dimer?toxDimerCID:'',customCID:$('toxSource').value==='custom'?$('toxCid').value.trim():'',scale:profile.scale,type:profile.type,disease:profile.disease,
     grouping:profile.autoContrast||'User-reviewed contrast'};
   if(toxUsesCTD()){
     const item=toxChemical();
@@ -346,7 +375,8 @@ async function restoreToxSettings(profile){
     toxChemicalList(id);
   }
   options('toxSource',[[choice,choice]],choice);
-  $('toxAutoDock').checked=profile.docking!==false;
+  $('toxAutoDock').checked=toxPolystyreneStudy()||profile.docking!==false;
+  $('toxDimer').checked=toxPolystyreneStudy()&&profile.docking===true&&profile.separateLigandCID===toxDimerCID;
   $('toxCid').value=profile.customCID||'';
   $('toxLocal').checked=profile.automatic===false;
   $('toxAdvanced').open=!toxUsesCTD()||$('toxLocal').checked;

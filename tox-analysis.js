@@ -369,7 +369,18 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     // Vina needs its own WASM heap. Release the Python worker after the last statistical test.
     bulkSession?.releasePython?.();
     await step('Hub–pollutant docking',d.hubs.length,'Human receptors · PubChem CID','AutoDock Vina 1.2.7','Exploratory',()=>toxScreenHubs(d,outputs));
-  }else mark('Hub–pollutant docking','empty',d.hubs.length,'Human receptors','AutoDock Vina 1.2.7',d.profile.docking?'No prioritized hubs':'Disabled by user','Exploratory');
+  }else{
+    const ps=d.chemicalId===toxPolystyrene||d.scope==='experiment';
+    const reason=!d.hubs.length?['本次网络筛选未获得符合条件的 Hub。','Network screening yielded no eligible hubs.']:
+      ps?['聚苯乙烯颗粒缺少单一配体结构，未选择二聚体补充分析。','The polymer has no unique small-molecule structure. Separate dimer docking was not selected.']:
+      ['本次未启用自动对接。','Automatic docking was disabled.'];
+    d.structures.skip=reason;
+    outputs.tsv('hub-docking-audit',[['gene','stage','detail'],['all','skipped',reason[1]]]);
+    mark('Hub–pollutant docking','empty',d.hubs.length,'Human receptors','AutoDock Vina 1.2.7',lng(...reason),'Exploratory');
+  }
+  const dockingStatus=audit.find(row=>row[0]==='Hub–pollutant docking');
+  d.structures.status=dockingStatus[1];
+  if(dockingStatus[1]==='unavailable'&&!d.structures.failures.length)d.structures.error=dockingStatus[5];
   if($('toxDock').files.length)await step('Imported TF docking',d.tf.length,'Matched TF only','Imported scores','Exploratory',()=>toxDocking(d,outputs));
   d.missing=audit.filter(row=>row[1]==='unavailable').map(row=>row[0]);
   const partial=audit.filter(row=>row[1]==='partial').map(row=>row[0]);
@@ -406,13 +417,14 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     for(const {canvas,name} of changes)await savePlot(canvas,name);
     message('researchRunStatus',lng('正在核对中英文手稿和图件…','Checking both manuscripts and figures…'));
     const release=new URLSearchParams(releaseQuery).get('v');
-    const settings={workflow:release,release,engine:bulkLanguage(),protocol:'toxicology',design:'single cohort',source:d.source,profile:d.profile,reference:r.ref,comparison:r.test,
+    const settings={workflow:'bulk-2.8',release,engine:bulkLanguage(),protocol:'toxicology',design:'single cohort',source:d.source,profile:d.profile,reference:r.ref,comparison:r.test,
       method:r.method,estimator:engineMethod(r.method),version:r.version,runtime:r.runtime,design:r.fitInfo,cuts:d.cuts,alpha:r.alpha,effect:r.effect,
       origin:d.origin,chemical:d.chemical,chemicalId:d.chemicalId,reportDate:d.reportDate,overlapScreens:d.screens,ellipse:$('ellipseMode').value,cleanFigures:state.cleanFigures,
       plots:Object.fromEntries(previews.map(({canvas,name})=>[name,plotOptions(canvas.id||canvas.dataset.figureKey)]))};
     const composites=await toxCompositeFigures(d,previews);
     settings.figurePanels=composites.map(x=>x.keys);
-    settings.docking={cid:d.structures.cid,runs:d.structures.runs.map(x=>x.record),failures:d.structures.failures,skipped:d.structures.skip};
+    settings.docking={status:d.structures.status,cid:d.structures.cid,ligand:d.structures.ligand,separateLigand:d.structures.separate,
+      runs:d.structures.runs.map(x=>x.record),failures:d.structures.failures,skipped:d.structures.skip,error:d.structures.error};
     const drafts=await docx(toxManuscript(d,r,composites,false),composites.map(x=>({panels:[x]})),null,toxManuscript(d,r,composites,true));
     const zip=new JSZip(),folder=$('exportFolderLabel').hidden?zip:zip.folder(state.exportPrefix);
     const index=[['type','number','file']];
@@ -453,7 +465,8 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     folder.file('04_Audit/research-step-audit.tsv',resultTable([['step','status','input','criteria','version','output','role'],...audit]));
     saveEngineAudit(folder,'04_Audit');
     folder.file('04_Audit/run-settings.json',JSON.stringify(settings,null,2));
-    const stem=bulkLanguage()+'-'+(d.chemicalId?'CTD-'+d.chemicalId+'-'+d.scope+'-Network-toxicology':'Network-toxicology');
+    const stem=bulkLanguage()+'-'+(d.chemicalId?'CTD-'+d.chemicalId+'-'+d.scope+'-Network-toxicology':'Network-toxicology')+
+      (d.profile.separateLigandCID?'-dimer-CID'+d.profile.separateLigandCID:'');
     const name=datasetFilename(stem+'.docx');
     for(const [filename,doc] of [[name,drafts.en],[chineseWordName(name),drafts.zh]]){
       const data=await doc.arrayBuffer(),check=await JSZip.loadAsync(data,{checkCRC32:true});
@@ -468,6 +481,8 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     showDownload($('researchDownload'),new File([content],datasetFilename(stem+'.zip'),{type:'application/zip'}),lng,
       {manual:true,label:lng('下载全部图表与手稿','Download complete results')});
     message('researchRunStatus',lng('已生成 '+composites.length+' 张组合图（'+previews.length+' 个面板）、'+tables.size+' 张表和中英文手稿。','Generated '+composites.length+' figures ('+previews.length+' panels), '+tables.size+' tables and both manuscripts.')+
+      (d.structures.skip?lng(' 对接已跳过 · ',' Docking skipped · ')+lng(...d.structures.skip):
+        lng(' 对接获得构象 ',' Receptors with poses ')+d.structures.runs.length+'/'+d.hubs.length+' · CID '+(d.structures.cid||'—'))+
       (partial.length?lng(' 部分完成 · ',' Partially completed · ')+partial.join(', '):'')+
       (d.missing.length?lng(' 未完成步骤 · ',' Unavailable · ')+d.missing.join(', '):''),!!d.missing.length);
   },'toxicology',d.cuts);

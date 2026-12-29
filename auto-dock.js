@@ -115,7 +115,7 @@ function pocketFromPdb(pdb,chain,accession,pocketCode,requireDimer=false){
   throw Error('No eligible co-crystal pocket');
 }
 
-async function structureChoices(accession,taxon,report){
+async function structureChoices(accession,taxon,report,uniqueEntries=false){
   const choices=[];
   let result;
   try{result=await structureRequest('https://www.ebi.ac.uk/pdbe/api/mappings/best_structures/'+accession,'json');}
@@ -126,6 +126,7 @@ async function structureChoices(accession,taxon,report){
     result={[accession]:refs.flatMap(x=>{const props=Object.fromEntries(x.properties.map(p=>[p.key,p.value]));return (props.Chains||'').split(',').flatMap(v=>v.split('=')[0].trim().split('/').filter(Boolean).map(chain_id=>({pdb_id:x.id,chain_id,tax_id:taxon,experimental_method:props.Method==='X-ray'?'X-ray diffraction':props.Method,resolution:parseFloat(props.Resolution)})));})};
   }
   const seen=new Set();
+  const entries=new Set();
   // PDBe's coverage-first list may contain only one domain. Also try
   // high-resolution structures of other domains before exhausting the limit.
   const all=result[accession]||[];
@@ -134,9 +135,11 @@ async function structureChoices(accession,taxon,report){
     if((item.tax_id!=null&&Number(item.tax_id)!==taxon)||item.experimental_method!=='X-ray diffraction'||!(item.resolution>0&&item.resolution<=3.2))continue;
     const key=item.pdb_id+':'+item.chain_id;
     if(seen.has(key)||!/^[a-z0-9]{4}$/i.test(item.pdb_id))continue;
+    if(uniqueEntries&&!entries.has(item.pdb_id)&&entries.size>=8)continue;
     choices.push(item);
     seen.add(key);
-    if(choices.length===8)break;
+    entries.add(item.pdb_id);
+    if(choices.length===(uniqueEntries?32:8))break;
   }
   return choices;
 }
@@ -354,7 +357,7 @@ async function dockStructure({structure,ligand,config,gene,symbol,drug,taxon,dat
   const path='docking/'+gene+'-'+pdb+'-'+cid+'/';
   const record={dataset,taxon,gene,symbol,drug,ligandName:ligand.name,ligandSource:ligand.source,inchiKey:ligand.key,heavy,torsions:result.torsions,pdb,chain,residue,accession,cid,config,
     resolution_A:structure.resolution,missing_residues_REMARK465:structure.missing,
-    pocket:structure.blind?'Blind search over retained heavy atoms with 6 Å margin on each side':'Centroid of co-crystal ligand heavy atoms with ≥4 contacting residues within 5 Å',
+    pocket:structure.prediction?'P2Rank predicted site (rank 1)':structure.blind?'Blind search over retained heavy atoms with 6 Å margin on each side':'Centroid of co-crystal ligand heavy atoms with ≥4 contacting residues within 5 Å',
     pdbRetrieval:structure.retrieved,pdbRead:new Date().toISOString(),
     structureURL:structure.url||'https://files.rcsb.org/download/'+pdb+'.pdb',
     sdfURL:ligand.url,ligandRetrieval:ligand.retrieved,structureNotes:structure.notes,
@@ -386,8 +389,9 @@ orient ligand
 zoom ligand, 6
 png pocket.png, 2400, 1800, dpi=300, ray=1
 `);
-  if(!structure.blind)outputs.progress(lng('共晶配体重对接质控 · ','Native ligand redocking · ')+pdb);
-  const validation=structure.blind?{rmsd:[],detail:'Blind search. No redocking validation.'}:await redockPocket(structure,config,folder);
+  if(structure.nativeLigand)outputs.progress(lng('共晶配体重对接质控 · ','Native ligand redocking · ')+pdb);
+  const validation=structure.nativeLigand?await redockPocket(structure,config,folder):
+    {rmsd:[],detail:(structure.prediction?'Predicted site. ':'Blind search. ')+'No redocking validation.'};
   record.redocking=validation;
   folder.file('parameters.json',JSON.stringify(record,null,2));
   folder.file('preparation.log',result.log);
