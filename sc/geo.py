@@ -15,8 +15,9 @@ from scipy import sparse
 GROUPS = ('condition', 'disease state', 'disease status', 'disease condition', 'disease', 'treatment group',
           'treatment', 'group', 'phenotype', 'diagnosis', 'genotype', 'stimulus',
           'response', 'status', 'tissue type', 'sample type', 'developmental stage',
-          'disease stage', 'resident tissue', 'tissue', 'time point', 'timepoint', 'source')
-DONORS = ('donor id', 'donor', 'patient id', 'patient', 'subject id', 'subject',
+          'disease stage', 'resident tissue', 'tissue', 'time point', 'timepoint',
+          'molecular subtype', 'disease subtype', 'therapy', 'subject status', 'inhibitors', 'diet', 'source')
+DONORS = ('donor id', 'donor', 'patient id', 'patient', 'subject id', 'subject', 'subject #',
           'individual id', 'individual', 'mouse id', 'mouse', 'islet unos id', 'animal id')
 LABELS = ('cell type', 'celltype', 'cell annotation', 'cell label', 'celltype annotation',
           'cell subtype', 'cell types', 'author cell type', 'assigned cluster')
@@ -346,6 +347,7 @@ def read_h5(raw):
 
 def bind_samples(sheet,cells,attrs,annotations,filename):
     index = {}
+    aliases = {}
     for row in sheet:
         ids = [row['title'],row['gsm'],row.get('individuals','')]
         if 'plate id' in row and 'well' in row:
@@ -355,6 +357,11 @@ def bind_samples(sheet,cells,attrs,annotations,filename):
         for identity in set(ids):
             if identity:
                 index[identity] = row if identity not in index else {}
+        # Combined matrices often use a well or barcode embedded in the title.
+        match = re.search(r'\[([^\[\]]+)\]$|^Cell\s+(\S+)$',row['title'],re.I)
+        if match:
+            alias = match[1] or match[2]
+            aliases[alias] = row if alias not in aliases else {}
     gsm = re.search('GSM[0-9]+', filename)
     for cell,attr in zip(cells,attrs):
         extra = annotations.get(cell,{})
@@ -364,7 +371,15 @@ def bind_samples(sheet,cells,attrs,annotations,filename):
         if match:=re.search(r'_((?:Ct|AD)\d+)_((?:Ct|AD)\d+)$',cell,re.I):
             lookup.append('-'.join(match.groups()))
         base = next((index[x] for x in lookup if index.get(x)),{})
+        if not base:
+            base = aliases.get(cell) or index.get(cell.partition(':')[0],{})
         row = {**base,**extra,**attr}
+        # A sorted input population labels the whole GSM. Keep its description
+        # as metadata, but never treat it as an author label on every barcode.
+        if base and base['gsm'] != cell and base['title'] != cell:
+            for label in LABELS:
+                if label in base and label not in extra and label not in attr and (gsm or ':' in cell):
+                    row.pop(label,None)
         if re.match(r'^RH[CL]\d+__',cell):
             row['author'] = cell.split('__')[1]
         if 'non cancer cell type' in attr:
@@ -443,26 +458,65 @@ def combine(items, counts=False):
 
 
 def group_order(label):
-    return not re.search(r'control|normal|healthy|^wt$|untreated|vehicle|baseline|^ctrl$',label,re.I),label
+    control = re.search(r'control|normal|healthy|^wt$|untreated|vehicle|baseline|^ctrl$',label,re.I)
+    parts = re.split(r'(\d+)', label.lower())
+    return not control, tuple(int(v) if i % 2 else v for i,v in enumerate(parts)), label
+
+
+def validate_groups(field, groups, choices):
+    if field not in choices or not isinstance(groups, list) or not all(isinstance(g,str) for g in groups):
+        raise ValueError('分组信息无效，请重新选择分组依据。')
+    available = choices[field]
+    if len(groups) not in (2, len(available)) or len(set(groups)) != len(groups) or not set(groups) <= set(available):
+        raise ValueError('请选择两个不同的组，或纳入该字段下的全部组别。')
+
+
+def eligible_cell(row):
+    if 'cells in well' in row:
+        if not re.fullmatch(r'1(?:\.0+)?',row['cells in well'].strip()):
+            return False
+        if any(row.get(k,'').lower() in ('true','yes','1') for k in ('control well','debris')):
+            return False
+    return row.get('baseline',True) and ('index3' not in row or row.get('type')=='SC')
 
 
 def select_groups(attrs, source):
     group = key(source.get('group',''))
-    if group and 'groups' in source:
+    if 'selected_libraries' in source:
+        # The user selected the groups before downloading the sample files.
         return group,source['groups'],None
     tally = defaultdict(Counter)
     for row in attrs:
+        if not eligible_cell(row):
+            continue
         for k,v in row.items():
             if k and v and k not in ('author','gsm','title','cell barcode','cell','barcode','organism'):
                 tally[k][v] += 1
-    potential = {k:dict(tally[k]) for k in dict.fromkeys([*GROUPS,*tally]) if 2<=len(tally[k])<=40}
-    for field in GROUPS:
-        if field in potential and sum(tally[field].values())==len(attrs):
-            if len(tally[field])==2:
-                return field,sorted(tally[field],key=group_order),None
-            break
+    time_fields = [k for k in tally if re.match(r'^(?:hours?|days?|weeks?|time) (?:after|post|since)\b',k)]
+    fields = dict.fromkeys([group,*time_fields,*GROUPS])
+    potential = {}
+    for field in fields:
+        levels = tally[field]
+        if not (2 <= len(levels) <= 40):
+            continue
+        # Free-text source labels can encode donor identities. Don't introduce
+        # them as additional study arms in a curated comparison.
+        if group and field == 'source' and field != group:
+            continue
+        preferred = source.get('groups',[]) if field == group else []
+        order = [g for g in preferred if g in levels]
+        order.extend(sorted(set(levels)-set(order),key=group_order))
+        potential[field] = {g:levels[g] for g in order}
+    if group and 'groups' in source and not any(len(levels)>2 for levels in potential.values()):
+        return group,source['groups'],None
+    if len(potential)==1:
+        field,levels = next(iter(potential.items()))
+        if len(levels)==2 and sum(levels.values())==len(attrs):
+            return field,list(levels),None
     if not potential:
-        raise ValueError('无法从 GEO 的细胞标识和样本表确认两组。请在自定义任务中补充条码、样本和分组。')
+        potential = {k:dict(v) for k,v in tally.items() if 2<=len(v)<=40}
+    if not potential:
+        raise ValueError('无法从 GEO 的细胞标识和样本表确认至少两组。请在自定义任务中补充条码、样本和分组。')
     return None,None,potential
 
 
@@ -577,8 +631,7 @@ async def select_libraries(sheet,source,ask):
     groups = list(candidates[field])
     if len(groups)>2 or len(candidates)>1:
         field,groups = await ask('libraries',candidates)
-    if field not in candidates or len(groups)!=2 or len(set(groups))!=2 or not set(groups)<=set(candidates[field]):
-        raise ValueError('请选择两个不同的有效组别。')
+    validate_groups(field,groups,candidates)
     kept = [row for row in sheet if row[field] in groups]
     source.update(group=field,groups=groups,total_libraries=len(sheet),selected_libraries=len(kept))
     return kept
@@ -760,6 +813,7 @@ async def retrieve(accession,source,get,ask,progress):
     field,groups,choices = select_groups(attrs,source)
     if choices:
         field,groups = await ask('groups',choices)
+        validate_groups(field,groups,choices)
     source.update(group=field,groups=groups)
     donor = key(source.get('donor','')) or next((k for k in DONORS if any(a.get(k) for a in attrs)),'')
     label = key(source.get('label','')) or next((k for k in LABELS if k!=field and any(a.get(k) for a in attrs)),'')
@@ -773,15 +827,16 @@ async def retrieve(accession,source,get,ask,progress):
     for cell,a in zip(cells,attrs):
         group = a.get(field)
         subject = a.get(donor) if donor else (a.get('gsm') if repeated.get(a.get('gsm'),0)>1 else group)
-        if not subject or group not in groups or not a.get('baseline',True) or ('index3' in a and a.get('type')!='SC'):
+        if not subject or group not in groups or not eligible_cell(a):
             continue
-        author = a.get('author') or a.get(label,'')
+        author = a.get('author') or (a.get(label,'') if label else '')
         if author.lower() in ('0','na','none','unknown','unassigned','unclassified','unid','?'):
             author = ''
         obs.append(dict(cell=cell,group=group,donor=subject,sample=subject+' / '+group,author=author,
                         column=len(obs),gsm=a.get('gsm','')))
-    if {r['group'] for r in obs}!=set(groups):
-        raise ValueError('表达列与两组样本标识无法唯一对应，请检查公开的条码和分组文件。')
+    missing_groups = set(groups)-{r['group'] for r in obs}
+    if missing_groups:
+        raise ValueError('以下组别缺少可匹配的细胞，请核对条码与样本信息：'+'、'.join(sorted(missing_groups)))
     if len(obs)<12:
         raise ValueError('唯一匹配的细胞不足 12 个，无法稳定聚类。')
     if 'scale' not in source:

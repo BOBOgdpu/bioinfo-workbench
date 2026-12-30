@@ -173,3 +173,16 @@ dialog details{padding:12px 0;border-top:1px solid var(--line)}
   #workspace #tabs button {min-height:42px;scroll-snap-align:start}
   #workspace .viewer {padding-inline:10px}
 }
+#geoResolve [hidden],#contrastControls[hidden]{display:none}
+.scope-switch{display:grid;grid-template-columns:1fr 1fr;padding:3px;border:1px solid var(--control);border-radius:11px;background:white}
+.scope-switch button{font-size:14px;background:transparent;border:0;padding:8px 4px}
+#geoResolve .scope-switch [aria-pressed=true]{color:white;background:var(--accent);box-shadow:0 2px 6px #37287e1c}
+#geoResolve .included-groups{margin:0;padding:0;max-height:12rem;overflow:auto;list-style:none;overflow-wrap:anywhere}
+.included-groups li{font-size:13px;border-bottom:1px solid var(--line);padding:.38rem 0}
+#contrastControls{display:flex;flex-flow:row wrap;gap:12px;flex-basis:100%;min-width:0;align-items:center;justify-content:space-between;padding:15px 0;border-block:1px solid var(--line)}
+#contrastControls>div{flex:1 1 270px;min-width:0;overflow-wrap:anywhere}
+#contrastControls label{display:grid;gap:6px;min-width:0;flex:0 1 330px;font-size:13px}
+#contrastControls select{width:100%;text-overflow:ellipsis}
+#contrastControls p{font-size:13px;margin:6px 0 0;line-height:1.55}
+#groupScope{color:var(--accent)}
+#geoResolve button:disabled{opacity:.55;cursor:default}

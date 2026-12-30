@@ -113,6 +113,7 @@ function expressionUnit(){
 function planSteps(id){
   if(study?.online)return [['旧版结果包','按原始抽样范围展示 PCA、簇标记和细胞组成。'],[liveTitles[id],liveDetails[id]]];
   if(browserStudy())return [
+    ...(study.multi?[['全部组别','联合聚类，按统计单位比较细胞比例和群内表达。按重复取样情况采用单因素或完整区组方差分析，再分别比较每个研究组与对照组。']]:[]),
     ['细胞质控与变换','按输入标度进行过滤与变换，记录各样本的细胞留存。'],
     ['降维、聚类与注释','随机化 PCA、近邻图和谱嵌入。优先保留作者注释，参考论文标记或 CellMarker 候选。'],
     ['两组细胞组成','按样本汇总细胞比例。比较两组均值并在各类细胞间校正多重检验。'],
@@ -248,7 +249,8 @@ async function loadStudy(file,accession='GSE96583'){
   el('retryBrowser').hidden=el('demo').hidden=true;
   el('status').textContent=file?'正在核对结果包…':'正在载入 '+accession+'…';
   el('status').setAttribute('aria-busy','true');
-  el('subtitle').textContent=file?'正在核对分组与坐标':accession+' · 两组单细胞分析';
+  el('subtitle').textContent=file?'正在核对分组与坐标':accession+' · 单细胞分析';
+  el('contrastControls').hidden=true;
   document.querySelectorAll('[data-study]').forEach(button=>button.setAttribute('aria-pressed','false'));
   el('summaryCard').hidden=el('workspace').hidden=true;
   try{
@@ -264,18 +266,21 @@ async function loadStudy(file,accession='GSE96583'){
     }
     else next=await loadCohort(accession,ticket,currentRequest.signal);
     if(ticket!==generation)return;
-    const d=next.data,c=next.core;
     const browser=next.config.engine==='browser';
+    if(browser&&next.core.groups?.length>2)prepareGroups(next);
+    const d=next.data,c=next.core;
+    const levels=new Set(next.multi?c.groups:[c.reference,c.comparison]);
     const coords=browser?hasCoordinates(d.cells,'DC1','DC2'):hasCoordinates(d.cells,'UMAP1','UMAP2');
     if(browser){
       d.de_audit??=[];
       d.composition_tests??=[];
     }
     if(!coords||!d.de_audit||!d.composition_tests||!d.composition?.length||!d.qc||!c.reference||!c.comparison||
-       d.cells.length!==+c.cells||!d.cells.every(r=>r.cell_type&&r.cluster!=null&&r.cluster!==''&&[c.reference,c.comparison].includes(r.group)))throw Error('请检查细胞表、分组、降维坐标与结果包是否完整。');
+       d.cells.length!==+c.cells||!d.cells.every(r=>r.cell_type&&r.cluster!=null&&r.cluster!==''&&levels.has(r.group)))throw Error('请检查细胞表、分组、降维坐标与结果包是否完整。');
     if(file&&![1,2,3].includes(+next.config.plan))throw Error('未找到有效的单细胞方案编号。');
     study=next;
     study.imported=!!file;
+    el('contrastControls').hidden=!study.multi;
     el('status').textContent='';
     el('summaryCard').hidden=el('workspace').hidden=false;
     setPlan(file?+next.config.plan:plan);
@@ -292,7 +297,10 @@ async function loadStudy(file,accession='GSE96583'){
   }
 }
 function getRows(key){return study.data[key]||[]}
-function filename(){return String(study.config.name||'scRNA').replace(/[^\p{L}\d._-]/gu,'_')+'_plan'+plan}
+function filename(){
+  const suffix=study.multi?'_all_'+study.multi.selected.key:'';
+  return String(study.config.name||'scRNA').replace(/[^\p{L}\d._-]/gu,'_')+suffix+'_plan'+plan;
+}
 function setPlan(id){
   plan=id;
   el('planOutline').querySelector('summary').textContent='查看所选方案的全部分析';
@@ -308,7 +316,7 @@ function setPlan(id){
     study.config=subset.config;
     study.zip.files=Object.assign(Object.create(null),study.baseFiles,subset.files);
   }
-  if(id===1&&!study.online&&typeof addDiversity==='function')addDiversity(study);
+  if(id===1&&!study.online&&!study.multi&&typeof addDiversity==='function')addDiversity(study);
   const {core:c,config,source,demo}=study;
   const d=study.data;
   el('demo').hidden=!!demo;
@@ -357,6 +365,10 @@ function setPlan(id){
   if(browserStudy()){
     el('counts').textContent=fmt(c.cells)+' 个质控后细胞 · '+c.samples+' 个样本 · '+c.donors+' 个统计单位（'+browserUnit(true)+'）'+
       (+c.paired_donors?' · '+c.paired_donors+' 对':'')+' · '+c.clusters+' 个簇';
+    if(study.multi){
+      el('subtitle').textContent=[config.tissue,source.group,'全部 '+c.groups.length+' 组'].filter(Boolean).join(' · ');
+      el('counts').textContent=fmt(c.cells)+' 个质控后细胞 · '+c.samples+' 个样本 · '+c.donors+' 个统计单位 · '+c.clusters+' 个簇';
+    }
     el('source').append(inputSummary(true));
     if(valid(source.author_cells))el('source').append(fmt(source.author_cells)+' 个质控后细胞沿用作者原始标签。');
     if(source.selected_libraries)el('source').append('按本次比较选取 '+source.selected_libraries+' / '+source.total_libraries+' 份文库。');
@@ -391,6 +403,7 @@ function setPlan(id){
   const hasPCA=coordinates?.length===d.cells.length&&coordinates.every((r,i)=>r.cell===d.cells[i].cell&&valid(r.PC1)&&valid(r.PC2));
   const embedding=browserStudy()?'spectral':'umap';
   study.figures=[
+    ...(study.multi?['group_means']:[]),
     ...(d.qc?.length&&d.qc.every(r=>valid(r.input)&&valid(r.retained))?['qc']:[]),
     ...(hasPCA?['pca']:[]),embedding,
     ...(d.author_panel?.length?['author_panel']:[]),
@@ -405,14 +418,15 @@ function setPlan(id){
   const starting=study.online?'pca':browserStudy()?['','diversity',study.panels.network_shift?'network_shift':'browser_correlation',
     study.panels.expression_stability?'expression_stability':'browser_stability'][plan]:
     plan===2?'module_preservation':plan===3&&study.panels.candidate_evidence?'candidate_evidence':plan===3?'module_traits':'umap';
-  const first=study.figures.includes(starting)?starting:plan===2&&images.includes('cellchat')?'cellchat':embedding;
+  const first=study.multi?'group_means':study.figures.includes(starting)?starting:plan===2&&images.includes('cellchat')?'cellchat':embedding;
   el('tabs').replaceChildren(...study.figures.map(key=>{
     const button=document.createElement('button');
     button.dataset.key=key;button.textContent=browserStudy()&&key==='de'?'样本均值差异':figureNames[key]||key;
     button.onclick=()=>showPlot(key);return button;
   }));
   const specific={diversity:1,diversity_tests:1,coexpression:2,network_shift:2,stability:3,expression_stability:3};
-  const keys=unique([...Object.keys(tables),...Object.keys(d)]).filter(k=>d[k]?.length&&(!specific[k]||plan===specific[k]));
+  const overview=study.multi?['group_summary','contrasts','group_means','omnibus_composition','omnibus_de','omnibus_audit']:[];
+  const keys=unique([...overview,...Object.keys(tables),...Object.keys(d)]).filter(k=>d[k]?.length&&(!specific[k]||plan===specific[k]));
   selectList(el('whichTable'),keys.map(k=>[k,browserStudy()&&k==='de'?'样本均值差异':tables[k]||k]));
   describe();
   showPlot(first);
@@ -430,6 +444,7 @@ function describe(){
   el('analysisTitle').textContent=browserStudy()?browserPlans[plan]:plans[plan];
   el('story').replaceChildren(...zh.map(s=>{const p=document.createElement('p');p.textContent=s;return p}));
   const steps=[['细胞质控','qc'],['降维和聚类','cells'],['簇标记','markers'],['CellMarker 评分','marker_evidence'],['细胞组成','composition_tests']];
+  if(study.multi)steps.push(['多组比例总体检验','omnibus_composition'],['多组表达总体检验','omnibus_de']);
   if(d.author_markers?.length)steps.splice(3,0,['原文标记复核','author_panel']);
   if(plan===1)steps.push(['细胞多样性','diversity'],['多样性检验','diversity_tests']);
   if(browserStudy()){
@@ -453,6 +468,10 @@ function describe(){
     if(key==='clinical_traits')done=d.module_traits?.some(x=>x.trait==='clinical'&&valid(x.r));
     if(key==='module_traits')done=d[key]?.some(x=>x.trait==='group'&&valid(x.r));
     if(key==='composition_tests')done=d[key]?.some(x=>valid(x.padj));
+    if(key.startsWith('omnibus_')){
+      done=d[key]?.some(x=>valid(x.padj));
+      if(!done)missing[key]='见总体检验记录';
+    }
     if(key==='annotation'&&!browserStudy())done=d[key]?.some(x=>x.SingleR&&x.SingleR!=='NA');
     if(key==='stability'||key==='expression_stability')done=d[key]?.some(x=>valid(x.agreement));
     if(key==='diversity_tests')done=d[key]?.some(x=>valid(x.padj));
@@ -505,13 +524,16 @@ function draw(canvas,key,color,group){
   }
   const points=key==='pca'&&getRows('pca').length?getRows('pca').map((r,i)=>({...getRows('cells')[i],...r})):null;
   const rows=study.panels?.[key]||points||getRows(['umap','spectral','pca'].includes(key)?'cells':key);
-  makePlot(canvas,key,title,{color,group,rows,labels:[c.reference,c.comparison]});
+  const all=study.multi&&['qc','composition','pca','spectral','group_means'].includes(key);
+  makePlot(canvas,key,title,{color,group,rows,labels:all?c.groups:[c.reference,c.comparison]});
 }
 function interpretPlot(){
   const target=el('interpretation');
   target.textContent='';
   const panel=study.panels?.[active];
-  if(active==='author_panel'){
+  if(active==='group_means'){
+    target.textContent=overallSummary(true);
+  }else if(active==='author_panel'){
     const markers=getRows('author_markers');
     const support=getRows('cells').filter(r=>r.annotation_source==='author markers');
     target.textContent='原文中 '+markers.length+' 条标记记录有 '+markers.filter(r=>+r.detected_cells>0).length+' 条在本次数据中检出。'+
@@ -615,10 +637,14 @@ async function showPlot(key){
   if(study.online)Object.assign(descriptions,{pca:'浏览器 PCA · 前 10 个主成分用于 K 均值聚类。',composition:'每个柱代表一个样本。',marker_expression:'簇内检出率与相对平均表达，每簇最多选两个正标记。',[liveKeys[plan]]:liveDetails[plan]});
   if(study.source?.donor_note&&!browserStudy())descriptions.composition=descriptions.composition.replace('按供者','按 GSM');
   el('caption').textContent=descriptions[key]||'聚焦细胞类型 · '+study.config.focus+'。分析参数与检验条件见下方结果表和日志。';
+  if(key==='group_means')el('caption').textContent='按样本等权计算各组平均比例。右侧为总体检验的 BH 校正 P，横线表示无法检验。完整数据见下方各组平均细胞比例表。';
+  else if(study.multi&&['diversity','de','de_summary','composition_tests','browser_correlation','network_shift','expression_stability','browser_stability'].includes(key)){
+    el('caption').prepend(c.comparison+' vs '+c.reference+' · ');
+  }
   if(study.source?.donor_note && key==='module_traits')el('caption').textContent='元细胞在样本内构建。按 GSM 汇总后检验模块与性状的关联，供者独立性待核实。';
   interpretPlot();
   const target=contrasts[key]?.[2]||{diversity:d.diversity_tests?.length?'diversity_tests':'diversity',spectral:d.annotation?.length?'annotation':'cells',pca:study.online?'cellmarker_matches':'pca',marker_expression:d.lineage_panel?.length?'lineage_panel':'marker_expression',feature:'marker_expression',umap:'annotation',composition:'composition_tests',trajectory_group:'trajectory',trajectory_time:'trajectory',trajectory_genes:'trajectory'}[key]||key;
-  el('whichTable').value=d[target]?.length?target:d.composition_tests?.length?'composition_tests':'cells';
+  el('whichTable').value=study.multi&&key==='composition'?'composition':d[target]?.length?target:d.composition_tests?.length?'composition_tests':'cells';
   resetTable();
   if(!canvas.hidden){draw(canvas,key,select.value,pop.value);return}
   img.removeAttribute('src');

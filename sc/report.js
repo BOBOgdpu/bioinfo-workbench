@@ -248,6 +248,7 @@ function manuscriptFigureName(key,zh){
 function browserNarrative(zh){
   const t=(a,b)=>zh?a:b;
   const {core:c,config,source={}}=study;
+  const multi=study.multi?multiReport(zh):null;
   const paired=+c.paired_donors>0;
   const unit=browserUnit(zh);
   const units=unit.endsWith('library')?unit.slice(0,-1)+'ies':unit+'s';
@@ -280,7 +281,7 @@ function browserNarrative(zh){
     return label&&!['NA','Unresolved'].includes(label);
   });
   const title=t(browserPlans[plan],['','Cellular composition and expression','Sample-level marker coexpression','Sensitivity of composition and expression contrasts'][plan]);
-  const design=t('比较 '+c.comparison+' 与 '+c.reference+'，纳入 '+c.samples+' 个样本的 '+fmt(c.cells)+' 个细胞。',
+  const design=multi?multi.design:t('比较 '+c.comparison+' 与 '+c.reference+'，纳入 '+c.samples+' 个样本的 '+fmt(c.cells)+' 个细胞。',
     'We compared '+c.comparison+' with '+c.reference+' using '+fmt(c.cells)+' cells from '+c.samples+' samples.');
   const results=[];
   if(tested.length)results.push(t(tested.length+' 类细胞中，'+tested.filter(hit).length+' 类比例差异达到 BH 校正 P < 0.05。',
@@ -304,9 +305,10 @@ function browserNarrative(zh){
   }
   const secondaryStart=results.length;
   const qcMethods=[
-    t('以 GEO 的 '+(source.group||'元数据')+' 字段界定两组，按'+unit+'和组别汇总细胞。','We grouped cells by '+(source.group||'metadata')+' in GEO and aggregated observations by '+unit+' and group.'),
-    source.selected_libraries?t('根据所选对比，在 '+source.total_libraries+' 份文库中纳入 '+source.selected_libraries+' 份，以下质控统计仅涵盖入选文库。',
-      'The selected contrast included '+source.selected_libraries+' of '+source.total_libraries+' libraries. Quality control counts refer to these libraries.'):'',
+    multi?t('各组联合质控、聚类和注释，按'+unit+'和组别分别汇总。','All groups shared quality control, clustering and annotation. We aggregated cells by '+unit+' and group.'):
+      t('以 GEO 的 '+(source.group||'元数据')+' 字段界定两组，按'+unit+'和组别汇总细胞。','We grouped cells by '+(source.group||'metadata')+' in GEO and aggregated observations by '+unit+' and group.'),
+    source.selected_libraries?t('在 '+source.total_libraries+' 份文库中纳入 '+source.selected_libraries+' 份，以下质控统计仅涵盖入选文库。',
+      'We included '+source.selected_libraries+' of '+source.total_libraries+' libraries. Quality control counts refer to these libraries.'):'',
     inputSummary(zh),
     t('合并重复基因符号后，要求每个细胞检出超过 200 个基因，排除作者标为双细胞或多细胞的观测。','After resolving repeated gene symbols we required more than 200 detected genes per cell and excluded author-labeled doublets and multiplets.'),
     c.scale==='counts'&&c.mito_available?t('线粒体转录本比例须低于 15%。','Mitochondrial content had to be below 15%.'):
@@ -437,19 +439,22 @@ function browserNarrative(zh){
   const reproducibility=join([versions?'Python '+versions.python+', NumPy '+versions.numpy+', SciPy '+versions.scipy+t('。','.'):'',
     valid(c.seed)?t('降维和聚类使用随机种子 '+c.seed+'。','Dimension reduction and clustering used seed '+c.seed+'.'):'']);
   const summary=plan===1?results[expressionStart]:results[secondaryStart];
-  const article=[[(config.name||'scRNA')+' · '+title],
-    [t('摘要','Abstract'),join([design,results[0],summary,marker&&plan===1?results[expressionStart+1]:null])],
-    [t('研究目的','Study objective'),aims[plan]],
+  const article=[[(config.name||'scRNA')+' · '+title+(multi?t('的多组比较',' across '+c.groups.length+' groups'):'')],
+    [t('摘要','Abstract'),join([design,multi?.overall,multi?.focus,results[0],summary,marker&&plan===1?results[expressionStart+1]:null])],
+    [t('研究目的','Study objective'),join([multi?t('先评估组间总体差异，再聚焦 '+c.comparison+' 与 '+c.reference+' 的比较。',
+      'We assessed heterogeneity across groups and examined '+c.comparison+' relative to '+c.reference+' in detail.'):null,aims[plan]])],
     [t('样本与质控','Samples and quality control'),join(qcMethods)],
     [t('降维与细胞注释','Dimension reduction and cell annotation'),join(methods)],
-    [t('统计方法','Statistical analysis'),join(statistics),reproducibility],
-    [t('结果','Results'),join([annotation,...results.slice(0,expressionStart)]),join(results.slice(expressionStart,secondaryStart)),join(results.slice(secondaryStart))],
+    [t('统计方法','Statistical analysis'),...(multi?[join([multi.method,multi.families]),{heading:t('重点对比','Focal contrast')}]:[]),join(statistics),reproducibility],
+    ...(multi?[[t('全部组别的结果','Results across all groups'),join([annotation,multi.overall]),{table:multi.table},multi.note]]:[]),
+    [multi?t('重点对比','Focal results')+' · '+c.comparison+' vs '+c.reference:t('结果','Results'),
+      join([multi?multi.focus:annotation,...results.slice(0,expressionStart)]),join(results.slice(expressionStart,secondaryStart)),join(results.slice(secondaryStart))],
     [t('讨论','Discussion'),join([interpretationLead,interpretation])],
     [t('局限性','Limitations'),join(limits)],
     [t('结论','Conclusion'),conclusion],
     [t('数据来源','Data sources'),...unique([source.title,'https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc='+config.name,source.file,source.label_file,source.reference,source.marker_source,
       ...(source.pubmed_ids||[]).filter(id=>/^\d+$/.test(id)).map(id=>'https://pubmed.ncbi.nlm.nih.gov/'+id+'/')].filter(Boolean))]];
-  return {results,article};
+  return {results:multi?[multi.overall,multi.focus,...results]:results,article};
 }
 function article(isZh){
   if(browserStudy())return browserNarrative(isZh).article;
@@ -602,6 +607,7 @@ function manuscriptGroups(){
   }
   add('细胞质控与降维','Quality control and embedding',['qc','pca','umap','spectral','feature']);
   if(remaining.has('author_panel'))add('原文标记与聚类标记','Published and cluster-derived markers',['author_panel','marker_expression']);
+  if(study.multi)add('各组的细胞组成','Population fractions across groups',['group_means','composition']);
   add('细胞身份及组成','Cell identity and composition',['marker_expression','composition','composition_tests','diversity','fraction_change']);
   add(browserStudy()?['','细胞群内表达','细胞群内表达与样本共表达','表达与组成差异的稳健性'][plan]:'细胞群内伪批量表达',
     browserStudy()?['','Expression by population','Expression and sample-level coexpression','Sensitivity of expression and composition contrasts'][plan]:'Pseudobulk expression by population',
@@ -635,6 +641,8 @@ function panelLegend(key,zh,options){
   const t=(a,b)=>zh?a:b;
   const name=manuscriptFigureName(key,zh);
   const legends={
+    group_means:t('各组按样本等权的平均细胞比例（%），按跨组最大均值选取前 16 类。右列为所有可检验细胞群总体检验的 BH 校正 P，横线表示无法检验',
+      'Sample-weighted mean percentages with equal weight per sample, up to 16 populations ranked by their maximum group mean. Overall P values were BH-adjusted across all evaluable fractions. Dashes indicate unavailable tests'),
     qc:t('各样本的质控留存与剔除比例','Retained and excluded cell fractions by sample'),
     pca:t('按细胞群着色的前两个主成分','First two principal components colored by population'),
     marker_expression:t('点面积为检出率，颜色按各基因峰值缩放','Marker detection by area and gene-wise relative mean expression by color'),
@@ -662,7 +670,9 @@ function panelLegend(key,zh,options){
     browser_correlation:+study.core.paired_donors?t('样本间 Pearson 相关，仅作描述','Descriptive Pearson correlations across sample means'):t('样本间 Pearson 相关与 BH 校正 P','Pearson correlations across sample means with BH-adjusted P'),
     browser_stability:t('逐一剔除后的细胞比例差方向一致率','Directional agreement of fraction shifts after single-unit omissions')
   };
-  return (legends[key]||name)+t('。','. ');
+  const pairPanel=study.multi&&['composition_tests','diversity','network_shift','expression_stability','de_summary','browser_correlation','browser_stability'].includes(key);
+  const scope=pairPanel?study.core.comparison+' vs '+study.core.reference+' · ':'';
+  return scope+(legends[key]||name)+t('。','. ');
 }
 async function panelImage(key,options){
   const canvas=document.createElement('canvas');
@@ -724,11 +734,11 @@ function combinePanels(panels){
 async function downloadStudy(kind){
   const token=study,id=plan,prefix=filename(),output=new JSZip();
   const options={population:el('population').value,gene:active==='feature'?el('colorBy').value:Object.keys(study.markerMap)[0]};
-  const palette=Paper.name;
+  const palette=Paper.name,selected=study.multi?.selected;
   const images=[];
   const controls=['wordZh','wordEn','archive'].map(el);
   function check(){
-    if(token!==study||id!==plan||palette!==Paper.name)throw Error('数据、方案或配色已切换，请重新下载。');
+    if(token!==study||id!==plan||palette!==Paper.name||selected!==study.multi?.selected)throw Error('数据、分组、方案或配色已切换，请重新下载。');
   }
   controls.forEach(button=>button.disabled=true);
   el('status').textContent='正在准备图件与下载文件…';
@@ -767,13 +777,15 @@ async function downloadStudy(kind){
     if(kind==='zip'){
       for(const [name,item] of Object.entries(token.zip.files)){
         if(!/^[\w-]+\.(tsv|pdf|json|graphml)$/.test(name))continue;
+        if(browserStudy()&&name.endsWith('.tsv'))continue;
         output.file(name,item.async('uint8array'));
       }
       if(browserStudy()){
-        for(const [name,rows] of Object.entries(token.data)){
-          if(Array.isArray(rows)&&rows.length&&/^[\w-]+$/.test(name))output.file(name+'.tsv',toTSV(rows));
+        for(const [name,rows] of Object.entries(token.multi?.data||token.data)){
+          if(Array.isArray(rows)&&/^[\w-]+$/.test(name))output.file(name+'.tsv',toTSV(rows));
         }
-        output.file('core.json',JSON.stringify(token.core));
+        const core=token.multi?{...token.multi.core,comparison:selected.comparison}:token.core;
+        output.file('core.json',JSON.stringify(core));
         output.file('marker_map.json',JSON.stringify(token.markerMap));
         output.file('source.json',JSON.stringify(token.source));
       }

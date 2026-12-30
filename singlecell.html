@@ -5,19 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>单细胞转录组 · 转录组分析工作台</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="sc/atlas.css?v=sc-2.25.1">
+  <link rel="stylesheet" href="sc/atlas.css?v=sc-2.26.0">
   <link rel="stylesheet" href="assays.css?v=2">
   <script defer src="jszip.min.js"></script>
   <script defer src="export.js?v=bulk-2.16.0"></script>
   <script defer src="paper-colors.js?v=1"></script>
-  <script defer src="sc/reference.js?v=sc-2.25.1"></script>
-  <script defer src="sc/geneids.js?v=sc-2.25.1"></script>
-  <script defer src="sc/online.js?v=sc-2.25.1"></script>
-  <script defer src="sc/plots.js?v=sc-2.25.1"></script>
-  <script defer src="sc/atlas.js?v=sc-2.25.1"></script>
-  <script defer src="sc/report.js?v=sc-2.25.1"></script>
-  <script defer src="sc/jobs.js?v=sc-2.25.1"></script>
-  <script defer src="sc/preview.js?v=sc-2.25.1"></script>
+  <script defer src="sc/reference.js?v=sc-2.26.0"></script>
+  <script defer src="sc/geneids.js?v=sc-2.26.0"></script>
+  <script defer src="sc/online.js?v=sc-2.26.0"></script>
+  <script defer src="sc/plots.js?v=sc-2.26.0"></script>
+  <script defer src="sc/atlas.js?v=sc-2.26.0"></script>
+  <script defer src="sc/groups.js?v=sc-2.26.0"></script>
+  <script defer src="sc/report.js?v=sc-2.26.0"></script>
+  <script defer src="sc/jobs.js?v=sc-2.26.0"></script>
+  <script defer src="sc/preview.js?v=sc-2.26.0"></script>
 </head>
 <body>
 <header><div class="topbar">
@@ -25,15 +26,15 @@
   <nav aria-label="分析步骤"><a href="#inputs">数据导入</a><a href="#plans">研究方案</a><a href="#workspace">分析结果</a><a href="#tables">结果明细</a><a href="#method">方法与资源</a></nav>
 </div></header>
 <main class="workbench">
-  <nav class="assay-tabs" aria-label="转录组类型"><a href="./" id="bulkMode">Bulk 转录组</a><a href="singlecell.html?v=sc-2.25.1" id="singleCellMode" aria-current="page">单细胞转录组</a></nav>
+  <nav class="assay-tabs" aria-label="转录组类型"><a href="./" id="bulkMode">Bulk 转录组</a><a href="singlecell.html?v=sc-2.26.0" id="singleCellMode" aria-current="page">单细胞转录组</a></nav>
   <div class="workspace-header">
-    <h1>从单细胞图谱到论文初稿</h1><p id="subtitle">两组比较 · 按供者统计，保留配对设计</p>
+    <h1>从单细胞图谱到论文初稿</h1><p id="subtitle">两组或多组比较 · 按供者统计，保留配对设计</p>
   </div>
   <div class="notice" role="status" id="status">正在载入 GSE96583 的实测结果…</div>
   <div class="workspace-grid">
   <div class="workspace-controls">
     <section id="inputs"><h2><span class="import-step">1</span>数据导入</h2>
-    <p class="engine-note"><span id="engineName">浏览器直接分析</span> · v2.25.1</p>
+    <p class="engine-note"><span id="engineName">浏览器直接分析</span> · v2.26.0</p>
     <form id="geoLive">
       <label for="geoId">单细胞 GEO 编号</label>
       <div class="geo-entry"><input id="geoId" placeholder="GSE 编号" required autocomplete="off">
@@ -41,7 +42,7 @@
     </form>
     <div id="geoResolve" hidden></div>
     <button id="retryBrowser" hidden>改用浏览器直接分析</button>
-    <p>输入 GSE 编号即可读取公开矩阵。检测到多个组别时，选择两组继续。下方三个示例可直接查看已算好的结果。</p>
+    <p>检测到多个组别时，可指定对照组与研究组，或纳入全部组别。下方三个示例可直接查看已算好的结果。</p>
     <div class="studies">
       <button data-study="GSE96583">外周血<span>GSE96583</span></button>
       <button data-study="GSE86469">胰岛<span>GSE86469</span></button>
@@ -94,6 +95,10 @@
   <div id="workspace" class="workspace-output" hidden>
     <div class="bar">
       <div><b id="dataset"></b><span id="counts"></span></div>
+      <div id="contrastControls" hidden>
+        <div><b id="groupScope"></b><p id="groupHelp"></p></div>
+        <label>查看分组对比<select id="contrastSelect"></select></label>
+      </div>
       <div class="actions"><button id="wordZh">中文手稿</button><button id="wordEn">English Word</button><button id="archive">下载图表与结果 ↓</button></div>
     </div>
     <div class="grid">
@@ -117,6 +122,7 @@
     </article>
   </div></div>
   <details id="method" class="card below"><summary>方法、输入格式与计算环境</summary>
+    <p>浏览器多组分析在同一图谱上聚类与注释。对细胞比例和各细胞群内的样本平均表达做多组总体检验，另将各研究组分别与对照组比较。跨组有重复供者时，总体检验使用所有组均有观测的供者，单项对比使用该两组的完整配对。重复不足时保留描述性统计。下方计算服务用于两组分析。</p>
     <p>三个公开示例使用质控后的全部细胞。GSE96583 采用第二批作者标记的单细胞。方案共享质控、聚类和细胞注释，网络与轨迹聚焦具备组间可比性的谱系。每套方案的已完成和跳过项目见计算记录。使用自有数据可在「新建分析」中打包参数和矩阵，运行后打开 results.zip。</p>
     <div class="steps">
       <section><h3>矩阵与样本</h3><p>支持 10x MTX、10x H5、H5AD、RDS 和 CSV / TSV 计数矩阵。RSEM 期望计数在伪批量聚合后取整。细胞表需含 cell、sample、donor、group，可加 cell_type、batch、library、clinical。两个条件下同一供者的 donor 相同，sample 应分别命名。clinical 为样本级数值。</p><button id="template">下载细胞表模板</button></section>

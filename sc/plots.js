@@ -31,7 +31,62 @@ function makePlot(canvas,key,title,options){
     });
   }
   label(title,w/2,36,25,'center',ink,600);
-  if(key==='qc'){
+  if(key==='group_means'){
+    const adjusted=new Map(getRows('omnibus_composition').map(r=>[r.cell_type,r.padj]));
+    const values=new Map();
+    for(const row of rows){
+      if(!values.has(row.cell_type))values.set(row.cell_type,new Map());
+      values.get(row.cell_type).set(row.group,+row.mean_pct);
+    }
+    const peak=type=>Math.max(...values.get(type).values());
+    const types=Array.from(values.keys()).sort((a,b)=>peak(b)-peak(a)).slice(0,16);
+    const ceiling=Math.max(1,...types.map(peak));
+    const dx=648/labels.length;
+    const dy=Math.min(96,360/types.length);
+    const first=345-types.length*dy/2;
+    const scale=v=>Paper.active?Paper.scale(.5+.5*v):'hsl(208 50% '+(97-65*v)+'%)';
+    label('Population',46,first-22,16,'left',dim,600);
+    label('Overall BH P',961,first-22,16,'center',dim,600);
+    for(const [i,name] of labels.entries()){
+      const x=246+dx*(i+.5);
+      if(dx>=95){
+        const words=name.split(/\s+/);
+        const lines=[];
+        c.font='600 16px Arial, sans-serif';
+        for(const word of words){
+          const extended=lines.length?lines.at(-1)+' '+word:word;
+          if(!lines.length||(lines.length<4&&c.measureText(extended).width>dx-10))lines.push(word);
+          else lines[lines.length-1]=extended;
+        }
+        lines.forEach((s,j)=>label(s,x,first-22-19*(lines.length-j-1),16,'center',ink,600,dx-8));
+      }else{
+        c.save();c.translate(x,first-10);c.rotate(-Math.PI/3);
+        label(name,0,0,14,'left',ink,500,104);c.restore();
+      }
+    }
+    for(const [i,type] of types.entries()){
+      const y=first+dy*i;
+      const q=adjusted.get(type);
+      label(type,231,y+dy/2,16,'right',ink,500,205);
+      label(valid(q)?pval(q):'—',961,y+dy/2,16,'center',ink,valid(q)&&+q<.05?700:400,126);
+      for(const [j,g] of labels.entries()){
+        const pct=values.get(type).get(g);
+        const x=246+j*dx;
+        c.fillStyle=scale(pct/ceiling);
+        c.fillRect(x+1,y+1,dx-2,dy-2);
+        if(dx>=54){
+          const rgb=parseInt(c.fillStyle.slice(1),16);
+          const brightness=(rgb>>16)*.299+((rgb>>8)&255)*.587+(rgb&255)*.114;
+          label(pct.toFixed(1),x+dx/2,y+dy/2,16,'center',brightness<142?'white':ink,500,dx-6);
+        }
+      }
+    }
+    label('Mean fraction (%)',369,580,16,'right',dim);
+    label(0,405,580,15,'right');
+    for(let i=0;i<260;i++){c.fillStyle=scale(i/259);c.fillRect(417+i,573,1.1,14)}
+    label(ceiling.toFixed(1),688,580,15);
+    if(values.size>types.length)label('Top 16 populations by maximum mean fraction · all populations in the table',540,620,15,'center',dim);
+  }else if(key==='qc'){
     const samples=rows.slice().sort((a,b)=>labels.indexOf(a.group)-labels.indexOf(b.group)||
       String(a.donor||a.sample).localeCompare(String(b.donor||b.sample),'en',{numeric:true}));
     const step=895/samples.length;

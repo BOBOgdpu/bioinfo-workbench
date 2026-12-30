@@ -223,12 +223,53 @@ function chooseMetadata(kind,values,reply) {
     const species=select('选择物种',Object.entries(values).map(([name,n])=>[name,name+' · '+n+' 份文库']));
     done.onclick=()=>reply(species.value);
   }else if(kind==='groups'||kind==='libraries'){
-    const note=document.createElement('p');
-    const hasDonors=kind==='libraries'&&Object.values(values).some(groups=>Object.values(groups).some(group=>group.donors));
-    note.textContent=kind==='libraries'?'先选两组，只下载入选文库。'+(hasDonors?'同一供者在同组的多份文库合并统计。':''):'请选择本次要比较的两组。';
-    panel.append(note);
     const field=select('分组依据',Object.keys(values).map(k=>[k,k]));
-    const ref=select('参照组',[]),test=select('比较组',[]);
+    const modes=document.createElement('div');
+    modes.className='scope-switch';
+    modes.setAttribute('role','group');
+    modes.setAttribute('aria-label','研究范围');
+    for(const [id,title] of [['pair','指定两组'],['all','全部组别']]){
+      const option=document.createElement('button');
+      option.type='button';
+      option.dataset.scope=id;
+      option.textContent=title;
+      option.onclick=()=>{
+        setScope(id);
+        panel.scrollIntoView({block:'nearest'});
+      };
+      modes.append(option);
+    }
+    panel.append(modes);
+    const ref=select('对照组',[]),test=select('研究组',[]);
+    const included=document.createElement('ul');
+    included.className='included-groups';
+    const note=document.createElement('p');
+    note.setAttribute('aria-live','polite');
+    panel.append(included,note);
+    let all=false;
+    function selected(){
+      return all?[ref.value,...Object.keys(values[field.value]).filter(name=>name!==ref.value)]:[ref.value,test.value];
+    }
+    function setScope(mode){
+      all=mode==='all'&&!modes.hidden;
+      for(const button of modes.children)button.setAttribute('aria-pressed',String((button.dataset.scope==='all')===all));
+      test.parentElement.hidden=all;
+      included.hidden=!all;
+      included.replaceChildren();
+      if(all){
+        for(const name of selected().slice(1)){
+          const item=document.createElement('li');
+          item.textContent=Array.from(test.options).find(option=>option.value===name).text;
+          included.append(item);
+        }
+      }
+      done.disabled=!all&&ref.value===test.value;
+      const groups=selected();
+      const files=kind==='libraries'?groups.reduce((n,g)=>n+values[field.value][g].libraries,0):0;
+      const scope=all?'先检验全部 '+groups.length+' 组的总体差异，再将其余各组分别与对照组比较。':'差值方向为研究组减去对照组。';
+      note.textContent=done.disabled?'请为研究组选择不同的组别。':scope+(files?'将下载 '+files+' 份文库。':'');
+      done.textContent=all?'分析全部 '+groups.length+' 组':kind==='libraries'?'下载这两组并分析':'确认并继续';
+    }
     function refresh(){
       for(const node of [ref,test]){
         node.replaceChildren();
@@ -238,13 +279,13 @@ function chooseMetadata(kind,values,reply) {
         }
       }
       test.selectedIndex=1;
-      done.disabled=false;
+      modes.hidden=ref.options.length<3;
+      setScope('pair');
     }
-    ref.onchange=test.onchange=()=>{done.disabled=ref.value===test.value};
+    ref.onchange=test.onchange=()=>setScope(all?'all':'pair');
     field.onchange=refresh;
     refresh();
-    done.textContent=kind==='libraries'?'下载这两组并分析':'确认并继续';
-    done.onclick=()=>reply([field.value,[ref.value,test.value]]);
+    done.onclick=()=>reply([field.value,selected()]);
   }else{
     const scale=select('表达矩阵标度',[['normalized','已标准化，未经对数转换'],['log','已做对数转换'],['counts','计数或期望计数']]);
     done.onclick=()=>reply(scale.value);
@@ -298,23 +339,23 @@ function loadBrowserStudy(accession,report,signal){
         if(kind==='symbols')return reply(await resolveSymbols(payload.ids,payload.species));
         if(kind){
           const prompt={scale:'请确认表达矩阵的标度',species:'检测到多个物种，请先选择一个物种'};
-          report(prompt[kind]||'检测到多个可选分组，请在数据导入区选择两组');
+          report(prompt[kind]||'检测到多个可选分组，请在数据导入区选择研究范围');
           return chooseMetadata(kind,payload,reply);
         }
         // Release the Python heap before allocating the JS tables and the export.
         close();
         report('整理结果表与下载文件');
         await new Promise(resolve=>setTimeout(resolve,0));
-        if(signal.aborted)return cancel();
+        if(signal.aborted)return reject(signal.reason);
         const result=JSON.parse(data.output);
         result.data=Object.create(null);
         const zip=new JSZip();
+        // Generate TSVs only at export to avoid keeping all contrasts in memory twice.
         for(const [name,parts] of chunks){
           const rows=[];
           for(const part of parts)rows.push(...JSON.parse(part));
           chunks.delete(name);
           result.data[name]=rows;
-          zip.file(name+'.tsv',toTSV(rows));
         }
         for(const name of ['core','source','config','markerMap']){
           zip.file((name==='markerMap'?'marker_map':name)+'.json',JSON.stringify(result[name]));
@@ -352,6 +393,7 @@ function addDiversity(cohort) {
     arms[group===core.reference?0:1].set(donor,[shannon,richness]);
   }
   data.diversity_tests=diversityTest(...arms);
+  if(core.groups?.length>2||!zip)return;
   for(const key of ['diversity','diversity_tests'])zip.file(key+'.tsv',toTSV(data[key]));
 }
 
