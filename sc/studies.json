@@ -1,4 +1,86 @@
 {
+  "GSE202379": {
+    "tissue": "Liver",
+    "reference": "PMID 38778114",
+    "marker_source": "Gribben et al., https://raw.githubusercontent.com/Core-Bioinformatics/MASLD-NASH/main/pre-processing/marker_genes_v4.tsv",
+    "markers": {
+      "Hepatocytes": [
+        "ALB",
+        "ASGR1",
+        "AL391117.1",
+        "TFR2",
+        "APOC1",
+        "ADH4",
+        "HPX",
+        "C3",
+        "FGB",
+        "PLG",
+        "FYB2",
+        "APOB",
+        "GHR",
+        "TENM2",
+        "CYP3A4",
+        "CYP3A7"
+      ],
+      "Cholangiocytes": [
+        "CFTR",
+        "BICC1",
+        "PKHD1",
+        "CTNND2",
+        "RAYL"
+      ],
+      "Stellate cells": [
+        "DCN",
+        "COL3A1",
+        "PTH1R",
+        "ADAMTSL2",
+        "CCBE1",
+        "ADAMTS2",
+        "ADAMTSL1"
+      ],
+      "Endothelial": [
+        "KDR",
+        "FCN3",
+        "FLT1",
+        "OIT3",
+        "STAB2",
+        "TEK",
+        "PTPRB",
+        "FCN2"
+      ],
+      "Lymphocytes": [
+        "IL7R",
+        "CD96",
+        "BCL11B",
+        "THEMIS",
+        "CD247",
+        "PTPRC"
+      ],
+      "Macrophages": [
+        "NDST3",
+        "MARCO",
+        "CD163",
+        "MSR1",
+        "GAS7",
+        "CD5L"
+      ],
+      "Neutrophils": [
+        "FCN1"
+      ],
+      "Bcells.pop1": [
+        "BANK1",
+        "PAX5",
+        "IGKC",
+        "FCRL5"
+      ],
+      "Bcells.pop2": [
+        "IGKC",
+        "FCRL5"
+      ]
+    },
+    "annotationSource": "Published liver marker panels and GEO patient identifiers. Nuclei from multiple liver lobes were pooled within patient and group",
+    "annotationSourceZh": "采用原文公开的肝脏标记基因表推断候选细胞类型，同组内同一患者的多份肝叶文库合并统计"
+  },
   "GSE84465": {
     "file": "GSE84465_GBM_All_data.csv.gz",
     "group": "tissue",

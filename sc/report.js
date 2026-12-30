@@ -305,9 +305,12 @@ function browserNarrative(zh){
   const secondaryStart=results.length;
   const qcMethods=[
     t('以 GEO 的 '+(source.group||'元数据')+' 字段界定两组，按'+unit+'和组别汇总细胞。','We grouped cells by '+(source.group||'metadata')+' in GEO and aggregated observations by '+unit+' and group.'),
+    source.selected_libraries?t('根据所选对比，在 '+source.total_libraries+' 份文库中纳入 '+source.selected_libraries+' 份，以下质控统计仅涵盖入选文库。',
+      'The selected contrast included '+source.selected_libraries+' of '+source.total_libraries+' libraries. Quality control counts refer to these libraries.'):'',
     inputSummary(zh),
     t('合并重复基因符号后，要求每个细胞检出超过 200 个基因，排除作者标为双细胞或多细胞的观测。','After resolving repeated gene symbols we required more than 200 detected genes per cell and excluded author-labeled doublets and multiplets.'),
-    c.scale==='counts'&&c.mito_available?t('线粒体转录本比例须低于 15%。','Mitochondrial content had to be below 15%.'):'',
+    c.scale==='counts'&&c.mito_available?t('线粒体转录本比例须低于 15%。','Mitochondrial content had to be below 15%.'):
+      t('输入矩阵缺少可用的线粒体基因计数，未按线粒体比例过滤。','Mitochondrial gene counts were unavailable, so we omitted the mitochondrial fraction filter.'),
     t('质控后的参照组为 '+arms[0].label+'，比较组为 '+arms[1].label+'。',
       'The retained groups were '+arms[0].label+' and '+arms[1].label+', respectively the reference and comparison groups.')
   ];
@@ -444,7 +447,7 @@ function browserNarrative(zh){
     [t('讨论','Discussion'),join([interpretationLead,interpretation])],
     [t('局限性','Limitations'),join(limits)],
     [t('结论','Conclusion'),conclusion],
-    [t('数据来源','Data sources'),...unique([source.title,'https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc='+config.name,source.file,source.reference,source.marker_source,
+    [t('数据来源','Data sources'),...unique([source.title,'https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc='+config.name,source.file,source.label_file,source.reference,source.marker_source,
       ...(source.pubmed_ids||[]).filter(id=>/^\d+$/.test(id)).map(id=>'https://pubmed.ncbi.nlm.nih.gov/'+id+'/')].filter(Boolean))]];
   return {results,article};
 }

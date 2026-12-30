@@ -81,23 +81,36 @@ def preprocess(x, genes, obs, scale):
 
 
 def reduce_dimensions(x):
-    means = x.mean(axis=0).A1
-    var = x.power(2).mean(axis=0).A1-means*means
+    # Avoid a second full-size sparse matrix in the browser heap.
+    means = x.sum(axis=0).A1 / x.shape[0]
+    squares = np.zeros(x.shape[1],dtype='f')
+    for start in range(0,x.shape[0],1024):
+        block = x[start:start+1024]
+        np.square(block.data,out=block.data)
+        squares += block.sum(axis=0).A1
+    var = squares / x.shape[0]-means*means
     idx = np.argsort(-var)[:2000]
     idx = idx[var[idx]>1e-6]
     if len(idx)<3:
         raise ValueError('过滤后可变基因不足。')
-    selected = x[:,idx].toarray()
-    selected -= means[idx]
+    selected = x[:,idx]
+    center = means[idx]
+    # Apply centering as a rank-one term, keeping the cell-by-feature table sparse.
+    def project(coefficients):
+        return selected @ coefficients - center @ coefficients
+
+    def transpose_project(scores):
+        return selected.T @ scores - np.outer(center, scores.sum(axis=0))
+
     rng = np.random.default_rng(SEED)
     k = min(30,min(selected.shape)-1)
     # Randomized range finder with two power iterations and a small SVD.
-    basis = selected @ rng.standard_normal((len(idx),k+8),dtype='f')
+    basis = project(rng.standard_normal((len(idx),k+8),dtype='f'))
     for _ in range(2):
         basis = np.linalg.qr(basis,mode='reduced')[0]
-        basis = selected @ (selected.T @ basis)
+        basis = project(transpose_project(basis))
     basis = np.linalg.qr(basis,mode='reduced')[0]
-    u,s,_ = np.linalg.svd(basis.T @ selected,full_matrices=False)
+    u,s,_ = np.linalg.svd(transpose_project(basis).T,full_matrices=False)
     return (basis @ (u[:,:k]*s[:k])).astype(float),len(idx)
 
 
@@ -184,14 +197,23 @@ def marker_stats(x,genes,labels,panels):
                              pct=float(fractions[c][j]),mean=float(means[c][j]))
                         for c in means for j,lineage in selected_genes.items()]
     marker_map = {}
-    for j in dict.fromkeys([*selected_genes,*display]):
-        expr = x[:,j].tocoo()
+    marker_indices = list(dict.fromkeys([*selected_genes,*display]))
+    subset = x[:,marker_indices].tocsc()
+    for column,j in enumerate(marker_indices):
+        expr = subset[:,column].tocoo()
         marker_map[genes[j]] = [expr.row.tolist(),np.round(expr.data.astype(float),5).tolist()]
     return markers,bubble,marker_map,display,author_panel,evidence
 
 
 def annotate(obs,markers,matches,panels):
     evidence = {}
+    # Keep the original marker set name when a database label differs only by
+    # case or a regular plural. Retain the database evidence in the audit table.
+    def lineage_key(name):
+        return re.sub(r'(cell|cyte|phage|phil|blast|neuron)s?$',r'\1',name.strip().casefold())
+    aliases = defaultdict(list)
+    for name in panels:
+        aliases[lineage_key(name)].append(name)
     for cluster in {r['cluster'] for r in obs}:
         candidates = [m for m in markers if m['cluster']==cluster]
         expressed = {m['gene'].upper() for m in candidates}
@@ -206,7 +228,9 @@ def annotate(obs,markers,matches,panels):
         if scores and (len(scores)==1 or scores[0][0]>1.1*scores[1][0]):
             label,source,hits = scores[0][1]+'?','author markers',','.join(scores[0][2])
         elif ref.get('candidate') and ref['candidate']!='Unresolved':
-            label,source,hits = ref['candidate']+'?','CellMarker_2024',ref['genes']
+            names = aliases[lineage_key(ref['candidate'])]
+            label = (names[0] if len(names)==1 else ref['candidate'])+'?'
+            source,hits = 'CellMarker_2024',ref['genes']
         evidence[cluster] = dict(cluster=cluster,candidate=label,source=source,hits=hits,author_labels='',author_cells=0,cells=0)
     counts = defaultdict(Counter)
     for row in obs:
@@ -363,6 +387,7 @@ async def analyze(accession,source,x,genes,obs,ask,progress):
         r.update(cluster=str(labels[i]),DC1=float(coords[i,0]),DC2=float(coords[i,1]))
         pca.append(dict(cell=r['cell'],PC1=float(pc[i,0]),PC2=float(pc[i,1])))
     panels = source.pop('markers',{})
+    progress('筛选各簇标记并核对原文标记表达')
     markers,bubble,marker_map,display,author_panel,evidence = marker_stats(x,genes,labels,panels)
     progress('优先匹配作者逐细胞注释和原文标记，复核 CellMarker 候选')
     matches = await ask('markers',dict(rows=markers,tissue=source['tissue'],species=source['species']))

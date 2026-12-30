@@ -114,6 +114,13 @@ dialog details{padding:12px 0;border-top:1px solid var(--line)}
 @media(max-width:690px){nav{gap:0 20px}nav a{font-size:13px;line-height:42px}.brand{width:100%;font-size:16px;line-height:48px}h1{font-size:24px}.card{padding:14px}.viewer{padding-top:0}.plans{gap:6px}.plans button{padding:10px}.plans strong{font-size:14px}.plans button::after{width:8px;height:8px;top:16px;right:8px}.plans span{display:none}.steps{grid-template-columns:1fr}#workspace>.bar{padding-block:14px}.actions{gap:6px}button,.button{font-size:13px;padding:8px 10px}.bar span{display:block}.fields{grid-template-columns:1fr}.actions select,.actions input{max-width:100%}.plotbar .actions{max-width:100%}#method{margin-bottom:20px}}
 
 #inputs .geo-entry { display:flex; gap:8px; margin:.4rem 0 .75rem }
+#inputs .engine-note {margin:0 0 .8rem;font-size:13px}
+#engineName {color:var(--accent);font-weight:600}
+#geoResolve:not([hidden]) {display:grid;gap:12px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--tint);margin:.6rem 0}
+#geoResolve label {display:grid;gap:4px;min-width:0;font-size:14px}
+#geoResolve select {width:100%;font-size:14px}
+#geoResolve p,#inputs #geoLive~p {line-height:1.55;font-size:13px}
+#inputs #geoLive~p {margin:.65rem 0}
 .geo-entry input { flex:1; min-width:0 }
 #inputs .studies { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin-bottom:.65rem }
 .studies button { padding:7px 2px; font-size:14px; border-color:var(--line) }

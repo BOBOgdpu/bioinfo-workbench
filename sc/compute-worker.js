@@ -10,12 +10,14 @@ async function response(url) {
       const result = await fetch(url,{signal:AbortSignal.timeout(240000),credentials:'omit'});
       if(result.ok)return result;
       reason = 'HTTP '+result.status;
-      if(result.status<500)break;
+      if(result.status<500&&result.status!==429)break;
     } catch (error) {
       reason = error.message;
     }
+    if(attempt===0)await new Promise(resolve=>setTimeout(resolve,1500));
   }
-  throw Error('读取 '+url.split('/').slice(-2).join('/')+' 失败 · '+reason);
+  const file=url.split('/').filter(Boolean).at(-1);
+  throw Error('读取 '+file+' 失败 · '+reason+'。请检查网络或稍后重试。');
 }
 
 async function start(accession) {
@@ -36,8 +38,23 @@ async function start(accession) {
   py.globals.set('ensure_rds',async()=>{await py.loadPackage('lzma')});
   py.globals.set('download',async url=>{
     const r=await response(url);
-    if(Number(r.headers.get('content-length'))>850e6)throw Error('单文件超过浏览器内存预算，请使用计算服务。');
-    return new Uint8Array(await r.arrayBuffer());
+    const limit=850e6;
+    const tooLarge=()=>Error(url.split('/').pop()+' 超过浏览器单文件上限（850 MB）。请在高级分析中连接计算服务。');
+    const size=Number(r.headers.get('content-length'));
+    if(size>limit){
+      await r.body?.cancel();
+      throw tooLarge();
+    }
+    if(size||!r.body)return new Uint8Array(await r.arrayBuffer());
+    let received=0;
+    const checked=r.body.pipeThrough(new TransformStream({
+      transform(chunk,controller){
+        received+=chunk.byteLength;
+        if(received>limit)throw tooLarge();
+        controller.enqueue(chunk);
+      }
+    }));
+    return new Uint8Array(await new Response(checked).arrayBuffer());
   });
   py.globals.set('request', (kind,payload) => new Promise(resolve=>{
     resume=resolve;
@@ -72,7 +89,10 @@ onmessage=async({data})=>{
   try{
     await start(data.accession);
   }catch(error){
-    const msg=String(error.message||error).trim().split('\n').pop();
+    const detail=String(error.message||error).trim();
+    const msg=/MemoryError|out of memory|unable to allocate|memory access out of bounds/i.test(detail)
+      ? '浏览器可用内存不足。请关闭其他大型页面后重试，或为此队列连接计算服务。'
+      : detail.split('\n').pop().replace(/^(?:pyodide\.ffi\.JsException: )?(?:ValueError|Error): /,'');
     postMessage({error: msg.slice(0,320),detail:String(error).slice(-2000)});
   }
 };

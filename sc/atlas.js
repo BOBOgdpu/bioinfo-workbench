@@ -245,7 +245,8 @@ async function loadStudy(file,accession='GSE96583'){
   const ticket=++generation;
   study=null;
   ++imageRequest;
-  el('status').textContent=file?'正在核对结果包…':'正在载入 '+accession+' 的实测结果…';
+  el('retryBrowser').hidden=el('demo').hidden=true;
+  el('status').textContent=file?'正在核对结果包…':'正在载入 '+accession+'…';
   el('status').setAttribute('aria-busy','true');
   el('subtitle').textContent=file?'正在核对分组与坐标':accession+' · 两组单细胞分析';
   document.querySelectorAll('[data-study]').forEach(button=>button.setAttribute('aria-pressed','false'));
@@ -283,6 +284,7 @@ async function loadStudy(file,accession='GSE96583'){
     if(ticket!==generation)return;
     const why=e instanceof TypeError&&/fetch/i.test(e.message)?'请检查网络连接、计算服务地址和允许的网页来源。':e.message;
     el('status').textContent='载入失败。'+why;
+    el('retryBrowser').hidden=!!file||!useNode.checked;
     el('demo').hidden=false;
     study=null;
   }finally{
@@ -357,7 +359,9 @@ function setPlan(id){
       (+c.paired_donors?' · '+c.paired_donors+' 对':'')+' · '+c.clusters+' 个簇';
     el('source').append(inputSummary(true));
     if(valid(source.author_cells))el('source').append(fmt(source.author_cells)+' 个质控后细胞沿用作者原始标签。');
-    if(source.file)el('source').append('矩阵来源：'+source.file+'。');
+    if(source.selected_libraries)el('source').append('按本次比较选取 '+source.selected_libraries+' / '+source.total_libraries+' 份文库。');
+    else if(source.file)el('source').append('矩阵来源：'+source.file+'。');
+    if(source.label_file)el('source').append('作者注释表：'+source.label_file+'。');
     if(source.group)el('source').append('分组依据：'+source.group+'。');
     if(source.annotationSource)el('source').append('注释或映射依据：'+(source.annotationSourceZh||source.annotationSource)+'。');
     if(source.marker_source)el('source').append('作者标记来源：'+source.marker_source+'。');

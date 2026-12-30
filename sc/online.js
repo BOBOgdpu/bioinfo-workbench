@@ -99,9 +99,17 @@ function presentOnline(raw,id){
 
 const publishedStudies = ['GSE96583','GSE86469','GSE162183'];
 const apiInput = document.getElementById('computeServer');
+const useNode = document.getElementById('useNode');
 const geoForm = document.getElementById('geoLive');
 let currentRequest;
 try { apiInput.value = localStorage.getItem('sc.compute') || '' } catch {}
+useNode.checked=false;
+function setEngine(){
+  el('engineName').textContent=useNode.checked?'计算服务':'浏览器直接分析';
+  el('recompute').disabled=!useNode.checked;
+  if(!useNode.checked)el('recompute').checked=false;
+}
+useNode.onchange=setEngine;
 
 async function loadCohort(accession, ticket, signal){
   const report = text => { if(ticket === generation) el('status').textContent = accession+' · '+text };
@@ -116,7 +124,8 @@ async function loadCohort(accession, ticket, signal){
     return readArchive(await archive.arrayBuffer());
   }
   const sets = [1,2,3].map(()=>({data:{},files:{}}));
-  const remote = apiInput.value.trim();
+  const remote = useNode.checked ? apiInput.value.trim() : '';
+  if(useNode.checked&&!remote)throw Error('请填写计算服务地址，或切换到浏览器直接分析。');
   let base;
   if(publishedStudies.includes(accession) && !(remote && el('recompute').checked)){
     report('载入三套方案的实测结果，正在核对数据…');
@@ -180,11 +189,18 @@ document.querySelectorAll('[data-study]').forEach(button=>{
   };
 });
 apiInput.onchange=()=>{
-  if(!apiInput.value.trim()){
-    el('recompute').checked=false;
+  useNode.checked=!!apiInput.value.trim();
+  setEngine();
+  if(!useNode.checked){
     try{localStorage.removeItem('sc.compute')}catch{}
   }
 };
+document.getElementById('retryBrowser').onclick=()=>{
+  useNode.checked=false;
+  setEngine();
+  geoForm.requestSubmit();
+};
+window.addEventListener('DOMContentLoaded',setEngine);
 
 const scRelease=new URL(document.currentScript.src).search;
 function chooseMetadata(kind,values,reply) {
@@ -203,13 +219,23 @@ function chooseMetadata(kind,values,reply) {
   const done=document.createElement('button');
   done.className='primary';
   done.textContent='确认并继续';
-  if(kind==='groups'){
+  if(kind==='species'){
+    const species=select('选择物种',Object.entries(values).map(([name,n])=>[name,name+' · '+n+' 份文库']));
+    done.onclick=()=>reply(species.value);
+  }else if(kind==='groups'||kind==='libraries'){
+    const note=document.createElement('p');
+    const hasDonors=kind==='libraries'&&Object.values(values).some(groups=>Object.values(groups).some(group=>group.donors));
+    note.textContent=kind==='libraries'?'先选两组，只下载入选文库。'+(hasDonors?'同一供者在同组的多份文库合并统计。':''):'请选择本次要比较的两组。';
+    panel.append(note);
     const field=select('分组依据',Object.keys(values).map(k=>[k,k]));
     const ref=select('参照组',[]),test=select('比较组',[]);
     function refresh(){
       for(const node of [ref,test]){
         node.replaceChildren();
-        for(const [name,n] of Object.entries(values[field.value]))node.add(new Option(name+' · '+n+' 个细胞',name));
+        for(const [name,n] of Object.entries(values[field.value])){
+          const count=kind==='groups'?n+' 个细胞':n.libraries+' 份文库'+(n.donors?' / '+n.donors+' 名供者':'');
+          node.add(new Option(name+' · '+count,name));
+        }
       }
       test.selectedIndex=1;
       done.disabled=false;
@@ -217,12 +243,16 @@ function chooseMetadata(kind,values,reply) {
     ref.onchange=test.onchange=()=>{done.disabled=ref.value===test.value};
     field.onchange=refresh;
     refresh();
+    done.textContent=kind==='libraries'?'下载这两组并分析':'确认并继续';
     done.onclick=()=>reply([field.value,[ref.value,test.value]]);
   }else{
     const scale=select('表达矩阵标度',[['normalized','已标准化，未经对数转换'],['log','已做对数转换'],['counts','计数或期望计数']]);
     done.onclick=()=>reply(scale.value);
   }
   panel.append(done);
+  el('status').setAttribute('aria-busy','false');
+  panel.querySelector('select').focus({preventScroll:true});
+  panel.scrollIntoView({block:'nearest'});
 }
 
 function loadBrowserStudy(accession,report,signal){
@@ -240,6 +270,7 @@ function loadBrowserStudy(accession,report,signal){
     function reply(value){
       if(signal.aborted)return;
       panel.hidden=true;
+      el('status').setAttribute('aria-busy','true');
       worker.postMessage({reply:value});
     }
     signal.addEventListener('abort',cancel,{once:true});
@@ -260,7 +291,8 @@ function loadBrowserStudy(accession,report,signal){
         }
         if(kind==='symbols')return reply(await resolveSymbols(payload.ids,payload.species));
         if(kind){
-          report(kind==='groups'?'有多个可用分组，请选择一组对比':'请确认表达矩阵的标度');
+          const prompt={scale:'请确认表达矩阵的标度',species:'检测到多个物种，请先选择一个物种'};
+          report(prompt[kind]||'检测到多个可选分组，请在数据导入区选择两组');
           return chooseMetadata(kind,payload,reply);
         }
         const result=JSON.parse(data.output);
