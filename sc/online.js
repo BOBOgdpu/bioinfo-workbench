@@ -258,6 +258,7 @@ function chooseMetadata(kind,values,reply) {
 function loadBrowserStudy(accession,report,signal){
   return new Promise((resolve,reject)=>{
     const worker=new Worker('sc/compute-worker.js'+scRelease);
+    const chunks=new Map();
     const panel=el('geoResolve');
     function close(){
       worker.terminate();
@@ -279,6 +280,11 @@ function loadBrowserStudy(accession,report,signal){
       if(signal.aborted)return;
       try{
         if(data.progress)return report(data.progress);
+        if(data.table){
+          if(!chunks.has(data.table))chunks.set(data.table,[]);
+          chunks.get(data.table).push(data.chunk);
+          return;
+        }
         if(data.error){
           console.warn(data.detail);
           throw Error(data.error);
@@ -295,13 +301,24 @@ function loadBrowserStudy(accession,report,signal){
           report(prompt[kind]||'检测到多个可选分组，请在数据导入区选择两组');
           return chooseMetadata(kind,payload,reply);
         }
+        // Release the Python heap before allocating the JS tables and the export.
+        close();
+        report('整理结果表与下载文件');
+        await new Promise(resolve=>setTimeout(resolve,0));
+        if(signal.aborted)return cancel();
         const result=JSON.parse(data.output);
+        result.data=Object.create(null);
         const zip=new JSZip();
-        for(const [name,rows] of Object.entries(result.data))zip.file(name+'.tsv',toTSV(rows));
+        for(const [name,parts] of chunks){
+          const rows=[];
+          for(const part of parts)rows.push(...JSON.parse(part));
+          chunks.delete(name);
+          result.data[name]=rows;
+          zip.file(name+'.tsv',toTSV(rows));
+        }
         for(const name of ['core','source','config','markerMap']){
           zip.file((name==='markerMap'?'marker_map':name)+'.json',JSON.stringify(result[name]));
         }
-        close();
         resolve({...result,zip});
       }catch(error){fail(error)}
     };

@@ -34,6 +34,7 @@ async function start(accession) {
   py.globals.set('accession',accession);
   py.globals.set('profile',JSON.stringify(profiles[accession]||{}));
   py.globals.set('progress',progress);
+  py.globals.set('send_rows',(table,chunk)=>postMessage({table,chunk}));
   py.globals.set('ensure_h5',async()=>{await py.loadPackage('h5py')});
   py.globals.set('ensure_rds',async()=>{await py.loadPackage('lzma')});
   py.globals.set('download',async url=>{
@@ -73,6 +74,15 @@ async def compute():
     source = json.loads(profile)
     result = await analyze(accession,source,*(await retrieve(accession,source,get,ask,progress)),ask,progress)
     progress("汇总细胞坐标、统计表与注释证据")
+    # Keep only a small serialization buffer alongside the large sparse matrix.
+    # Send an empty array too, so skipped tests retain their table names.
+    tables = result.pop('data')
+    for name in list(tables):
+        rows = tables.pop(name)
+        for start in range(0, max(1, len(rows)), 2048):
+            batch = rows[start:start+2048]
+            send_rows(name,json.dumps(batch,allow_nan=False,separators=(',',':'),ensure_ascii=False))
+        del rows
     return json.dumps(result,allow_nan=False,separators=(',',':'),ensure_ascii=False)
 await compute()
 `);
