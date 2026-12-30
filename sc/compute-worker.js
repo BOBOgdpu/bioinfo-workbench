@@ -34,7 +34,19 @@ async function start(accession) {
   py.globals.set('accession',accession);
   py.globals.set('profile',JSON.stringify(profiles[accession]||{}));
   py.globals.set('progress',progress);
-  py.globals.set('send_rows',(table,chunk)=>postMessage({table,chunk}));
+  const compressed=typeof DecompressionStream==='function';
+  py.globals.set('compress_rows',compressed);
+  py.globals.set('send_rows',(table,bytes)=>{
+    const view=bytes.getBuffer('u8');
+    try{
+      // Only the batch leaves WebAssembly. Transfer ownership to avoid a
+      // second copy of every contrast while the worker is still running.
+      const chunk=view.data.slice();
+      postMessage({table,chunk,compressed},[chunk.buffer]);
+    }finally{
+      view.release();
+    }
+  });
   py.globals.set('ensure_h5',async()=>{await py.loadPackage('h5py')});
   py.globals.set('ensure_rds',async()=>{await py.loadPackage('lzma')});
   py.globals.set('download',async url=>{
@@ -65,6 +77,13 @@ async function start(accession) {
   py.runPython(rds);
   py.runPython(stats);
   const output=await py.runPythonAsync(`
+import zlib
+
+def emit(name,rows):
+    for start in range(0,len(rows),2048):
+        raw = json.dumps(rows[start:start+2048],allow_nan=False,separators=(',',':'),ensure_ascii=False).encode()
+        send_rows(name,zlib.compress(raw,1) if compress_rows else raw)
+
 async def ask(kind, value):
     return json.loads(await request(kind,json.dumps(value)))
 async def get(url):
@@ -72,17 +91,15 @@ async def get(url):
     return bytes(data.to_py())
 async def compute():
     source = json.loads(profile)
-    result = await analyze(accession,source,*(await retrieve(accession,source,get,ask,progress)),ask,progress)
+    result = await analyze(accession,source,*(await retrieve(accession,source,get,ask,progress)),ask,progress,emit)
     progress("汇总细胞坐标、统计表与注释证据")
-    # Keep only a small serialization buffer alongside the large sparse matrix.
-    # Send an empty array too, so skipped tests retain their table names.
+    # Keep names for skipped tables and tables already streamed by population.
     tables = result.pop('data')
+    result['tableNames'] = list(tables)
     for name in list(tables):
-        rows = tables.pop(name)
-        for start in range(0, max(1, len(rows)), 2048):
-            batch = rows[start:start+2048]
-            send_rows(name,json.dumps(batch,allow_nan=False,separators=(',',':'),ensure_ascii=False))
-        del rows
+        emit(name,tables.pop(name))
+    for gene,values in result.pop('markerMap').items():
+        emit('markerMap',[[gene,values]])
     return json.dumps(result,allow_nan=False,separators=(',',':'),ensure_ascii=False)
 await compute()
 `);

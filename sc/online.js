@@ -323,7 +323,7 @@ function loadBrowserStudy(accession,report,signal){
         if(data.progress)return report(data.progress);
         if(data.table){
           if(!chunks.has(data.table))chunks.set(data.table,[]);
-          chunks.get(data.table).push(data.chunk);
+          chunks.get(data.table).push(data);
           return;
         }
         if(data.error){
@@ -350,12 +350,30 @@ function loadBrowserStudy(accession,report,signal){
         const result=JSON.parse(data.output);
         result.data=Object.create(null);
         const zip=new JSZip();
-        // Generate TSVs only at export to avoid keeping all contrasts in memory twice.
-        for(const [name,parts] of chunks){
+        const names=result.tableNames;
+        delete result.tableNames;
+        // Unpack one batch at a time after the worker has released its matrix.
+        // Skipped tests still have a named empty array for plots and exports.
+        for(const name of [...names,'markerMap']){
           const rows=[];
-          for(const part of parts)rows.push(...JSON.parse(part));
+          const parts=chunks.get(name)||[];
+          if(parts.length>20){
+            const contrast=/^contrast(\d+)_de$/.exec(name);
+            const label=contrast?'群内表达 · 对照比较 '+contrast[1]+' / '+(result.core.groups.length-1)
+              :name==='markerMap'?'标记基因表达':tables[name]||name;
+            report('整理结果表 · '+label);
+          }
+          for(const part of parts){
+            if(signal.aborted)return reject(signal.reason);
+            const body=part.compressed
+              ?new Blob([part.chunk]).stream().pipeThrough(new DecompressionStream('deflate'))
+              :part.chunk;
+            rows.push(...await new Response(body).json());
+            part.chunk=null;
+          }
           chunks.delete(name);
-          result.data[name]=rows;
+          if(name==='markerMap')result.markerMap=Object.fromEntries(rows);
+          else result.data[name]=rows;
         }
         for(const name of ['core','source','config','markerMap']){
           zip.file((name==='markerMap'?'marker_map':name)+'.json',JSON.stringify(result[name]));

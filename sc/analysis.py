@@ -476,7 +476,7 @@ def marker_correlations(values,display,genes,paired):
     return associations
 
 
-def summarize(x,genes,obs,groups,display,progress):
+def summarize(x,genes,obs,groups,display,progress,emit=None):
     units = defaultdict(list)
     by_type = defaultdict(lambda:defaultdict(list))
     for i,r in enumerate(obs):
@@ -530,19 +530,29 @@ def summarize(x,genes,obs,groups,display,progress):
 
     progress('按样本比较细胞群内表达，独立校正每个检验家族')
     # Compute each donor-by-group mean once, keeping only one population in memory.
-    for t,sets in by_type.items():
+    for index,(t,sets) in enumerate(by_type.items(),1):
+        if emit and multi:
+            progress(f'按样本比较细胞群内表达 · {index} / {len(by_type)}')
         averages = {k:sample_mean(x,rows) for k,rows in sets.items() if len(rows)>=MIN_CELLS}
         if multi:
             add_omnibus(tables,averages,groups,bool(repeated),genes,t)
-        for arms,matched,results in contrasts:
+            if emit:
+                emit('omnibus_de',tables['omnibus_de'])
+                tables['omnibus_de'].clear()
+        for i,(arms,matched,results) in enumerate(contrasts,1):
             subset = {k:v for k,v in averages.items() if k[1] in arms}
             expression_contrast(results,t,subset,arms,matched,display,genes)
+            # Release the population's gene tests before computing the next
+            # contrast. The page appends batches using the original table key.
+            if emit:
+                emit(f'contrast{i}_de' if multi else 'de',results['de'])
+                results['de'].clear()
     for _,_,results in contrasts:
         results['network_shift'].sort(key=lambda row:-abs(row['delta_r']))
     return tables,sizes
 
 
-async def analyze(accession,source,x,genes,obs,ask,progress):
+async def analyze(accession,source,x,genes,obs,ask,progress,emit=None):
     source['cells'] = len(obs)
     source['pubmed_ids'] = re.findall(r'PMID\s*(\d+)',source.get('reference',''))
     progress(f'质控与表达变换 · {len(obs):,} 个细胞')
@@ -566,7 +576,7 @@ async def analyze(accession,source,x,genes,obs,ask,progress):
     matches = await ask('markers',dict(rows=markers,tissue=source['tissue'],species=source['species']))
     annotations = annotate(obs,markers,matches,panels)
     groups = source['groups']
-    tables,sizes = summarize(x,genes,obs,groups,display,progress)
+    tables,sizes = summarize(x,genes,obs,groups,display,progress,emit)
     core = dict(cells=len(obs),**sizes,reference=groups[0],comparison=groups[1],clusters=len(set(labels)),
                 software=dict(python=sys.version.split()[0],numpy=np.__version__,scipy=scipy.__version__),
                 neighbors=neighbors,requested_clusters=requested_clusters,
