@@ -27,7 +27,7 @@ def number(value):
     return float(value) if np.isfinite(value) else ''
 
 
-def preprocess(x, genes, obs, scale):
+def prepare_sparse(x,genes,scale):
     x = x.astype('f',copy=False)
     if x.nnz and (not np.isfinite(x.data.max()) or x.data.min()<0):
         raise ValueError('需要非负、有限的表达值。请提供计数或非中心化表达矩阵。')
@@ -46,13 +46,28 @@ def preprocess(x, genes, obs, scale):
                     representatives[g] = i
             x = x[:,list(representatives.values())]
         genes = list(index)
-    detected = x.getnnz(axis=1)
-    total = x.sum(axis=1).A1
+    return x,genes,x.getnnz(axis=1),x.sum(axis=1).A1
+
+
+def select_columns(x,columns):
+    if hasattr(x,'blocks'):
+        return x.select_columns(columns)
+    return x[:,columns]
+
+
+def preprocess(x, genes, obs, scale):
+    packed = hasattr(x,'blocks')
+    if packed:
+        if len(set(genes))!=len(genes):
+            raise ValueError('分块矩阵含重复的基因标识，请连接计算服务合并重复特征。')
+        detected,total = x.prepare_counts()
+    else:
+        x,genes,detected,total = prepare_sparse(x,genes,scale)
     mt = [j for j,g in enumerate(genes) if g.upper().startswith('MT-')]
     has_mt = bool(mt) and scale=='counts'
     valid = (detected>200)&(total>0)
     if has_mt:
-        mito = x[:,mt].sum(axis=1).A1
+        mito = select_columns(x,mt).sum(axis=1).A1
         valid &= mito < .15*total
     qc = {}
     keep = []
@@ -70,6 +85,9 @@ def preprocess(x, genes, obs, scale):
     missing = {r['group'] for r in obs} - {obs[i]['group'] for i in keep}
     if missing:
         raise ValueError('质控后以下组别没有合格细胞，请重新选择分组或核对数据：'+'、'.join(sorted(missing)))
+    if packed:
+        x.normalize(keep,scale,total)
+        return x,genes,[obs[i] for i in keep],list(qc.values()),has_mt
     if len(keep)!=len(obs):
         x = x[keep]
     x = x.tocsr()
@@ -84,19 +102,26 @@ def preprocess(x, genes, obs, scale):
 
 
 def reduce_dimensions(x):
-    # Avoid a second full-size sparse matrix in the browser heap.
-    means = x.sum(axis=0).A1 / x.shape[0]
+    # Accumulate detection counts and sums for marker testing in this same pass.
+    packed = hasattr(x,'blocks')
+    totals = np.zeros(x.shape[1],dtype='f') if packed else x.sum(axis=0).A1
+    detected = np.zeros(x.shape[1],dtype=np.int64) if packed else x.getnnz(axis=0)
     squares = np.zeros(x.shape[1],dtype='f')
     for start in range(0,x.shape[0],1024):
         block = x[start:start+1024]
+        if packed:
+            totals += block.sum(axis=0).A1
+            detected += block.getnnz(axis=0)
         np.square(block.data,out=block.data)
         squares += block.sum(axis=0).A1
+        del block
+    means = totals / x.shape[0]
     var = squares / x.shape[0]-means*means
     idx = np.argsort(-var)[:2000]
     idx = idx[var[idx]>1e-6]
     if len(idx)<3:
         raise ValueError('过滤后可变基因不足。')
-    selected = x[:,idx]
+    selected = select_columns(x,idx)
     center = means[idx]
     # Apply centering as a rank-one term, keeping the cell-by-feature table sparse.
     def project(coefficients):
@@ -114,19 +139,30 @@ def reduce_dimensions(x):
         basis = project(transpose_project(basis))
     basis = np.linalg.qr(basis,mode='reduced')[0]
     u,s,_ = np.linalg.svd(transpose_project(basis).T,full_matrices=False)
-    return (basis @ (u[:,:k]*s[:k])).astype(float),len(idx)
+    return (basis @ (u[:,:k]*s[:k])).astype(float),len(idx),totals,detected
 
 
-def graph_clusters(pc):
+def graph_clusters(pc,progress=None):
     n = len(pc)
     k = min(15,max(4,n//5))
     # Symmetric adaptive neighbourhood weights. The tiny self-loop handles isolated nodes.
-    dist,indices = cKDTree(pc).query(pc,k+1)
+    tree = cKDTree(pc)
+    dist = np.empty((n,k+1),float)
+    indices = np.empty((n,k+1),np.int32)
+    for start in range(0,n,4096):
+        end = min(start+4096,n)
+        dist[start:end],indices[start:end] = tree.query(pc[start:end],k+1)
+        if progress and n>4096:
+            progress(f'构建联合近邻图 · {end:,} / {n:,} 个细胞')
+    del tree
     weights = np.exp(-(dist[:,1:]/np.maximum(dist[:,-1:],1e-7))**2)
     a = sparse.csr_matrix((weights.ravel(),(np.arange(n).repeat(k),indices[:,1:].ravel())),shape=(n,n))
     a = a.maximum(a.T)+sparse.eye(n)*1e-7
     d = sparse.diags(a.sum(axis=1).A1**(-.5))
     z = d @ a @ d
+    del a,d,dist,indices,weights
+    if progress:
+        progress('谱嵌入与聚类')
     clusters = max(2,min(16,round(np.sqrt(n/45))))
     rng = np.random.default_rng(SEED)
     try:
@@ -153,7 +189,7 @@ def population_totals(x,rows):
     """Bound sparse slicing memory even if one cluster dominates the cohort."""
     expression = np.zeros(x.shape[1],dtype='f')
     detected = np.zeros(x.shape[1],dtype=np.int64)
-    size = 1024 if x.nnz>10_000_000 else len(rows)
+    size = 1024 if hasattr(x,'blocks') or x.nnz>10_000_000 else len(rows)
     for start in range(0,len(rows),size):
         block = x[rows[start:start+size]]
         expression += block.sum(axis=0).A1
@@ -162,7 +198,7 @@ def population_totals(x,rows):
 
 
 def sample_mean(x,rows):
-    if len(rows)<=1024 or x.nnz<=10_000_000:
+    if len(rows)<=1024 or (not hasattr(x,'blocks') and x.nnz<=10_000_000):
         return x[rows].mean(axis=0).A1
     total = np.zeros(x.shape[1],dtype=float)
     for start in range(0,len(rows),1024):
@@ -170,10 +206,8 @@ def sample_mean(x,rows):
     return total/len(rows)
 
 
-def marker_stats(x,genes,labels,panels):
+def marker_stats(x,genes,labels,panels,all_sum,all_detected):
     markers,means,fractions = [],{},{}
-    all_sum = x.sum(axis=0).A1
-    all_detected = x.getnnz(axis=0)
     display = []
     for cluster in sorted(set(labels)):
         rows = np.flatnonzero(labels==cluster)
@@ -221,7 +255,7 @@ def marker_stats(x,genes,labels,panels):
                         for c in means for j,lineage in selected_genes.items()]
     marker_map = {}
     marker_indices = list(dict.fromkeys([*selected_genes,*display]))
-    subset = x[:,marker_indices].tocsc()
+    subset = select_columns(x,marker_indices).tocsc()
     for column,j in enumerate(marker_indices):
         expr = subset[:,column].tocoo()
         marker_map[genes[j]] = [expr.row.tolist(),np.round(expr.data.astype(float),5).tolist()]
@@ -472,7 +506,7 @@ def summarize(x,genes,obs,groups,display,progress):
 
     profiles = {}
     if len(units)>=4 and len(display)>=2:
-        chosen = x[:,display]
+        chosen = select_columns(x,display)
         profiles = {unit:chosen[rows].mean(axis=0).A1 for unit,rows in units.items()}
     contrasts = []
     reference = groups[0]
@@ -518,16 +552,16 @@ async def analyze(accession,source,x,genes,obs,ask,progress):
     if missing:
         raise ValueError('缺少选定组别的可用细胞：'+'、'.join(sorted(missing)))
     progress(f'随机化 PCA · 全部 {len(obs):,} 个合格细胞')
-    pc,hvg = reduce_dimensions(x)
+    pc,hvg,totals,detected = reduce_dimensions(x)
     progress('构建近邻图并进行谱聚类')
-    coords,labels,neighbors,requested_clusters = graph_clusters(pc)
+    coords,labels,neighbors,requested_clusters = graph_clusters(pc,progress)
     pca = []
     for i,r in enumerate(obs):
         r.update(cluster=str(labels[i]),DC1=float(coords[i,0]),DC2=float(coords[i,1]))
         pca.append(dict(cell=r['cell'],PC1=float(pc[i,0]),PC2=float(pc[i,1])))
     panels = source.pop('markers',{})
     progress('筛选各簇标记并核对原文标记表达')
-    markers,bubble,marker_map,display,author_panel,evidence = marker_stats(x,genes,labels,panels)
+    markers,bubble,marker_map,display,author_panel,evidence = marker_stats(x,genes,labels,panels,totals,detected)
     progress('优先匹配作者逐细胞注释和原文标记，复核 CellMarker 候选')
     matches = await ask('markers',dict(rows=markers,tissue=source['tissue'],species=source['species']))
     annotations = annotate(obs,markers,matches,panels)

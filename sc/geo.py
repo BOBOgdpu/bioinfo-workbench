@@ -398,6 +398,7 @@ class PackedLibrary:
     """Keep 10x column indices and small integral counts compact until stacking."""
     def __init__(self,x):
         x = x.tocsr()
+        x.eliminate_zeros()
         self.shape = x.shape
         self.indptr = x.indptr
         self.indices = x.indices.astype(np.uint16) if x.shape[1]<=65536 else x.indices
@@ -409,6 +410,81 @@ class PackedLibrary:
         return sparse.csr_matrix((self.data.astype('f',copy=False),self.indices,self.indptr),shape=self.shape)
 
 
+class LibraryBlocks:
+    """Keep large aligned libraries packed. Materialize only requested cells or genes."""
+    def __init__(self, blocks):
+        self.blocks = blocks
+        self.dtype = np.dtype('float32')
+        self.location = [(b,i) for b in blocks for i in range(b.shape[0])]
+        self.shape = (len(self.location),blocks[0].shape[1])
+        self.scale = 'log'
+        self.factors = None
+
+    def restrict(self, indices):
+        self.location = [self.location[i] for i in indices]
+        self.shape = (len(self.location),self.shape[1])
+
+    def prepare_counts(self):
+        detected = np.empty(self.shape[0],np.int32)
+        total = np.empty(self.shape[0],np.float32)
+        for start in range(0,self.shape[0],512):
+            block = self[start:start+512]
+            if block.nnz and (not np.isfinite(block.data.max()) or block.data.min()<0):
+                raise ValueError('需要非负、有限的表达值。')
+            detected[start:start+512] = np.diff(block.indptr)
+            total[start:start+512] = block.sum(axis=1).A1
+        return detected,total
+
+    def normalize(self, keep, scale, total):
+        self.restrict(keep)
+        self.scale = scale
+        if scale=='counts':
+            self.factors = 1e4/total[keep]
+
+    def __getitem__(self, rows):
+        if isinstance(rows,slice):
+            rows = range(*rows.indices(self.shape[0]))
+        spans = []
+        pointers = np.zeros(len(rows)+1,np.int32)
+        for j,r in enumerate(rows):
+            block,i = self.location[r]
+            start,end = block.indptr[i:i+2]
+            spans.append((block,start,end))
+            pointers[j+1] = pointers[j]+end-start
+        data = np.empty(pointers[-1],np.float32)
+        indices = np.empty(pointers[-1],np.int32)
+        for j,(block,start,end) in enumerate(spans):
+            dest = slice(pointers[j],pointers[j+1])
+            data[dest] = block.data[start:end]
+            indices[dest] = block.indices[start:end]
+            if self.factors is not None:
+                data[dest] *= self.factors[rows[j]]
+        if self.scale!='log':
+            np.log1p(data,out=data)
+            data /= np.log(2)
+        return sparse.csr_matrix((data,indices,pointers),shape=(len(rows),self.shape[1]))
+
+    def select_columns(self, columns):
+        if not len(columns):
+            return sparse.csr_matrix((self.shape[0],0),dtype=self.dtype)
+        # Count entries first to avoid holding both a list of HVG matrices and a full stack.
+        used = np.zeros(self.shape[1],bool)
+        used[columns] = True
+        pointers = np.zeros(self.shape[0]+1,np.int32)
+        for j,(block,i) in enumerate(self.location):
+            ids = block.indices[block.indptr[i]:block.indptr[i+1]]
+            pointers[j+1] = pointers[j]+np.count_nonzero(used[ids])
+        data = np.empty(pointers[-1],np.float32)
+        indices = np.empty(pointers[-1],np.int32)
+        for start in range(0,self.shape[0],512):
+            end = min(start+512,self.shape[0])
+            piece = self[start:end][:,columns]
+            dest = slice(pointers[start],pointers[end])
+            data[dest] = piece.data
+            indices[dest] = piece.indices
+        return sparse.csr_matrix((data,indices,pointers),shape=(self.shape[0],len(columns)))
+
+
 def stack_libraries(items):
     matrices = [m if isinstance(m,PackedLibrary) else m.tocsr() for m,_,_,_ in items]
     pointers = [np.zeros(1,dtype=np.int32)]
@@ -418,6 +494,9 @@ def stack_libraries(items):
             raise ValueError('表达矩阵超出浏览器索引容量，请连接计算服务。')
         pointers.append(matrix.indptr[1:]+offset)
         offset += len(matrix.data)
+    # Stacking indices and float32 values alone would allocate > 480 MB here.
+    if offset>60_000_000 and all(isinstance(m,PackedLibrary) for m in matrices):
+        return LibraryBlocks(matrices)
     data = np.concatenate([m.data for m in matrices],dtype=np.float32)
     indices = np.concatenate([m.indices for m in matrices],dtype=np.int32,casting='same_kind')
     shape = (sum(m.shape[0] for m in matrices),matrices[0].shape[1])
@@ -860,4 +939,7 @@ async def retrieve(accession,source,get,ask,progress):
     use = [positions[r['cell']] for r in obs]
     source['input_cells'] = len(cells)
     source['excluded'] = len(cells)-len(obs)
+    if isinstance(matrix,LibraryBlocks):
+        matrix.restrict(use)
+        return matrix,genes,obs
     return (matrix if len(use)==len(cells) else matrix[use]),genes,obs
