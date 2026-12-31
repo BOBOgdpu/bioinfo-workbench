@@ -397,6 +397,61 @@ function parseDockTable(text){
   });
 }
 
+function dockingScorePlot(hits,cut,imported){
+  const rows=hits.slice(0,14);
+  const single=rows.every(row=>row.drug===rows[0].drug&&row.structure===rows[0].structure&&row.pose);
+  const title=single?rows[0].target+'  /  '+rows[0].drug:'Molecular docking scores';
+  const {canvas,ctx}=extraFigure(title,imported?'Imported scores   ·   matched targets':'AutoDock Vina 1.2.7   ·   '+rows[0].structure);
+  const values=rows.map(row=>row.energy);
+  const low=Math.floor(Math.min(...values)-.2),high=Math.ceil(Math.max(...values)+.2);
+  const left=single?255:523,right=1152;
+  const x=value=>left+(right-left)*(value-low)/(high-low);
+  const y=i=>217+(i+.5)*(940/rows.length);
+  ctx.font='34px Arial';
+  const step=Math.max(1,Math.ceil((high-low)/5));
+  for(let tick=low;tick<=high;tick+=step){
+    ctx.fillStyle='#dfe8ee';
+    ctx.fillRect(x(tick),201,2,972);
+    ctx.fillStyle='#43586a';
+    ctx.fillText(tick,x(tick),1227,134);
+  }
+  if(cut>=low&&cut<=high){
+    ctx.beginPath();
+    ctx.setLineDash([12,10]);
+    ctx.strokeStyle='#587f81';
+    ctx.lineWidth=3;
+    ctx.moveTo(x(cut),201);ctx.lineTo(x(cut),1173);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.font='bold 36px Arial';
+  ctx.fillStyle='#20394a';
+  ctx.fillText('Docking score (kcal/mol)',(left+right)/2,1309);
+  ctx.fillStyle='#456b70';
+  ctx.font='31px Arial';
+  ctx.fillText('Filled points: score ≤ '+cut+' kcal/mol',720,1382);
+  for(const [i,row] of rows.entries()){
+    const value=row.energy;
+    const label=single?'Pose '+row.pose:row.drug+(row.pose?' · '+row.pose:'');
+    const cy=y(i);
+    ctx.font='bold 36px Arial';
+    ctx.textAlign='right';
+    ctx.fillStyle='#20394a';
+    ctx.fillText(label,left-47,cy+12,left-76);
+    ctx.fillStyle='#dfe8ee';
+    ctx.fillRect(left,cy-1,right-left,2);
+    ctx.fillStyle=value<=cut?'#0c7979':'#8098b0';
+    ctx.fillRect(x(value),cy-5,right-x(value),10);
+    ctx.beginPath();ctx.arc(x(value),cy,19,0,Math.PI*2);ctx.fill();
+    ctx.fillText(value.toFixed(3),1371,cy+12,177);
+    if(value>cut){
+      ctx.fillStyle='#fff';
+      ctx.beginPath();ctx.arc(x(value),cy,11,0,Math.PI*2);ctx.fill();
+    }
+  }
+  return canvas;
+}
+
 async function dockingEvidence(hubs,profile,file,outputs){
   let rows,simulation;
   if(file){
@@ -416,20 +471,19 @@ async function dockingEvidence(hubs,profile,file,outputs){
   const cut=outputs.cuts.dockCut;
   outputs.tsv('docking-scores',[['target','ligand','score_kcal_mol','method','structure','pose','below_or_equal','source'],
     ...hits.map(x=>[x.target,x.drug,x.energy,x.method,x.structure,x.pose,x.energy<=cut,file?'user':'browser Vina 1.2.7'])]);
-  const chart=effectPlot('Molecular docking scores',file?'User-supplied results   ·   matched targets only':'AutoDock Vina 1.2.7   ·   selected receptor and ligand',
-    (simulation&&simulation.charts.length>1?hits.filter(x=>x.pose<=4):hits).slice(0,14).map(x=>({label:x.target+' / '+x.drug+(x.pose?' · '+x.pose:''),value:x.energy,highlight:x.energy<=cut})),'Docking score (kcal/mol)');
-  await outputs.figure(chart,'Docking','Exploratory docking scores for retained targets. Color highlights scores ≤ '+cut+' kcal/mol, a descriptive guide. For multi-target runs, up to four poses per pair are shown. The full score table accompanies the figure.');
+  const chart=dockingScorePlot(hits,cut,!!file);
+  await outputs.figure(chart,'Docking','Docking scores by pose. Filled markers highlight scores ≤ '+cut+' kcal/mol, a descriptive cutoff.'+(hits.length>14?' The 14 lowest scores are shown.':''));
   for(const [index,view] of (simulation?.charts||[]).entries()){
     const name=index?'Docking-pose-'+(index+1):'Docking-overlay';
-    await outputs.figure(view.pocket,'Binding-site',view.label+'. Coordinate projection of the predicted pose. The accompanying view.pml renders the complex in PyMOL.');
-    await outputs.figure(view.canvas,name,view.label+'. Lowest-scoring predicted pose. Lines join projected heavy atoms separated by ≤1.92 Å in three dimensions. Bars give nearest-residue distances, without assigning bond types.');
+    await outputs.figure(view.pocket,'Binding-site',view.label+'. Top pose and nearest heavy-atom distances within 4.5 Å. '+view.source+'.');
+    await outputs.figure(view.canvas,name,'Ligand projection with input SDF connectivity and minimum three-dimensional distances to nearby residues.');
   }
   const best=hits[0];
   const summary=simulation?'Exploratory docking. '+simulation.description:hits.length+' of '+rows.length+' docking records matched the receptor. The lowest recorded score was '+best.energy.toFixed(3)+' kcal/mol ('+best.drug+' and '+best.target+'). No redocking validation was performed for imported scores.';
   outputs.notes.push({supplement:true,label:'Exploratory molecular docking',references:simulation?['vina','obabel','pdb','pubchem']:hits.some(x=>/vina/i.test(x.method))?['vina']:[],methods:simulation?simulation.methods:
     'We restricted submitted docking records to the selected receptor symbol. Reported methods were '+[...new Set(hits.map(x=>x.method))].slice(0,5).join(', ')+'.',
     results:summary,discussion:'These structure-dependent docking scores are exploratory. Pocket selection, ligand preparation, missing cofactors, partner chains and receptor flexibility may affect the poses. Scores cannot establish affinity, rank efficacy across targets or demonstrate treatment benefit.'});
-  return {summary,brief:best.target+'   ·   '+best.energy.toFixed(2)+' kcal/mol (exploratory)'};
+  return {summary,quality:simulation?.quality,qualityZh:simulation?.qualityZh,renderer:simulation?.charts[0]?.source,brief:best.target+'   ·   '+best.energy.toFixed(2)+' kcal/mol (exploratory)'};
 }
 
 async function runOptionalStudies({r,genes,hubs,profile,files,outputs,step,mark}){

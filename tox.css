@@ -36,3 +36,21 @@
 #toxOptions :is(#toxArticle,#toxStudy){display:block;font-size:.8rem;margin-top:.35rem}
 #researchPlanner #rpActions[hidden],#researchPlanner #rpConfirmGroups:where([hidden]),#rpContrast label[hidden],#rpActions button[hidden]{display:none!important}
 #researchPlanner:has(#toxOptions:not([hidden])) #rpRun{flex:1 0 auto}
+
+.dock-energy{min-width:0;margin:1rem 0;padding:1rem;border:1px solid var(--line);border-radius:14px;background:white;color:#1b3341}
+.dock-energy h3{margin:0 0 .85rem;font-size:1.04rem;line-height:1.45}
+.dock-energy p{font-size:.85rem;line-height:1.6;margin:.7rem 0;color:#516477}
+.dock-table-wrap{overflow:auto;max-width:100%}
+.dock-energy table{width:100%;min-width:30rem;border-collapse:collapse;border:solid #213949;border-width:2px 0;background:white;line-height:1.5;font-size:.86rem;font-variant-numeric:tabular-nums}
+.dock-energy :is(th,td){position:static;background:white;border:0;padding:.6rem .45rem;white-space:normal;overflow-wrap:break-word;text-align:center;color:#1b3341}
+.dock-energy thead th{border-bottom:1px solid #213949;font-weight:650}
+.dock-energy tr>:first-child{text-align:left}
+.dock-energy .actions{gap:.5rem;display:flex;flex-wrap:wrap}
+#galleryEnergy{margin-left:auto}
+.dock-energy-popup{width:min(850px,95vw);max-height:90dvh;padding:0;border:0;border-radius:16px;box-shadow:0 12px 70px #11244233}
+.dock-energy-popup::backdrop{background:#152c4b65}
+#toxResult .dock-energy{padding:1.3rem;margin:0}
+#toxResult .dock-energy>button{float:right;margin:0 0 .75rem .5rem}
+#toxResult .dock-table-wrap{clear:both}
+#toxResult .dock-energy table{min-width:32rem}
+#toxResult .dock-energy tr>:last-child{text-align:left;width:31%}

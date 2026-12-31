@@ -6,9 +6,9 @@ const rawPlots=new WeakMap();
 const corePlots=['volcano','pca','heat'];
 const customPlots=new Set([...corePlots,'expressionCorrelation','venn','pathways','sampleQCPlot']);
 function plotDefaults(id){
-  const pair={up:'#be5237',down:'#216695'};
-  if(id==='volcano')return {...pair,neutral:'#98a6b0',radius:5,opacity:78};
-  if(id==='pca')return {...pair,ellipseUp:pair.up,ellipseDown:pair.down,fill:10,radius:10,opacity:84};
+  const pair={up:'#c95743',down:'#276b9a'};
+  if(id==='volcano')return {...pair,neutral:'#98a4af',radius:5,opacity:76};
+  if(id==='pca')return {...pair,ellipseUp:pair.up,ellipseDown:pair.down,fill:17,radius:10,opacity:82};
   if(id==='heat')return {up:'#b64547',down:'#276b9a',limit:10,range:2};
   if(id==='expressionCorrelation')return {down:'#2859a8',up:'#d55864',fit:'#202e42',radius:10,opacity:78};
   if(id==='sampleQCPlot')return {down:'#316ab1',up:'#b74648',floor:0};
@@ -54,6 +54,8 @@ function heatColor(value,options){
 
 // Repaint from unmodified pixels so repeated switches never accumulate color changes.
 function paintPalette(canvas,key){
+  // Molecular element colors and the key must stay in sync with the PyMOL file.
+  if(vectorScenes.get(canvas)?.fixedColors)return;
   const {hue=0,saturation=100,contrast=100}=plotOptions(key);
   const scene=vectorScenes.get(canvas);
   if(scene)scene.palette=hue||saturation!==100||contrast!==100?'hue-rotate('+hue+'deg) saturate('+saturation+'%) contrast('+contrast+'%)':'';
@@ -150,6 +152,10 @@ function createPlotTools(canvas,key){
   const body=document.createElement('div');
   body.className='plot-tool-fields';
   tools.append(summary,body);
+  if(vectorScenes.get(canvas)?.fixedColors){
+    body.textContent=lng('分子图保留元素颜色。可用结构包中的 PyMOL 脚本调整视角和配色。','Element colors are fixed. Edit the view and palette in the supplied PyMOL script.');
+    return tools;
+  }
   tools.addEventListener('change',event=>event.stopPropagation());
   function field(name,title,type,values,unit=''){
     const label=document.createElement('label');

@@ -445,28 +445,60 @@ function frame(id,title,subtitle,clean=false) {
   ctx.fillStyle='#fff';
   ctx.fillRect(0,0,canvas.width,canvas.height);
   ctx.textAlign='center';
-  ctx.fillStyle=clean?'#172434':'#142e4c';
-  const titleSize=Math.max(32,Math.min(43,Math.floor((canvas.width-140)/Math.max(1,String(title).length*.53))));
+  ctx.fillStyle=clean?'#172434':'#172f44';
+  ctx.font='bold 45px Arial, sans-serif';
+  const titleSize=Math.max(32,Math.min(45,Math.floor(45*(canvas.width-140)/Math.max(1,ctx.measureText(title).width))));
   ctx.font='bold '+titleSize+'px Arial, sans-serif';
   ctx.fillText(title,canvas.width/2,subtitle?78:90,canvas.width-140);
-  ctx.fillStyle='#475c71';
-  ctx.font='25px Arial, sans-serif';
+  ctx.fillStyle='#496076';
+  ctx.font='27px Arial, sans-serif';
   ctx.fillText(subtitle||'',canvas.width/2,127,canvas.width-152);
   ctx.textAlign='left';
   return ctx;
 }
 function scatterTick(value,span) {
-  const step=Math.abs(span/5);
+  const step=Math.abs(span/5)||Math.abs(value/5);
   if(!step||Math.abs(value)<step*1e-8)return '0';
   if(step<.0001||Math.abs(value)>=1e5)return value.toExponential(2).replace('-','−');
   const precision=Math.max(0,Math.ceil(-Math.log10(step))+1);
   return String(+value.toFixed(precision)).replace('-','−');
 }
+function plotTicks(min,max) {
+  if(!(max>min))return [min];
+  const target=(max-min)/6;
+  const unit=10**Math.floor(Math.log10(target));
+  const step=unit*[1,2,2.5,5,10].find(factor=>factor*unit>=target);
+  const first=Math.ceil(min/step-1e-10),last=Math.floor(max/step+1e-10);
+  return Array.from({length:last-first+1},(_,i)=>(first+i)*step);
+}
+function plotLegend(ctx,items,y,left,right,boxes=false) {
+  ctx.save();
+  ctx.textAlign='left';
+  ctx.font='28px Arial';
+  const gap=58;
+  const available=(right-left-gap*(items.length-1))/items.length;
+  const widths=items.map(([name])=>Math.min(available,38+ctx.measureText(reportText(name)).width));
+  const total=widths.reduce((sum,w)=>sum+w,0)+gap*(items.length-1);
+  let x=(left+right-total)/2;
+  items.forEach(([name,color],i)=>{
+    ctx.fillStyle=color;
+    if(boxes)ctx.fillRect(x,y-11,23,22);
+    else {
+      ctx.beginPath();
+      ctx.arc(x+11,y,11,0,2*Math.PI);
+      ctx.fill();
+    }
+    ctx.fillStyle='#1b3043';
+    ctx.fillText(name,x+38,y+10,widths[i]-38);
+    x+=widths[i]+gap;
+  });
+  ctx.restore();
+}
 function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ellipses=[]) {
   const square=id==='volcano',clean=state.cleanFigures;
   const ctx=frame(id,title,subtitle,clean);
   const style=plotOptions(id);
-  const left=170,right=1230,top=175,bottom=1235;
+  const left=183,right=1285,top=180,bottom=1220;
   let xMin=0,xMax=0,yMin=0,yMax=0;
   for (const {x,y} of points.concat(ellipses.flatMap(e=>e.points))) {
     xMin=Math.min(xMin,x);xMax=Math.max(xMax,x);
@@ -477,32 +509,36 @@ function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ell
     xMin=-xMax;
     yMax=Math.max(yMax,...thresholds.filter(([axis])=>axis==='y').map(([,value])=>value),0.1);
   }
-  ctx.fillStyle=clean?'#fff':'#f8fbfd';ctx.fillRect(left,top,right-left,bottom-top);
   const xPad=(xMax-xMin||1)*.04,yPad=(yMax-yMin||1)*.05;
   const xp=x=>left+(x-xMin+xPad)/(xMax-xMin+2*xPad)*(right-left);
   const yp=y=>bottom-(y-yMin+yPad)/(yMax-yMin+2*yPad)*(bottom-top);
-  ctx.font='25px Arial';
-  for(let i=0;i<=5;i++){
-    const x=xMin+(xMax-xMin)*i/5,y=yMin+(yMax-yMin)*i/5;
-    ctx.strokeStyle='#e2ebf1';ctx.beginPath();
-    if(clean){
-      ctx.strokeStyle='#202020';ctx.moveTo(xp(x),bottom);ctx.lineTo(xp(x),bottom+10);
-      ctx.moveTo(left-10,yp(y));ctx.lineTo(left,yp(y));
-    }else{
-      ctx.moveTo(xp(x),top);ctx.lineTo(xp(x),bottom);ctx.moveTo(left,yp(y));ctx.lineTo(right,yp(y));
-    }
+  ctx.font='27px Arial';
+  ctx.fillStyle='#25394c';
+  ctx.textAlign='center';
+  for(const x of plotTicks(xMin,xMax)){
+    ctx.strokeStyle='#364b5c';
+    ctx.beginPath();ctx.moveTo(xp(x),bottom);ctx.lineTo(xp(x),bottom+10);
     ctx.stroke();
-    ctx.fillStyle='#34495c';ctx.textAlign='center';
-    if(xMax!==xMin||!i)ctx.fillText(scatterTick(x,xMax-xMin),xp(x),bottom+38,180);
-    ctx.textAlign='right';
-    if(yMax!==yMin||!i)ctx.fillText(scatterTick(y,yMax-yMin),left-17,yp(y)+8,87);
+    ctx.fillText(scatterTick(x,xMax-xMin),xp(x),bottom+43,155);
+  }
+  ctx.textAlign='right';
+  for(const y of plotTicks(yMin,yMax)){
+    if(!clean && (id!=='pca'||y!==0)){
+      ctx.strokeStyle='#e5ebef';
+      ctx.beginPath();ctx.moveTo(left,yp(y));ctx.lineTo(right,yp(y));ctx.stroke();
+    }
+    ctx.strokeStyle='#364b5c';
+    ctx.beginPath();ctx.moveTo(left-10,yp(y));ctx.lineTo(left,yp(y));
+    ctx.stroke();
+    ctx.fillText(scatterTick(y,yMax-yMin),left-20,yp(y)+9,94);
   }
   ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
   for (const {color,points,line} of ellipses) {
     ctx.beginPath();
     points.forEach(({x,y},i)=>i ? ctx.lineTo(xp(x),yp(y)) : ctx.moveTo(xp(x),yp(y)));
     if(!line){ctx.closePath();ctx.fillStyle=color;ctx.globalAlpha=(style.fill??14)/100;ctx.fill();ctx.globalAlpha=1;}
-    ctx.strokeStyle=color;ctx.lineWidth=3;ctx.stroke();
+    ctx.strokeStyle=color;ctx.lineWidth=3;ctx.globalAlpha=line?1:.8;ctx.stroke();
+    ctx.globalAlpha=1;
   }
   if(id==='pca'){
     ctx.setLineDash([6,8]);
@@ -514,25 +550,7 @@ function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ell
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  for(const p of points){
-    ctx.globalAlpha=((style.opacity??78)/100)*(p.muted?.45:1);ctx.fillStyle=p.color;
-    ctx.beginPath();ctx.arc(xp(p.x),yp(p.y),p.r,0,2*Math.PI);ctx.fill();
-    if(id==='pca'){
-      ctx.strokeStyle='#ffffff';ctx.lineWidth=1.5;ctx.stroke();
-    }
-  }
-  ctx.globalAlpha=1;
-  if(id==='pca'){
-    ctx.lineWidth=2.8;
-    ctx.strokeStyle='#21334b';
-    for(const point of points){
-      if(!point.flagged)continue;
-      ctx.beginPath();
-      ctx.arc(xp(point.x),yp(point.y),point.r+3.5,0,Math.PI*2);
-      ctx.stroke();
-    }
-  }
-  ctx.setLineDash([10,8]);ctx.lineWidth=2.3;ctx.strokeStyle='#617185';
+  ctx.setLineDash([10,8]);ctx.lineWidth=2;ctx.strokeStyle='#81909d';
   for (const [axis,k] of thresholds) {
     ctx.beginPath();
     if(axis==='x'){ctx.moveTo(xp(k),top);ctx.lineTo(xp(k),bottom);}
@@ -540,32 +558,28 @@ function scatter(id,title,subtitle,points,xLabel,yLabel,legend,thresholds=[],ell
     ctx.stroke();
   }
   ctx.setLineDash([]);
-  const renderedLabels=square?drawPointLabels(ctx,points.filter(p=>p.label),xp,yp,{left,right,top,bottom}):[];
-  ctx.restore();ctx.lineWidth=2.4;ctx.strokeStyle=clean?'#243546':'#486076';
-  if(clean){
-    ctx.beginPath();ctx.moveTo(left,top);ctx.lineTo(left,bottom);ctx.lineTo(right,bottom);ctx.stroke();
-  }else ctx.strokeRect(left,top,right-left,bottom-top);
-  ctx.fillStyle='#142738';ctx.font='28px Arial';ctx.textAlign='center';ctx.fillText(xLabel,(left+right)/2,bottom+78);
-  ctx.save();ctx.translate(55,(top+bottom)/2);ctx.rotate(-Math.PI/2);ctx.fillText(yLabel,0,0);ctx.restore();
-  ctx.textAlign='left';ctx.font='23px Arial';
-  const legendSlot=(right-left)/Math.max(1,legend.length);
-  let lx=left;
-  for (const [name,color] of legend) {
-    ctx.fillStyle=color;
-    ctx.beginPath();ctx.arc(lx+10,bottom+121,9,0,2*Math.PI);ctx.fill();
-    ctx.fillStyle='#142738';ctx.fillText(name,lx+33,bottom+129,legendSlot-48);
-    lx+=legendSlot;
+  for(const p of points){
+    ctx.globalAlpha=style.opacity/100*(p.muted ? .48 : 1);
+    ctx.fillStyle=p.color;
+    ctx.beginPath();ctx.arc(xp(p.x),yp(p.y),p.r,0,2*Math.PI);ctx.fill();
   }
+  ctx.globalAlpha=1;
+  const renderedLabels=square?drawPointLabels(ctx,points.filter(p=>p.label),xp,yp,{left,right,top,bottom}):[];
+  ctx.restore();ctx.lineWidth=2.6;ctx.strokeStyle='#243546';
+  ctx.beginPath();ctx.moveTo(left,top);ctx.lineTo(left,bottom);ctx.lineTo(right,bottom);ctx.stroke();
+  ctx.fillStyle='#142738';ctx.font='32px Arial';ctx.textAlign='center';
+  ctx.fillText(xLabel,(left+right)/2,bottom+92,right-left);
+  ctx.save();ctx.translate(50,(top+bottom)/2);ctx.rotate(-Math.PI/2);ctx.fillText(yLabel,0,0,bottom-top);ctx.restore();
+  plotLegend(ctx,legend,1373,92,1348);
   return renderedLabels;
 }
 function drawPointLabels(ctx,points,xp,yp,bounds){
   const boxes=[],applied=[];
   ctx.globalAlpha=1;
-  ctx.font='bold 22px Arial';
+  ctx.font='bold 24px Arial';
   ctx.textAlign='left';
   for(const p of points){
     const x=xp(p.x),y=yp(p.y),w=ctx.measureText(p.label).width+28,h=37;
-    ctx.beginPath();ctx.arc(x,y,10,0,Math.PI*2);ctx.strokeStyle='#142738';ctx.lineWidth=2;ctx.stroke();
     const candidates=[-44,18,-81,55,-118,92,-155,129].flatMap(dy=>[17,-w-17,60,-w-60].map(dx=>[x+dx,y+dy]));
     const fit=candidates.find(([a,b])=>a>=bounds.left && a+w<=bounds.right && b>=bounds.top && b+h<=bounds.bottom-12 &&
       boxes.every(([c,d,cw,ch])=>a+w+3<c || c+cw+3<a || b+h+3<d || d+ch+3<b));
@@ -573,10 +587,9 @@ function drawPointLabels(ctx,points,xp,yp,bounds){
     const [a,b]=fit;
     boxes.push([a,b,w,h]);
     applied.push(p.id);
-    ctx.strokeStyle=p.color;ctx.lineWidth=2;
+    ctx.strokeStyle=p.color;ctx.lineWidth=1.8;
     ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(a<x?a+w:a,b+h/2);ctx.stroke();
-    ctx.beginPath();ctx.roundRect(a,b,w,h,7);
-    ctx.fillStyle='#fff';ctx.fill();ctx.stroke();
+    ctx.fillStyle='#fff';ctx.fillRect(a,b,w,h);
     ctx.fillStyle='#142738';ctx.fillText(p.label,a+14,b+26);
   }
   return applied;
@@ -589,36 +602,36 @@ function drawHeat(r) {
   r.heat=r.fullHeat.filter(([id])=>++counts[byID.get(id).call]<=colors.limit);
   const status=heatText(r);
   message('heatNote',r.heat.length?lng(`上调 ${status.up} 个 · 下调 ${status.down} 个（每组最多 ${colors.limit} 个）`,`Upregulated: ${status.up} · Downregulated: ${status.down} (up to ${colors.limit} each)`):lng('当前阈值下没有显著差异基因。','No genes passed the current thresholds.'));
-  const ctx=frame('heat','Differential expression heatmap',`Top significant features by FDR · up ${status.up} · down ${status.down}`);
+  const ctx=frame('heat','Differential expression heatmap',`Ranked by adjusted P · ${status.up} higher and ${status.down} lower in ${r.test}`);
   const actions=document.querySelector('[data-plot=heat]');
   actions.hidden=!r.heat.length;
   if(!r.heat.length){
     ctx.font='34px Arial';ctx.fillText('No genes passed the current thresholds.',76,265);
     return;
   }
-  const left=275,top=204,width=ctx.canvas.width-left-100,height=1050;
+  const top=216,height=1030,dy=height/r.heat.length;
+  const fontSize=Math.min(28,Math.floor(dy*.78));
+  ctx.font=fontSize+'px Arial';
+  const maxLabel=Math.max(...r.heat.map(([id])=>ctx.measureText(byID.get(id)?.gene||id).width));
+  const left=Math.round(Math.min(384,Math.max(201,maxLabel+82)));
+  const gap=8,width=ctx.canvas.width-left-78-gap;
   ctx.textAlign='right';
-  const dx=width/r.indices.length,dy=height/r.heat.length;
-  ctx.font='21px Arial';
+  const dx=width/r.indices.length;
   r.heat.forEach(([id,...vals],i)=>{
     const row=byID.get(id);
-    ctx.fillStyle=colors[row?.call]||colors[''];ctx.fillRect(left-25,top+i*dy+3,12,Math.max(1,dy-6));
-    ctx.fillStyle='#142738';ctx.fillText(row?.gene||id,left-39,top+i*dy+dy/2+7,left-68);
+    ctx.fillStyle=colors[row.call];
+    ctx.fillRect(left-20,top+i*dy,10,dy-1);
+    ctx.fillStyle='#142738';ctx.fillText(row.gene||id,left-34,top+(i+.5)*dy+fontSize*.34,left-68);
     vals.forEach((v,j)=>{
       ctx.fillStyle=heatColor(+v,colors);
-      ctx.fillRect(left+j*dx,top+i*dy,dx+.5,dy+.5);
+      ctx.fillRect(left+j*dx+(j>=r.nA?gap:0),top+i*dy,dx+Math.min(.5,dx*.2),dy-.8);
     });
   });
-  ctx.fillStyle=colors.down;ctx.fillRect(left,164,dx*r.nA,22);
-  ctx.fillStyle=colors.up;ctx.fillRect(left+dx*r.nA,164,dx*r.nB,22);
-  ctx.font='25px Arial';
+  ctx.fillStyle=colors.down;ctx.fillRect(left,181,dx*r.nA,24);
+  ctx.fillStyle=colors.up;ctx.fillRect(left+dx*r.nA+gap,181,dx*r.nB,24);
+  plotLegend(ctx,[[r.ref+' (n = '+r.nA+')',colors.down],[r.test+' (n = '+r.nB+')',colors.up]],1295,75,1365,true);
+  ctx.font='26px Arial';
   ctx.textAlign='left';
-  for(const [x,color,group,n] of [[155,colors.down,r.ref,r.nA],[770,colors.up,r.test,r.nB]]){
-    ctx.fillStyle=color;
-    ctx.fillRect(x,1280,24,24);
-    ctx.fillStyle='#233b52';
-    ctx.fillText(group+' (n = '+n+')',x+38,1302,498);
-  }
   const gradient=ctx.createLinearGradient(560,0,1020,0);
   gradient.addColorStop(0,colors.down);
   gradient.addColorStop(.5,'#fafafa');
@@ -692,7 +705,7 @@ function drawPca(r,subtitle=`${r.test} (n=${r.nB}) vs ${r.ref} (n=${r.nA}) · ${
   const note=mode==='mean'?lng('表示组中心的不确定性，样本越多通常越小。','Uncertainty in each group mean typically shrinks with sample size.'):
     mode==='samples'?lng('根据组内协方差绘制的模型分布范围，用于查看样本分散程度。','Normal-theory contours describe within-group sample dispersion.'):'';
   message('ellipseNote',note+(mode!=='off'&&ellipses.length<2?lng(' 部分组样本少于 3 个或协方差退化，未绘制椭圆。',' Groups with fewer than three samples or singular covariance have no ellipse.'):''));
-  scatter('pca','Sample principal component analysis',subtitle+(ellipses.length?' · '+description:''),r.pca.map(([x,y],i)=>({x,y,id:i,flagged:!!r.pcaFlags?.[i],r:colors.radius,color:i<r.nA?colors.down:colors.up})),
+  scatter('pca','Principal component analysis',subtitle+(ellipses.length?' · '+description:''),r.pca.map(([x,y],i)=>({x,y,r:colors.radius,color:i<r.nA?colors.down:colors.up})),
     `PC1 (${r.pct[0].toFixed(1)}%)`,`PC2 (${r.pct[1].toFixed(1)}%)`,[[r.ref,colors.down],[r.test,colors.up]],[],ellipses);
 }
 $('ellipseMode').onchange=()=>{
@@ -1076,7 +1089,6 @@ async function buildManuscript({download=true,pageExport,plan}={}){
     const inspection={notes:[],tsv(){}};
     inspectPca(r,inspection);
     r.pcaFlags=inspection.flags;
-    if(r.pcaFlags.some(Boolean))drawPca(r);
   }
   const design=`The log2 fold change was defined as ${r.test} relative to ${r.ref}.`;
   const method=pythonPlan()?(r.method==='voom'?
@@ -1139,7 +1151,7 @@ async function buildManuscript({download=true,pageExport,plan}={}){
     const mode=$('ellipseMode').value,description=ellipseDescription(mode);
     const ellipseMethod=mode==='mean'?' Hotelling T² confidence regions used sample covariance and the F distribution.':mode==='samples'?' Sample distribution ellipses used sample covariance and the 95th percentile of χ² with two degrees of freedom.':'';
     methods.push('Principal component analysis '+cite('pca')+' used unscaled, centered expression for up to 500 features selected by variance.'+ellipseMethod);
-    const name=figure($('pca'),'Sample PCA.'+(r.pcaFlags?.some(Boolean)?' Outlined samples exceeded the within-group absolute robust z threshold of 3.5 on PC1 or PC2 and were retained.':'')+(description?' The '+description+' is shown where estimable.':''),'differential');
+    const name=figure($('pca'),'Sample PCA. Each point represents a sample, colored by group.'+(description?' The '+description+' is shown where estimable.':''),'differential');
     result.push(`The first two principal components accounted for ${r.pct[0].toFixed(1)}% and ${r.pct[1].toFixed(1)}% of PCA input variance, respectively (${name}).`);
   }
   if(selected.has('heat')){

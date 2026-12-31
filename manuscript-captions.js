@@ -29,8 +29,7 @@ function compactLegends(section,c){
       case 'pca': {
         const ellipse=settings.ellipse==='mean'?say('，椭圆为组均值的 95% 置信域',', with 95% confidence regions for group means'):
           settings.ellipse==='samples'?say('，椭圆为组内 95% 样本分布范围',', with 95% sample distribution ellipses'):'';
-        const flags=r.pcaFlags?.some(Boolean)||rows('PCA-influence').some(x=>x.flag==='true')||/Outlined samples/.test(legend);
-        return say('样本主成分分析','Sample PCA')+ellipse+(flags?stop+say('描边点为 PC1 或 PC2 组内稳健 |Z| > 3.5 的样本，主分析保留','Outlines mark retained samples with within-group robust |Z| > 3.5 on PC1 or PC2'):'');
+        return say('样本主成分分析，颜色表示组别','Sample PCA colored by group')+ellipse;
       }
       case 'heat':
         return say('显著上调与下调特征的逐行标准化表达，无法唯一映射时保留特征编号','Row-standardized expression of leading up- and downregulated features, with IDs retained for ambiguous mappings');
@@ -70,8 +69,8 @@ function compactLegends(section,c){
       case 'Hub-UpSet': {
         const methods=['Degree','MCC','MNC','EPC','Betweenness','Closeness'].slice(0,algorithms).join(say('、',', '));
         const count={2:'two',3:'three',6:'six'}[algorithms]??algorithms;
-        return say(algorithms+' 种拓扑中心性算法（'+methods+'）各前 '+cuts.top+' 名的互斥交集，红色标示严格交集',
-          'Exclusive UpSet overlaps among the top '+cuts.top+' genes from '+count+' topological centrality algorithms ('+methods+'), with the strict intersection in red');
+        return say(algorithms+' 种拓扑中心性算法（'+methods+'）各前 '+cuts.top+' 名的互斥交集，柱高代表基因数',
+          'Exclusive UpSet overlaps among the top '+cuts.top+' genes from '+count+' topological centrality algorithms ('+methods+'), with bars showing gene counts');
       }
       case 'Hub-expression':
         return say('枢纽基因表达箱线图，原始差异分析全部特征的','Hub expression boxplots with original feature-wide ')+stars;

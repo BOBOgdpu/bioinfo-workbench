@@ -749,39 +749,9 @@ async function panelImage(key,options){
   return canvas;
 }
 function combinePanels(panels){
-  const page=document.createElement('canvas');
-  const pad=48,gap=52,heading=60;
-  const stack=panels.length<=2&&panels.every(p=>p.width/p.height>=1.5);
-  const ncol=stack||panels.length===1?1:2;
-  const tile=ncol===1?2160:1270;
-  const rows=[];
-  for(let i=0;i<panels.length;){
-    const wide=panels[i].dataset.wide==='true';
-    const cells=panels.slice(i,i+(wide?1:ncol));
-    const width=cells.length===1&&ncol===2?tile*(wide?1.82:1.55):tile;
-    const heights=cells.map(c=>Math.min(tile*1.1,width*c.height/c.width));
-    rows.push({cells,heights,height:Math.max(...heights)});
-    i+=cells.length;
-  }
-  page.width=2*pad+tile*ncol+(ncol-1)*gap;
-  page.height=Math.ceil(2*pad+(rows.length-1)*gap+rows.reduce((n,r)=>n+heading+r.height,0));
-  const ctx=page.getContext('2d');
-  ctx.fillStyle='#fff';
-  ctx.fillRect(0,0,page.width,page.height);
-  ctx.imageSmoothingQuality='high';
-  ctx.fillStyle='#1d3046';
-  ctx.font='bold 54px Arial';
-  let y=pad,index=0;
-  for(const row of rows){
-    row.cells.forEach((canvas,j)=>{
-      const h=row.heights[j],w=h*canvas.width/canvas.height;
-      const x=row.cells.length===1?(page.width-w)/2:pad+j*(tile+gap)+(tile-w)/2;
-      ctx.fillText(figurePanelLetter(index++),x+2,y+47);
-      ctx.drawImage(canvas,x,y+heading+(row.height-h)/2,w,h);
-      canvas.width=canvas.height=1;
-    });
-    y+=row.height+heading+gap;
-  }
+  const sources=panels.map(canvas=>({canvas}));
+  const page=composeFigurePage(sources,0,true).canvas;
+  for(const canvas of panels)canvas.width=canvas.height=1;
   return page;
 }
 async function downloadStudy(kind){
@@ -809,7 +779,7 @@ async function downloadStudy(kind){
       const page=combinePanels(panels);
       const label='Figure '+(i+1);
       const legend=zh=>({title:zh?group.zh:group.en,caption:group.panels.map((key,j)=>
-        '('+figurePanelLetter(j)+') '+panelLegend(key,zh,options)).join('').trim()});
+        '('+figurePanelLetter(j)+') '+panelLegend(key,zh,options).trim()).join(' ').trim()});
       const plate={zh:legend(true),en:legend(false)};
       if(kind==='zip'){
         const folder=output.folder('Figures');
@@ -817,9 +787,8 @@ async function downloadStudy(kind){
         folder.file(label+'.txt',[plate.zh.title,plate.zh.caption,plate.en.title,plate.en.caption].join('\n'));
       }else{
         const raster=wordRaster(page,label);
-        const ratio=raster.height/raster.width;
-        const cx=Math.min(6640000,Math.floor(Math.max(3200000,plateHeight(plate)-250000)/ratio));
-        images.push({png:raster.toDataURL('image/png').split(',')[1],cx,cy:Math.round(cx*ratio),label,plate});
+        const {cx,cy}=wordImageSize(raster,plate);
+        images.push({png:raster.toDataURL('image/png').split(',')[1],cx,cy,label,plate});
         raster.width=raster.height=1;
       }
       page.width=page.height=1;

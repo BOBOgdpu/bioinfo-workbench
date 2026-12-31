@@ -38,8 +38,7 @@ function chineseLegend(key,caption,{rows=()=>[],settings={},ref,test,r={}}){
       const mean=mode==='mean'||(!mode&&/confidence region/.test(caption));
       const distribution=mode==='samples'||(!mode&&/distribution ellipse/.test(caption));
       const ellipse=mean?'椭圆表示组均值的 95% 置信域。':distribution?'椭圆表示正态假设下各组的 95% 样本分布范围。':'';
-      const flags=r.pcaFlags?.some(Boolean)||rows('PCA-influence').some(x=>x.flag==='true')||/Outlined samples/.test(caption);
-      return '样本主成分分析（PCA）。'+ellipse+(flags?'描边点表示 PC1 或 PC2 的组内稳健 Z 分数绝对值超过 3.5 的样本，主分析保留这些样本。':'');
+      return '样本主成分分析（PCA）。每个点代表一份样本，颜色表示组别。'+ellipse;
     }
     case 'heat': {
       const range=settings.plots?.heat?.range??caption?.match(/±([\d.]+)/)?.[1];

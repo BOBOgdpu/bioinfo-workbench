@@ -44,7 +44,7 @@ function toxSelectionText(s,zh){
     (s.exploratory?'共同保留率低于预设的 80%，该基因列表仅作探索性解释。':'');
 }
 
-function toxSummary(d){
+function toxSummary(d,archive){
   const node=$('toxResult');
   node.replaceChildren();
   const add=(line,tag='p')=>{
@@ -91,13 +91,9 @@ function toxSummary(d){
   if(skip)add(lng('已跳过对接。','Docking skipped. ')+lng(...skip));
   if(runs.length){
     add(lng('探索性对接 · ','Exploratory docking · ')+runs.length+'/'+d.hubs.length+' · PubChem CID '+cid,'strong');
-    for(const {record:r,gene,best} of runs){
-      const row=document.createElement('div'),score=document.createElement('b');
-      row.className='tox-dock-row';
-      score.textContent=best.toFixed(3)+' kcal/mol';
-      row.append(gene+' · '+r.pdb+' '+r.chain,score);
-      node.append(row);
-      if(r.review.length)add(lng('需复核 · ','Review · ')+toxDockReview(r,lng(true,false)),'small');
+    DockTables.mount(node,{runs},d.source+'-CID'+cid,archive);
+    for(const {record:r,gene} of runs){
+      if(r.review.length)add(gene+lng(' 需复核 · ',' review · ')+toxDockReview(r,lng(true,false)),'small');
     }
     if(runs.some(x=>x.record.prediction))add(lng('P2Rank 预测口袋置信度低，缺少重对接验证。','Low-confidence P2Rank sites have no redocking validation.'));
     if(runs.some(x=>x.record.blind))add(lng('盲对接未进行共晶配体重对接验证。评分仅供结构探索，位置偏移超过 5 Å 的结果需重点复核。','Blind searches lack native ligand redocking. Review shifts above 5 Å. Scores support structural exploration only.'));
@@ -279,9 +275,7 @@ function toxManuscript(d,r,composites,zh){
     section(t('结构探索','Exploratory docking'),
       t('对 '+d.hubs.length+' 个候选中的 '+runs.length+' 个受体完成了'+ligand+'对接'+figRef('tox-dock-scores')+'。表中列出首位构象的 Vina 评分（kcal/mol）和复算结果。',
         'Docking of '+ligand+' yielded poses for '+runs.length+' of '+d.hubs.length+' prioritized proteins'+figRef('tox-dock-scores')+'. The table reports top-pose Vina scores in kcal/mol and repeat checks.'),
-      {table:[t(['蛋白 · PDB（链）','主评分','复算','质心偏移 / 重对接'],['Target · PDB (chain)','Primary','Repeat','Shift or redocking']),
-        ...runs.map(({record:r,gene,best,validation})=>[gene+' · '+r.pdb+' ('+r.chain+')',best.toFixed(3),r.repeat?.score.toFixed(3)??'—',
-          r.repeat?t('偏移 ','Shift ')+r.repeat.centroidShift_A.toFixed(2)+' Å':validation.rmsd.length?'RMSD '+validation.rmsd[0].toFixed(2)+' Å':t('未验证','Unverified')])]},
+      ...DockTables.sections({runs},zh).slice(1),
       repeated.length?t('在 '+repeated.length+' 个完成复算的受体中，'+(displaced.length?displaced.map(x=>x.gene).join('、')+' 的质心偏移超过复核阈值，预测位置对种子敏感。':'均未超过预设的位置偏移复核阈值。'),
         'We repeated the search for '+repeated.length+' receptor'+(repeated.length===1?'':'s')+'. '+(displaced.length?'The top pose shifted beyond the review threshold for '+displaced.map(x=>x.gene).join(' and ')+', indicating seed-sensitive localization.':'All centroid shifts fell within the review threshold.')):'',
       predicted.length?t('预测口袋置信度低，未完成共晶配体重对接。以下为 P2Rank 输出的位点概率。','The predicted sites had low confidence and lacked native-ligand redocking. P2Rank site probabilities were as follows.')+' '+predicted.map(x=>x.gene+' ('+x.record.prediction.probability+')').join(', ')+'.':'',
@@ -336,7 +330,6 @@ function toxManuscript(d,r,composites,zh){
     predicted.length?'P2Rank 2.5.1 · https://github.com/rdk/p2rank/releases/tag/2.5.1 · doi:10.1186/s13321-018-0285-8':'',
     ...runs.map(x=>x.gene+' · UniProt '+x.record.accession+' · '+(x.record.experimentalMethod==='SOLUTION NMR'?'NMR, model 1':x.record.resolution_A+' Å')+' · https://www.rcsb.org/structure/'+x.record.pdb),
     'https://github.com/BOBOgdpu/bioinfo-workbench/tree/pages-v63');
-  section(t('图注','Figure Legends'),...composites.map((g,i)=>t('图 '+(i+1)+'。'+g.zh,'Figure '+(i+1)+'. '+g.en)));
   const keys=[cohort.sourceType==='geo'&&'geo',r.method,'bh',d.terms.length&&'go',d.terms.length&&'kegg',d.networkSource&&'ppi',
     d.hubs.length&&'hub',lm.length&&'cibersort',mcp.length&&'immune',d.tf.length&&'tf',runs.length&&'vina'];
   section(t('参考文献','References'),'Zhang L, Wu J, Ren Y, et al. Integration of network toxicology and transcriptomic data: exploring molecular associations between polystyrene microplastics exposure and metabolic dysfunction-associated steatohepatitis. Environ Pollut. 413, 129582. '+toxPaper,ctd?toxCitation+' CTD, MDI Biological Laboratory and NC State University. MeSH/PMID records from MEDLINE/PubMed, US National Library of Medicine.':'',...keys.map(k=>papers[k]).filter(Boolean));

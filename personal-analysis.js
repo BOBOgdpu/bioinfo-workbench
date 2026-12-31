@@ -439,10 +439,17 @@ if(personalWorkspace){
     }
     if(state.result!==r)throw Error('The active dataset changed during computation.');
     const node=document.createElement('div');
+    let dockingTable=null;
     if(key==='docking'){
       const label=document.createElement('h3');
       label.textContent=receptor+' / '+(metal?.ion||ligand||'Import')+' · '+(metal?lng('金属配位搜索','Metal coordination'):s.dockFile?lng('导入结果','Import'):'AutoDock Vina');
       node.append(label);
+      const scores=tables.find(item=>item.name===(metal?'metal-sites':'docking-scores'));
+      const rows=scores?.rows.slice(1)||[];
+      if(rows.length){
+        dockingTable=metal?{metal:rows}:{rows,quality:response.quality,qualityZh:response.qualityZh};
+        DockTables.mount(node,dockingTable,receptor,archive);
+      }
     }
     for(const figure of figures){
       const plot=document.createElement('div');plot.className='plot';plot.append(figure.canvas);
@@ -455,7 +462,7 @@ if(personalWorkspace){
       const summary=document.createElement('summary');summary.textContent=item.name+' · '+Math.max(0,item.rows.length-1)+' records';
       const preview=document.createElement('div');preview.className='table';preview.id='personal-table-'+key+'-'+item.name;
       const download=document.createElement('button');download.type='button';download.className='secondary';download.textContent=lng('下载 TSV','Download TSV');
-      details.open=['docking-scores','metal-sites','metal-contacts'].includes(item.name);details.append(summary,download,preview);node.append(details);
+      details.append(summary,download,preview);node.append(details);
       download.onclick=()=>showDownload(null,new File([resultTable(item.rows)],datasetFilename('personal-'+item.name+'.tsv'),{type:'text/tab-separated-values'}),lng);
       details.addEventListener('toggle',()=>{if(details.open&&!preview.childNodes.length)table(preview.id,item.rows[0],item.rows.slice(1,21));});
     }
@@ -491,12 +498,28 @@ if(personalWorkspace){
       exportButton.disabled=true;
       try{
         const label=key==='docking'?receptor+' / '+(metal?.ion||ligand||'import'):source||hubs.join(', ');
-        const sections=[[(metal?'Metal coordination search':specs[key][1])+' · '+label],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),...(metal?[]:['Exploratory analysis.'])]];
-        if(figures.length)sections.push(['Figure Legends',...figures.map((f,i)=>'Figure '+(i+1)+'. '+f.caption)]);
-        if(references.length)sections.push(['References',...references]);
+        const sections=[[(metal?'Metal coordination search':specs[key][1])+' · '+label],['Methods',...notes.map(n=>n.methods).filter(Boolean)],['Results',...notes.map(n=>n.results).filter(Boolean)],['Discussion',...notes.map(n=>n.discussion).filter(Boolean),...(key==='docking'?[]:['Exploratory analysis.'])]];
         const zhSections=chineseStandalone(context);
-        const pages=figures.map((f,i)=>({number:i+1,panels:[{canvas:f.canvas,legend:f.caption,key:'personal-'+key+'-'+i}]}));
-        if(pages.length)zhSections.push(['图注',...chineseFigureLegends(pages,context)]);
+        if(dockingTable){
+          sections.splice(3,0,DockTables.sections(dockingTable,false));
+          zhSections.splice(3,0,DockTables.sections(dockingTable,true));
+        }
+        const panels=figures.map((f,i)=>({canvas:f.canvas,name:f.name,legend:f.caption,key:'personal-'+key+'-'+i}));
+        const pocket=panels.findIndex(p=>p.name==='Binding-site');
+        if(pocket>0)panels.unshift(panels.splice(pocket,1)[0]);
+        const pages=figurePages([{number:1,panels}]).map(({panels,offset},i)=>{
+          const caption=zh=>panels.map((p,j)=>{
+            const letter=panels.length>1?'('+figurePanelLetter(j+offset)+') ':'';
+            const text=zh?chinesePersonalLegend(p.key,p.legend,context):p.legend;
+            return letter+(text||p.legend);
+          }).join(' ');
+          const plate={
+            en:{title:metal?'Metal coordination':specs[key][1],caption:caption(false)},
+            zh:{title:metal?'金属配位':specs[key][0],caption:caption(true)}
+          };
+          return {number:i+1,panels:[{...composeFigurePage(panels,offset),plate}]};
+        });
+        if(references.length)sections.push(['References',...references]);
         if(references.length)zhSections.push(['参考文献',...references.map((ref,i)=>metal?ref:'['+(i+1)+'] '+ref)]);
         const drafts=await docx(sections,pages,null,zhSections);
         archive.file('analysis.docx',await drafts.en.arrayBuffer());

@@ -51,10 +51,10 @@ function planCanvas(title,subtitle){
 function planChart(title,subtitle,series,xLabel,yLabel,yMin=0,yMax=1){
   const {canvas,ctx}=planCanvas(title,subtitle);
   const x=v=>170+1050*v,y=v=>1170-960*(v-yMin)/(yMax-yMin);
-  ctx.font='25px Arial';
+  ctx.font='27px Arial';
   for(let i=0;i<=5;i++){
     const a=i/5,v=yMin+(yMax-yMin)*a;
-    ctx.strokeStyle='#dce4ec';ctx.lineWidth=1.6;ctx.beginPath();
+    ctx.strokeStyle='#e3ebf0';ctx.lineWidth=1.6;ctx.beginPath();
     ctx.moveTo(x(a),1170);ctx.lineTo(x(a),1179);
     ctx.moveTo(170,y(v));ctx.lineTo(1220,y(v));ctx.stroke();
     ctx.fillStyle='#324a61';ctx.textAlign='center';ctx.fillText(a.toFixed(1),x(a),1205);
@@ -67,7 +67,7 @@ function planChart(title,subtitle,series,xLabel,yLabel,yMin=0,yMax=1){
   ctx.beginPath();
   ctx.rect(164,204,1062,972);
   ctx.clip();
-  const palette=['#216695','#be5237','#11776e','#70569d','#986514','#45747b','#627b8c'];
+  const palette=['#276b9a','#c95743','#11776e','#70569d','#986514','#45747b','#627b8c'];
   series.forEach(({label,points},i)=>{
     ctx.strokeStyle=ctx.fillStyle=palette[i%palette.length];ctx.lineWidth=i===0?7:4;
     ctx.setLineDash(i===1?[14,9]:i===2?[5,7]:[]);
@@ -78,15 +78,17 @@ function planChart(title,subtitle,series,xLabel,yLabel,yMin=0,yMax=1){
     }
   });
   ctx.restore();
+  const columns=Math.min(3,series.length);
+  const slot=1230/columns;
   series.forEach(({label},i)=>{
-    const left=148+(i%3)*410,base=1292+Math.floor(i/3)*39;
+    const left=122+(i%columns)*slot,base=1292+Math.floor(i/columns)*39;
     ctx.strokeStyle=palette[i%palette.length];ctx.lineWidth=5;
     ctx.setLineDash(i===1?[14,9]:i===2?[5,7]:[]);
     ctx.beginPath();ctx.moveTo(left,base);ctx.lineTo(left+49,base);ctx.stroke();
     ctx.setLineDash([]);ctx.fillStyle='#243546';
-    ctx.fillText(label,left+64,base+8,328);
+    ctx.fillText(label,left+64,base+8,slot-82);
   });
-  ctx.fillStyle='#153653';ctx.textAlign='center';ctx.fillText(xLabel,695,1250);
+  ctx.fillStyle='#153653';ctx.font='31px Arial';ctx.textAlign='center';ctx.fillText(xLabel,695,1250);
   ctx.save();ctx.translate(45,690);ctx.rotate(-Math.PI/2);ctx.fillText(yLabel,0,0);ctx.restore();
   return canvas;
 }
@@ -928,24 +930,45 @@ async function planSubtypeHubs(r,hubs,clusters,outputs){
   outputs.tsv('subtype-hubs',[['gene','max_standardized_mean_difference'],...hubs.map(g=>[g,clusters.ranges.get(g)])]);
   const {canvas,ctx}=planCanvas('Subtype hubs','Exploratory expression distributions');
   const all=rows.map(row=>row[3]).filter(Number.isFinite),min=Math.min(...all),max=Math.max(...all);
-  const y=v=>1150-870*(v-min)/(max-min||1),width=1120/vectors.length;
-  const colors=['#267c94','#b45c45','#76569b','#54834f','#9a701a','#45747b'];
+  const y=v=>1150-870*(v-min)/(max-min||1),width=1170/vectors.length;
+  const colors=['#276b9a','#c95743','#76569b','#54834f','#9a701a','#45747b'];
+  plotLegend(ctx,groups.map((group,i)=>['Subtype '+group,colors[i]]),197,76,1364,true);
+  ctx.font='26px Arial';
+  ctx.textAlign='right';
+  for(const v of plotTicks(min,max)){
+    ctx.fillStyle='#20384c';
+    ctx.fillText(scatterTick(v,max-min),152,y(v)+9,89);
+    ctx.strokeStyle='#e2e8ef';
+    ctx.beginPath();ctx.moveTo(170,y(v));ctx.lineTo(1340,y(v));ctx.stroke();
+  }
+  ctx.textAlign='center';
+  ctx.save();ctx.translate(42,714);ctx.rotate(-Math.PI/2);
+  ctx.fillText(r.method==='limma'?'Expression (log₂)':'log₂ CPM',0,0);
+  ctx.restore();
   const quantile=(arr,p)=>arr[Math.floor((arr.length-1)*p)];
   for(const [i,{name}] of vectors.entries()){
     const step=width/(groups.length+1);
-    ctx.font='25px Arial';ctx.fillStyle='#153653';ctx.fillText(name,170+i*width,1200,width-10);
+    ctx.font='bold 27px Arial';ctx.fillStyle='#153653';ctx.fillText(name,170+(i+.5)*width,1230,width-10);
     for(const [j,g] of groups.entries()){
       const x=170+i*width+(j+1)*step,values=rows.filter(row=>row[0]===name&&row[2]===g).map(row=>row[3]).filter(Number.isFinite).sort((a,b)=>a-b);
       if(!values.length)continue;
       const lo=y(quantile(values,.25)),hi=y(quantile(values,.75)),median=y(quantile(values,.5));
-      ctx.fillStyle=colors[j];ctx.strokeStyle=colors[j];ctx.lineWidth=3;
+      ctx.fillStyle=colors[j];ctx.strokeStyle=colors[j];ctx.lineWidth=2.5;
       ctx.beginPath();ctx.moveTo(x,y(values[0]));ctx.lineTo(x,y(values.at(-1)));ctx.stroke();
-      ctx.fillRect(x-step*.24,hi,step*.48,Math.max(3,lo-hi));
-      ctx.strokeStyle='#fff';ctx.beginPath();ctx.moveTo(x-step*.24,median);ctx.lineTo(x+step*.24,median);ctx.stroke();
-      ctx.fillStyle='#153653';ctx.fillText(g,x-7,1240);
+      const half=Math.min(step*.32,44);
+      for(const v of [values[0],values.at(-1)]){
+        ctx.beginPath();ctx.moveTo(x-half*.55,y(v));ctx.lineTo(x+half*.55,y(v));ctx.stroke();
+      }
+      ctx.fillStyle='#fff';ctx.fillRect(x-half,hi,2*half,Math.max(2,lo-hi));
+      ctx.fillStyle=colors[j];ctx.globalAlpha=.4;
+      ctx.fillRect(x-half,hi,2*half,Math.max(2,lo-hi));
+      ctx.globalAlpha=1;
+      ctx.strokeRect(x-half,hi,2*half,Math.max(2,lo-hi));
+      ctx.strokeStyle='#243546';ctx.beginPath();ctx.moveTo(x-half,median);ctx.lineTo(x+half,median);ctx.stroke();
     }
   }
-  ctx.fillStyle='#153653';ctx.fillText('Subtype',560,1305);
+  ctx.font='25px Arial';ctx.fillStyle='#43596b';
+  ctx.fillText('Box: interquartile range     ·     Line: median     ·     Whiskers: observed range',720,1330);
   await outputs.figure(canvas,'subtype-hub-boxplots','Same-cohort subtype hub expression. Boxes show interquartile ranges and whiskers show the full observed range.');
   outputs.notes.push({results:`Subtype hub candidates were ${hubs.join(', ')} based on the range of subtype mean standardized expression among Degree-ranked candidates. Same-cohort boxplots are exploratory.`});
 }

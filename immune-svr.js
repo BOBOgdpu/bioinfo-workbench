@@ -135,51 +135,12 @@ function fractionLabel(name){
   return lines;
 }
 
-function drawImmuneBox(ctx,group,x,y,color){
-  const [q1,median,q3]=scoreQuartiles(group);
-  const spread=1.5*(q3-q1);
-  const inside=group.filter(value=>value>=q1-spread&&value<=q3+spread);
-  const low=y(Math.min(...inside)),high=y(Math.max(...inside));
-  ctx.strokeStyle=ctx.fillStyle=color;
-  ctx.lineWidth=2.5;
-  ctx.beginPath();
-  ctx.moveTo(x,low);
-  ctx.lineTo(x,high);
-  for(const end of [low,high]){
-    ctx.moveTo(x-10,end);
-    ctx.lineTo(x+10,end);
-  }
-  ctx.stroke();
-  const h=Math.max(2,y(q1)-y(q3));
-  ctx.fillRect(x-16,y(q3),32,h);
-  if(h>4){
-    ctx.fillStyle='white';
-    ctx.fillRect(x-15,y(median)-1.5,30,3);
-  }
-  ctx.fillStyle=color;
-  ctx.globalAlpha=.55;
-  for(const value of group){
-    if(value>=q1-spread&&value<=q3+spread)continue;
-    ctx.beginPath();
-    ctx.arc(x,y(value),3.6,0,Math.PI*2);
-    ctx.fill();
-  }
-  ctx.globalAlpha=1;
-}
-
 function drawAllLm22(rows,nA,reference,comparison,testName){
   const ctx=frame('lm22All','Immune composition across 22 cell types',
     testName+'   ·   '+boxStarRule,state.cleanFigures);
   const colors=[scoreReferenceColor,scoreComparisonColor];
-  ctx.font='bold 26px Arial';
-  ctx.textAlign='left';
-  [reference,comparison].forEach((label,i)=>{
-    const start=110+i*652;
-    ctx.fillStyle=colors[i];
-    ctx.fillRect(start,169,28,21);
-    ctx.fillStyle='#19394f';
-    ctx.fillText(label+' (n = '+(i?rows[0].values.length-nA:nA)+')',start+42,189,584);
-  });
+  plotLegend(ctx,[[reference+' (n = '+nA+')',colors[0]],
+    [comparison+' (n = '+(rows[0].values.length-nA)+')',colors[1]]],186,64,1376,true);
 
   // Eleven paired boxes per strip keep cell labels legible at manuscript width.
   const left=124,right=1390,pitch=(right-left)/11;
@@ -190,6 +151,8 @@ function drawAllLm22(rows,nA,reference,comparison,testName){
     const top=336+strip*606,bottom=top+350;
     const y=v=>bottom-v*100*(bottom-top)/(ticks*tick);
     ctx.textAlign='right';
+    ctx.fillStyle='#f1f5f8';
+    ctx.fillRect(left,top-110,right-left,46);
     ctx.fillStyle='#40566b';
     ctx.font='bold 25px Arial';
     ctx.fillText('BH P',left-12,top-77);
@@ -205,11 +168,11 @@ function drawAllLm22(rows,nA,reference,comparison,testName){
     rows.slice(strip*11,strip*11+11).forEach(({name,values,q},column)=>{
       const x=left+(column+.5)*pitch;
       ctx.fillStyle='#40566b';
-      ctx.font='25px Arial';
-      ctx.fillText(reportP(q),x,top-77,pitch-10);
-      drawBoxComparison(ctx,x,23,y(Math.max(...values))-23,q);
-      drawImmuneBox(ctx,values.slice(0,nA),x-22,y,colors[0]);
-      drawImmuneBox(ctx,values.slice(nA),x+22,y,colors[1]);
+      ctx.font='22px Arial';
+      ctx.fillText(reportP(q),x,top-79,pitch-10);
+      drawBoxComparison(ctx,x,23,top-24,q);
+      drawDistributionBox(ctx,values.slice(0,nA),x-22,y,colors[0],16,'outliers');
+      drawDistributionBox(ctx,values.slice(nA),x+22,y,colors[1],16,'outliers');
       ctx.fillStyle='#203c53';
       for(const [i,line] of fractionLabel(name).entries()){
         ctx.font='bold 24px Arial';

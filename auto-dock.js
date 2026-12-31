@@ -334,6 +334,7 @@ async function autoDock(hubs,opts,outputs){
     throw Error(drug+' · '+error.message+' · '+lng('请检查配体名称或 CID、三维结构可用性和数据库连接。','Check the name or CID, 3D availability and database connection.'));
   }
   const config={center:structure.center,box:ligand.heavy>55?28:24,exhaustiveness:8,seed:2026,poses:9,budget};
+  structure.protein=receptorRingBonds(structure.protein);
   const run=await dockStructure({structure,ligand,config,gene,symbol,drug,taxon,dataset:gene+'-'+taxon,outputs});
   audit.push([gene,drug,'completed',run.label]);
   return personalDockingOutput(run,ligand,audit,outputs);
@@ -385,11 +386,11 @@ async function dockStructure({structure,ligand,config,gene,symbol,drug,taxon,dat
   const scores=parseVinaPoses(result.poses,{dockDrug:drug,dockTarget:gene,dockSource:label});
   const pose=structureAtoms(result.poses.split('ENDMDL')[0]);
   if(!pose.length)throw Error('No ligand coordinates');
-  let chainAudit;
-  if(structure.screened){
-    if(pose.length!==heavy)throw Error('Ligand heavy atom count mismatch');
-    chainAudit=receptorChainAudit(protein,result.receptor,chain);
-  }
+  if(pose.length!==heavy)throw Error('Ligand heavy atom count mismatch');
+  const chainAudit=receptorChainAudit(protein,result.receptor,chain);
+  const matched=DockScene.matchPose(sdf,result.ligand,pose);
+  if(!Number.isFinite(scores[0]?.energy)||scores.some(s=>s.energy<scores[0].energy))
+    throw Error('Inconsistent pose order or missing score');
   const contacts=residueContacts(structureAtoms(protein),pose).slice(0,12);
   const path='docking/'+gene+'-'+pdb+'-'+cid+'/';
   const record={dataset,taxon,gene,symbol,drug,ligandName:ligand.name,ligandSource:ligand.source,inchiKey:ligand.key,heavy,torsions:result.torsions,pdb,chain,residue,accession,cid,config,
@@ -408,24 +409,11 @@ async function dockStructure({structure,ligand,config,gene,symbol,drug,taxon,dat
   folder.file('receptor.pdbqt',result.receptor);
   folder.file('ligand.pdbqt',result.ligand);
   folder.file('poses.pdbqt',result.poses);
-  const coordinates=pose.map(a=>'HETATM'+a.line.slice(6,66).padEnd(70)+({CL:'Cl',BR:'Br'}[a.atom.toUpperCase()]||a.atom[0]).padStart(2));
-  folder.file('pose.pdb',coordinates.join('\n')+'\nEND\n');
-  folder.file('view.pml',`load clean.pdb, receptor
-load pose.pdb, ligand
-hide everything
-show cartoon, receptor
-color lightblue, receptor
-select pocket, byres (receptor within 4.5 of ligand)
-show sticks, pocket or ligand
-color orange, ligand and elem C
-color red, elem O
-color marine, elem N
-set cartoon_transparency, 0.4
-bg_color white
-orient ligand
-zoom ligand, 6
-png pocket.png, 2400, 1800, dpi=300, ray=1
-`);
+  const view=await DockScene.prepare(protein,matched,folder);
+  record.rendering={source:view.source,coordinateGraphAndScriptSHA256:view.key,
+    ligandBonds:matched.bonds.length,connectivity:'SDF heavy atoms mapped to PDBQT serials via prepared coordinates'};
+  record.warning=/failed to kekulize/i.test(result.log);
+  record.ringTemplates='wwPDB CCD HIS, TRP';
   if(structure.nativeLigand)outputs.progress(lng('共晶配体重对接质控 · ','Native ligand redocking · ')+pdb);
   const validation=structure.nativeLigand?await redockPocket(structure,config,folder):
     {rmsd:[],detail:(structure.prediction?'Predicted site. ':'Blind search. ')+'No redocking validation.'};
@@ -433,7 +421,7 @@ png pocket.png, 2400, 1800, dpi=300, ray=1
   folder.file('parameters.json',JSON.stringify(record,null,2));
   folder.file('preparation.log',result.log);
   folder.file('nearest-residues.tsv',asTsv([['residue','min_heavy_atom_distance_angstrom'],...contacts]));
-  return {protein,gene,drug,record,validation,label,contacts,pose,best:scores[0].energy,center,result,scores,folder};
+  return {protein,gene,drug,record,validation,label,contacts,pose,view,best:scores[0].energy,center,result,scores,folder};
 }
 
 function personalDockingOutput(run,ligand,audit,outputs){
@@ -443,13 +431,13 @@ function personalDockingOutput(run,ligand,audit,outputs){
   outputs.tsv('docking-audit',audit);
   outputs.tsv('docking-QC',[['dataset','target','primary_symbol','UniProt','drug','ligand_source','heavy_atoms','torsions','PDB','chain','resolution_A','missing_REMARK465','CID','pocket_ligand','center_A','box_A','exhaustiveness','seed','budget','retrieved','read_at','top_pose_RMSD_A','min_RMSD_A','validation'],
     ...runs.map(({record:v,validation:t})=>[v.dataset,v.gene,v.symbol,v.accession,v.drug,v.ligandSource,v.heavy,v.torsions,v.pdb,v.chain,v.resolution_A,v.missing_residues_REMARK465.join(', ')||'none reported',v.cid,v.residue,v.config.center.join(', '),v.config.box,v.config.exhaustiveness,v.config.seed,v.config.budget||'standard',v.pdbRetrieval,v.pdbRead,t.rmsd[0]??'NA',t.rmsd.length?Math.min(...t.rmsd):'NA',t.detail])]);
-  const charts=runs.map(run=>({label:run.gene+' / '+run.drug,canvas:dockingContacts(run),pocket:pocketView(run)}));
+  const charts=runs.map(run=>({label:run.gene+' / '+run.drug,source:run.view.source,canvas:dockingContacts(run),pocket:DockScene.panel(run)}));
   const samplingWarning=heavy>55||result.torsions>15?' Large or flexible ligand ('+heavy+' heavy atoms, '+result.torsions+' torsions). Sampling may be incomplete.':'';
   const description=runs.map(x=>(x.validation.rmsd[0]==null?'Unvalidated pocket. ':x.validation.rmsd[0]>2?'Pocket QC failed (top-pose RMSD > 2 Å). Exclude this score from interpretation. ':'')+symbol+' ['+accession+'] with '+ligand.name+' ('+ligand.source+', '+x.label+', resolution '+x.record.resolution_A+' Å, '+x.record.missing_residues_REMARK465.length+' missing residues reported for the chain, center '+x.center.join(', ')+' Å, best score '+x.best.toFixed(3)+' kcal/mol). '+x.validation.detail).join(' ')+samplingWarning;
-  return {rows,charts,description,methods:'We investigated the user-selected '+(taxon===9606?'human':'mouse')+' receptor and ligand. Reviewed UniProt accessions were checked against the PDB chain. We centered a '+config.box+' Å cube on a bound organic ligand selected after excluding common additives and cofactors, contacting at least four chain residues within 5 Å. We retained the receptor chain and same-accession chains with at least two residues within 5 Å of the bound ligand, excluding waters and heteroatoms. Open Babel 3.1.1 prepared the rigid receptor and the ligand from '+ligand.source+' at nominal pH 7.4 with Gasteiger charges. Single-threaded AutoDock Vina 1.2.7 used seed 2026, exhaustiveness 8, up to nine modes and '+(budget?'100,000 evaluations per search.':'its standard search budget.')+' We redocked the native co-crystal ligand in the same box and evaluated heavy-atom RMSD by atom identity in the receptor frame without superposition or symmetry correction. All scores were exploratory.'};
+  return {rows,charts,description,quality:DockTables.review(run,false),qualityZh:DockTables.review(run,true),methods:'We investigated the user-selected '+(taxon===9606?'human':'mouse')+' receptor and ligand. Reviewed UniProt accessions were checked against the PDB chain. We centered a '+config.box+' Å cube on a bound organic ligand selected after excluding common additives and cofactors, contacting at least four chain residues within 5 Å. We retained the receptor chain and same-accession chains with at least two residues within 5 Å of the bound ligand, excluding waters and heteroatoms. Open Babel 3.1.1 prepared the rigid receptor and the ligand from '+ligand.source+' at nominal pH 7.4 with Gasteiger charges. Single-threaded AutoDock Vina 1.2.7 used seed 2026, exhaustiveness 8, up to nine modes and '+(budget?'100,000 evaluations per search.':'its standard search budget.')+' We redocked the native co-crystal ligand in the same box and evaluated heavy-atom RMSD by atom identity in the receptor frame without superposition or symmetry correction. All scores were exploratory.'};
 }
 
-function dockingContacts({gene,drug,label,contacts,pose,best}){
+function dockingContacts({gene,drug,label,contacts,pose,best,view}){
   const {canvas,ctx}=extraFigure(gene+'  /  '+drug,label);
   // Project the pose on the two axes with the largest coordinate ranges.
   const extent=[0,1,2].map(j=>{
@@ -461,14 +449,13 @@ function dockingContacts({gene,drug,label,contacts,pose,best}){
   const scale=Math.min(858/x.range,429/y.range);
   const px=a=>720+(a.xyz[x.j]-x.mid)*scale,py=a=>462-(a.xyz[y.j]-y.mid)*scale;
   ctx.strokeStyle='#688399';ctx.lineWidth=7;
-  pose.forEach((a,i)=>{
-    for(const b of pose.slice(i+1)){
-      if(Math.hypot(...a.xyz.map((v,k)=>v-b.xyz[k]))>1.92)continue;
-      ctx.beginPath();ctx.moveTo(px(a),py(a));ctx.lineTo(px(b),py(b));ctx.stroke();
-    }
-  });
+  const atoms=new Map(pose.map(a=>[+a.line.slice(6,11),a]));
+  for(const [left,right] of view.bonds){
+    const a=atoms.get(left),b=atoms.get(right);
+    ctx.beginPath();ctx.moveTo(px(a),py(a));ctx.lineTo(px(b),py(b));ctx.stroke();
+  }
   for(const a of pose){
-    ctx.fillStyle=({O:'#c55740',N:'#3364b1',C:'#284455',S:'#c39630'})[a.atom[0]]||'#198377';
+    ctx.fillStyle=({O:'#c55740',N:'#3364b1',C:'#284455',S:'#c39630'})[a.element]||'#198377';
     ctx.beginPath();ctx.arc(px(a),py(a),16,0,Math.PI*2);ctx.fill();
   }
   ctx.font='bold 30px Arial';ctx.fillStyle='#21384d';ctx.fillText('Top pose   ·   '+best.toFixed(3)+' kcal/mol   ·   heavy-atom projection',720,767);
@@ -481,47 +468,5 @@ function dockingContacts({gene,drug,label,contacts,pose,best}){
     ctx.fillStyle='#167b82';ctx.fillRect(375,row-9,w,18);
     ctx.textAlign='left';ctx.fillStyle='#25394c';ctx.fillText(d.toFixed(2),404+w,row+9);
   });
-  return canvas;
-}
-
-// Orthographic projection of the top pose and its local environment.
-function pocketView({protein,pose,contacts,label,best,validation}){
-  const {canvas,ctx}=extraFigure('Predicted binding site',label);
-  const residues=new Set(contacts.filter(([,d])=>d<5).map(([id])=>id));
-  const neighbors=structureAtoms(protein).filter(a=>residues.has(a.residue));
-  const center=[0,1,2].map(j=>pose.reduce((sum,a)=>sum+a.xyz[j],0)/pose.length);
-  const radius=Math.max(6,...pose.concat(neighbors).map(a=>Math.hypot(...a.xyz.map((v,j)=>v-center[j]))));
-  const scale=500/radius;
-  function project(atom){
-    const [x,y,z]=atom.xyz.map((v,j)=>(v-center[j])*scale);
-    return {...atom,x:720+0.8*x-0.6*z,y:710-y,z:0.6*x+0.8*z};
-  }
-  ctx.lineCap='round';
-  function draw(atoms,ligand){
-    const projected=atoms.map(project).sort((a,b)=>a.z-b.z);
-    const color=a=>({O:'#c83f39',N:'#306bb6',S:'#c19718',P:'#9359a7'}[a.atom[0]]||(ligand?'#e79231':'#7da7ae'));
-    for(const [i,a] of projected.entries()){
-      for(const b of projected.slice(i+1)){
-        if(!ligand&&a.residue!==b.residue)continue;
-        if(Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)>1.94*scale)continue;
-        for(const end of [a,b]){
-          ctx.beginPath();ctx.moveTo(end.x,end.y);ctx.lineTo((a.x+b.x)/2,(a.y+b.y)/2);
-          ctx.strokeStyle=color(end);ctx.lineWidth=ligand?17:8;ctx.stroke();
-        }
-      }
-    }
-    for(const a of projected){
-      const size=ligand?15:7;
-      ctx.fillStyle=color(a);ctx.beginPath();ctx.arc(a.x,a.y,size,0,Math.PI*2);ctx.fill();
-      ctx.fillStyle='#ffffff99';ctx.beginPath();ctx.arc(a.x-size/3,a.y-size/3,size/4,0,Math.PI*2);ctx.fill();
-    }
-  }
-  draw(neighbors,false);draw(pose,true);
-  ctx.fillStyle='#16354b';ctx.font='bold 34px Arial';ctx.textAlign='center';
-  const qc=validation.rmsd[0];
-  const quality=qc==null?'no redocking validation':qc>2?'failed redocking QC':'exploratory';
-  ctx.fillText('Vina score   '+best.toFixed(2)+' kcal/mol   ·   '+quality,720,1290);
-  ctx.font='27px Arial';
-  ctx.fillText('Ligand carbon: orange    /    Pocket carbon: teal    /    O: red    /    N: blue',720,1350);
   return canvas;
 }

@@ -58,7 +58,7 @@ function englishParagraphs(sections){
       }else prose.push(line);
     }
     for(const entry of prose){
-      if(entry?.heading){
+      if(entry?.heading||entry?.table){
         flush();
         out.push(entry);
         continue;

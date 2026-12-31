@@ -410,8 +410,11 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
     correlations:['枢纽基因与免疫组成','Hub–immune associations'],regulators:['转录调控证据','Regulatory annotations']
   };
   const labels={
-    pca:['前两个主成分展示样本间差异，标记的离群样本保留在分析中。','The first two principal components summarize sample variation. Flagged observations were retained.'],
-    volcano:['比较组相对参照组的表达变化。虚线表示预设效应量与 BH 校正 P 值阈值。','Expression changes in the comparison group relative to the reference. Lines indicate fold-change and BH-adjusted P thresholds.'],
+    pca:['前两个主成分展示样本间差异，颜色表示组别。','The first two principal components summarize sample variation. Color indicates group.'],
+    volcano:['每个点代表一个受检表达特征。虚线表示效应量与 BH 校正 P 值阈值。'+
+      (r.rows.length!==genes.length?'图例按原始特征计数，正文基因交集仅纳入可映射的唯一基因符号。':''),
+      'Each point represents a tested expression feature. Lines mark effect and BH-adjusted P thresholds.'+
+      (r.rows.length!==genes.length?' Legend counts refer to features. Gene overlap uses unique mapped symbols.':'')],
     heat:['按行标准化的差异特征表达水平。','Row-standardized expression of selected differential features.']
   };
   const figures=toxFigures(d).concat(toxDockFigures(d));
@@ -435,7 +438,7 @@ async function runToxicology({r,genes,degs,profile,outputs,audit,mark,step,previ
   const workflow=previews.findIndex(x=>x.name==='Study-workflow');
   if(workflow>=0)previews.unshift(...previews.splice(workflow,1));
   d.labels=labels;
-  toxSummary(d);
+  toxSummary(d,outputs.archive);
   const session=installPlanGallery(previews,async(changes,revision)=>{
     for(const {canvas,name} of changes)await savePlot(canvas,name);
     message('researchRunStatus',lng('正在核对中英文手稿和图件…','Checking both manuscripts and figures…'));

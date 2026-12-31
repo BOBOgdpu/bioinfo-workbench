@@ -159,9 +159,8 @@ async function toxDockPair(d,gene,identity,structure,ligand,outputs){
   const {center,blind,pdb}=structure;
   const config={center,box:structure.box|| (ligand.heavy>55?28:24),exhaustiveness:8,seed:2026,poses:9,budget:100000};
   structure.protein=receptorRingBonds(structure.protein);
-  structure.screened=true;
   const run=await dockStructure({structure,ligand,config,gene,symbol:identity.symbol,drug:ligand.name,taxon:9606,dataset:d.source,outputs});
-  const {record,folder,validation,result,scores,pose}=run;
+  const {record,folder,validation,scores,pose}=run;
   record.exposure=d.chemical;
   record.exposureCTD=d.chemicalId;
   record.separateLigand=!!ligand.separate;
@@ -171,9 +170,7 @@ async function toxDockPair(d,gene,identity,structure,ligand,outputs){
   record.deletions=structure.deletions;
   record.scope=d.scope;
   record.blind=!!blind;
-  record.warning=/failed to kekulize/i.test(result.log);
   record.engine='AutoDock Vina 1.2.7 / Open Babel 3.1.1';
-  record.ringTemplates='wwPDB CCD HIS, TRP';
   const review=[];
   if(structure.prediction)review.push('Predicted pocket, P2Rank probability '+structure.prediction.probability);
   if(structure.deletions)review.push('Deletion construct');
@@ -188,6 +185,8 @@ async function toxDockPair(d,gene,identity,structure,ligand,outputs){
       const repeat=await runVina({...config,protein:structure.protein,sdf:ligand.sdf,seed:repeatSeed});
       const repeatAtoms=structureAtoms(repeat.poses.split('ENDMDL')[0]);
       if(repeatAtoms.length!==pose.length)throw Error('Repeat atom count mismatch');
+      receptorChainAudit(structure.protein,repeat.receptor,structure.chain);
+      DockScene.matchPose(ligand.sdf,repeat.ligand,repeatAtoms);
       const repeatScores=parseVinaPoses(repeat.poses,{dockDrug:ligand.name,dockTarget:gene,dockSource:run.label});
       const centroid=atoms=>[0,1,2].map(j=>avg(atoms.map(a=>a.xyz[j])));
       const a=centroid(pose),b=centroid(repeatAtoms);
@@ -203,7 +202,7 @@ async function toxDockPair(d,gene,identity,structure,ligand,outputs){
   }
   record.review=review;
   folder.file('parameters.json',JSON.stringify(record,null,2));
-  return {gene,record,validation,scores,pose,contacts:run.contacts,best:run.best,protein:structure.protein};
+  return {gene,record,validation,scores,pose,view:run.view,contacts:run.contacts,best:run.best,protein:structure.protein};
 }
 
 async function toxScreenHubs(d,outputs){

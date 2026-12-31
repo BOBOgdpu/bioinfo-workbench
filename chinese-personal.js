@@ -352,9 +352,9 @@ function chinesePersonalLegend(key,caption,context) {
       CCP:'按层次聚类顺序排列的样本共识矩阵。颜色越深，样本共同分入同一簇的频率越高。',
       'CCP-metrics':'不同聚类数的平均轮廓系数和模糊聚类比例（PAC），阴影表示选定的聚类数。',
       'immune-correlations':'候选基因与 LM22 细胞比例的偏 Spearman 相关。星号表示相关系数绝对值与校正 P 同时通过设定阈值。',
-      Docking:'候选构象的探索性对接得分。颜色标记达到预设界值的记录。',
-      'Binding-site':'预测配体构象及周围受体残基的空间坐标投影。',
-      'Docking-overlay':'最低得分构象的原子投影与邻近残基距离。连线仅表示几何邻近。',
+      Docking:'候选构象的探索性对接得分。实心点标记达到预设界值的记录。'+(record?.tables?.some(item=>item.name==='docking-scores'&&item.rows.length>15)?'展示得分最低的 14 条记录。':''),
+      'Binding-site':'首位构象与 4.5 Å 内邻近残基的最小重原子距离。'+(record?.response?.renderer?.startsWith('PyMOL')?record.response.renderer+' 渲染。':'浏览器坐标投影。'),
+      'Docking-overlay':'最低得分构象的原子投影与邻近残基距离。配体连线来自输入 SDF 文件中的重原子连接关系。',
       'metal-coordination':/^No compatible/.test(caption)?'在本次检索的结构中未找到符合几何条件的位置。':'金属中心及近邻蛋白供体的接触示意图。标注为模型距离（Å），图中的角度仅作示意。'
     };
     return labels[name]||(/^Docking-pose-/.test(name)?labels['Docking-overlay']:null);

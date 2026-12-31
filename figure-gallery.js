@@ -265,6 +265,11 @@ function renderFigureGallery(){
   $('galleryTitle').textContent=lng('全部图表','All figures')+' · '+galleryItems.length;
   $('backToGrid').textContent=lng('返回总览 ↑','Overview ↑');
   const archive=$('galleryArchive');
+  const energy=$('galleryEnergy');
+  const dialog=document.querySelector('#toxResult .dock-energy-popup');
+  energy.hidden=!dialog||!galleryItems.some(item=>item.name==='tox-dock-scores');
+  energy.textContent=lng('结合能三线表','Energy table');
+  energy.onclick=()=>document.querySelector('#toxResult .dock-energy-popup')?.showModal();
   archive.hidden=!state.planExport;
   syncArchiveAction();
   archive.onclick=()=>{

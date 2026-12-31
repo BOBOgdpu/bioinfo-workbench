@@ -1,0 +1,201 @@
+/* A viewport-height workbench on desktop, with independent reading panes. */
+.desk-jump {display:none}
+html.desk {
+  --gap:clamp(10px,1vw,17px);
+  --panel:clamp(14px,1.14vw,21px);
+  --gutter:clamp(18px,2.1vw,40px);
+  --rail:clamp(367px,32vw,514px);
+}
+.desk body {height:100dvh;display:flex;flex-direction:column}
+.desk .topbar {min-height:56px;padding-block:0;gap:.6rem}
+.desk .brand {font-size:1.1rem}
+.desk .mark {width:2rem;height:2rem;border-radius:.65rem}
+.desk .topbar nav {gap:clamp(13px,1.4vw,25px);min-height:48px}
+.desk .topbar nav a {font-size:.875rem}
+.desk:lang(en) .topbar {padding-top:0}
+.desk:lang(en) .topbar nav {order:0;flex-basis:auto;gap:.8rem}
+.desk:lang(en) .topbar nav a {font-size:.8rem}
+.desk:lang(en) .brand {font-size:1rem}
+.desk .header-tools {gap:.4rem}
+.desk .header-tools :is(select,#language) {font-size:.8125rem;height:2.1rem}
+.desk .workbench {
+  display:grid;flex:1;min-height:0;
+  grid-template-columns:var(--rail) minmax(0,1fr);
+  grid-template-rows:auto auto minmax(0,1fr);
+  gap:0 var(--gap);padding-block:var(--gap);
+}
+.desk .workbench>.assay-tabs {
+  grid-area:1/1;align-self:stretch;width:100%;margin-bottom:var(--gap);
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;
+  padding:5px;border-radius:13px;
+}
+.desk .assay-tabs a {display:grid;place-items:center;text-align:center;padding:5px;font-size:.925rem;line-height:1.35}
+.desk:lang(en) .assay-tabs a {font-size:.85rem}
+.desk .workspace-header {
+  grid-area:1/2;min-height:0;padding:9px 18px;border-radius:13px;
+  display:grid;align-content:center;justify-content:stretch;gap:2px;
+}
+.desk .workspace-header::before {inset-inline-start:54%;mask-image:linear-gradient(to right,transparent,black 65%)}
+.desk .workspace-header h1 {font-size:1.1rem;letter-spacing:0}
+.desk .workspace-header p {max-width:83%;font-size:.8125rem;line-height:1.45;margin:0}
+.desk .workspace-switch {
+  grid-area:2/1/3/-1;padding:0 0 var(--gap);gap:8px 18px;
+  border-radius:0;align-items:center;margin:0;
+}
+.desk .workspace-switch>div:first-child {min-width:0;order:1}
+.desk .workspace-switch h2 {font-size:.9rem;margin:0}
+.desk .workspace-switch p {font-size:.79rem;line-height:1.5}
+.desk .workspace-tabs {width:var(--rail);gap:6px;flex-wrap:nowrap}
+.desk .workspace-tabs button {font-size:.875rem;flex:1 1 auto;padding:.54rem .4rem}
+.desk .workspace-tabs [aria-pressed=false] {background:white;border-color:var(--control);color:var(--ink)}
+.desk .workspace-tabs [aria-pressed=false]:hover {color:var(--accent);border-color:var(--accent);background:var(--tint)}
+.desk #workspaceNotice {order:3;max-height:58px;overflow:auto}
+.desk #paperStyle, .embedded-workspace #paperStyle {margin:0!important;gap:7px!important;font-size:13px!important}
+.desk .workspace-switch #paperStyle {order:2}
+.desk #paperStyle select,.embedded-workspace #paperStyle select {min-width:105px!important;height:35px;min-height:0;padding-block:4px}
+.desk #paperStyle>span {overflow:hidden;border-radius:5px}
+.desk #paperStyle>span>span {width:13px!important}
+.desk .workbench>#status {grid-area:2/1/3/-1;max-height:80px;overflow:auto}
+.desk .workbench>#status:not(:empty) {margin:0 0 var(--gap);padding:8px 12px}
+.desk .workbench>.workspace-grid {
+  grid-area:3/1/4/-1;min-height:0;
+  grid-template-columns:var(--rail) minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+  align-items:stretch;
+}
+.desk .workspace-grid>:is(.workspace-controls,.workspace-output) {
+  min-height:0;height:100%;position:static!important;
+  overflow:auto;scrollbar-width:thin;scrollbar-color:var(--control) transparent;
+  overscroll-behavior:contain;border-radius:14px;min-width:0;
+}
+.desk .workspace-grid :is(button,input,select,summary,label) {font-size:.875rem}
+.desk .workspace-grid :is(input:not([type=checkbox],[type=radio]),select) {min-height:2.25rem;padding-block:.36rem}
+.desk .workspace-grid button {padding-block:.46rem}
+.desk .workspace-grid h2 {font-size:1.05rem}
+.desk .workspace-grid :is(.card,section) {border-radius:14px}
+.desk .workspace-controls {scroll-padding-top:47px}
+.desk .workspace-controls label:has(.visually-hidden) {position:relative}
+.desk .workspace-controls .visually-hidden {min-height:0!important;top:0;left:0}
+.desk .workspace-controls>section {margin-bottom:var(--gap)}
+.desk .workspace-controls>section>h2,.desk :is(#inputs,#plans,#manuscript) h2 {margin-bottom:.65rem}
+.desk .workspace-controls>section:last-child {margin-bottom:0}
+.desk .desk-jump {
+  display:flex;gap:3px;padding:4px;position:sticky;top:0;z-index:6;
+  background:var(--surface);border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 0 0 5px var(--wash);margin-bottom:var(--gap);
+}
+.desk .desk-jump button {
+  flex:1 1 auto;min-width:0;font-size:.825rem;padding:5px 3px;white-space:nowrap;
+  color:var(--muted);background:transparent;border:0;border-radius:8px;
+}
+.desk .desk-jump button:is([aria-current],:hover:not(:disabled)) {background:var(--tint);color:var(--accent)}
+.desk .desk-jump button:disabled {opacity:.55}
+.desk .workspace-controls .columns {gap:.44rem}
+.desk .workspace-controls .import-card>details>summary {min-height:2.6rem}
+.desk .quick-start {margin-top:.7rem;gap:6px}
+.desk .quick-start .quick-actions {flex:1;gap:.28rem}
+.desk .quick-actions button.secondary {padding:.31rem .4rem;white-space:nowrap;font-size:.775rem}
+.desk :is(#data,#inputs) .import-step,.desk .step {width:1.55rem;height:1.55rem;font-size:.85rem;display:inline-grid;place-items:center;background:var(--accent);border-radius:50%;color:#fff}
+.desk #researchPlanner {display:flex;flex-direction:column;container-type:normal}
+.desk #researchPlanner #researchTitle {order:-2}
+.desk #rpCatalog {order:-1;margin:0 0 .65rem}
+.desk #rpCatalog button {padding:.42rem .25rem;min-height:3.4rem;gap:.2rem}
+.desk #rpCatalog .stars {font-size:1.05rem}
+.desk #rpCatalog .rp-preview {
+  position:fixed;left:var(--preview-left);width:var(--preview-width);
+  top:var(--preview-top);bottom:auto;right:auto;overscroll-behavior:contain;
+}
+.desk #rpCatalog .rp-preview.preview-above {bottom:var(--preview-bottom);top:auto}
+.desk .bulkEngineChoice {margin:0 0 .2rem;gap:.28rem .6rem;padding:.54rem .72rem;background:var(--soft);border-color:var(--line)}
+.desk .bulkEngineChoice :is(summary,select,label) {color:var(--accent)}
+.desk #researchPlanner .layout-picker {padding:.2rem 0}
+.desk #researchPlanner #rpActions {gap:5px}
+.desk #rpActions button {flex-grow:1;padding-inline:.6rem}
+.desk #researchPlanner :is(#rpProtocolDetails,.run-audit) {margin-block:.55rem}
+.desk #rpRecommendation,.desk #researchSummary {font-size:.87rem}
+.desk .workspace-output #outputNav {padding-block:.76rem}
+.desk .workspace-output #outputNav .module-heading::before {font-size:1.04rem}
+.desk .workspace-output .output-empty {min-height:unset;padding-block:clamp(18px,4vh,60px)}
+.desk .workspace-output .empty-plot {width:clamp(180px,30vh,320px)}
+.desk .workspace-output #results:has(#resultEmpty:not([hidden])):has(#designFields[hidden]) {
+  min-height:calc(100% - 56px - var(--gap));margin-bottom:0
+}
+.desk #design .settings {gap:.7rem;grid-template-columns:repeat(6,minmax(0,1fr))}
+.desk #design .settings label:nth-child(-n+3) {grid-column:span 2}
+.desk #design .settings label:nth-child(n+4) {grid-column:span 3}
+.desk #design .settings select {padding-inline-start:8px;min-width:0}
+.desk #design details {margin-block:.6rem;padding-block:.48rem}
+.desk #design #summary {margin:.3rem 0 .7rem}
+.desk #designFields>p {font-size:.83rem;margin-block:.6rem}
+.desk footer {padding:0 0 .4rem;font-size:.76rem}
+.desk.show-personal .workspace-grid {grid-column:1}
+.desk.show-personal .desk-jump {display:none}
+.desk.show-personal #personalWorkspaceFrame {grid-area:3/2;min-height:0;height:100%!important}
+.embedded-workspace #paperStyle {padding:.32rem .8rem .7rem}
+.embedded-workspace .workspace-output #outputNav {padding:.85rem 1rem}
+.embedded-workspace .workspace-output #moduleGroups {gap:.5rem}
+.embedded-workspace .module-buttons {gap:.32rem}
+.embedded-workspace .module-buttons button {font-size:.82rem;padding:.4rem .65rem}
+.embedded-workspace #moduleTitle {font-size:1rem}
+.embedded-workspace .workspace-output {position:static!important}
+@media(min-width:660px) {
+  .embedded-workspace .module-group {grid-template-columns:6.7rem minmax(0,1fr)}
+  .embedded-workspace:lang(en) .module-group {grid-template-columns:8.5rem minmax(0,1fr)}
+}
+.desk #workspace>.bar,.desk #workspace #snapshot {padding:11px var(--panel);margin-bottom:var(--gap);gap:7px}
+.desk #workspace .bar>.actions {gap:6px}
+.desk #workspace .bar>.actions button {padding:.38rem .72rem}
+.desk #workspace .viewer {padding:0 var(--panel) var(--panel)}
+.desk #workspace #tabs {gap:3px;padding:8px 0}
+.desk #workspace #tabs button {font-size:.815rem;padding:.29rem .52rem}
+.desk #workspace .plotbar {margin:9px 0}
+.desk #workspace .plotbar h2 {font-size:1rem}
+.desk #workspace .viewer :is(#chart,#image) {
+  width:auto;height:auto;max-width:100%;max-height:var(--plot-height,52vh);margin-inline:auto;
+}
+.desk #workspace #numbers {margin-top:.5rem}
+.desk #workspace #numbers strong {font-size:1.12rem}
+.desk #plans .plans {gap:7px}
+.desk #plans .plans button {padding:9px 13px}
+.desk #plans button strong {font-size:.95rem}
+.desk #inputs :is(#geoLive~p,.engine-note) {margin-block:.4rem}
+.desk #inputs .actions {margin-top:12px}
+.desk details#method {margin:0;padding:var(--panel)}
+.desk details#method .steps {grid-template-columns:minmax(0,1fr)}
+.desk details#method p {font-size:.85rem;line-height:1.7}
+.desk details#method h3 {font-size:.94rem}
+.desk-preview {width:max-content;max-width:96vw;max-height:96dvh;padding:14px;border:0;border-radius:16px}
+.desk-preview::backdrop {background:#0b152673}
+.desk-preview>button {display:block;margin-left:auto}
+.desk-preview>:is(canvas,img) {width:auto;max-height:82dvh;max-width:90vw;height:auto;object-fit:contain;display:block;margin:auto}
+.desk .workspace-output canvas:not(#chart),.embedded-workspace .workspace-output canvas {
+  max-height:72vh;width:auto;max-width:100%;margin-inline:auto;height:auto;object-fit:contain;
+}
+.desk #rpGallery #rpFigureImage {width:auto;max-height:calc(100dvh - 322px);margin-inline:auto}
+@media(max-width:1200px) {
+  .desk .topbar {padding-top:0;gap:5px}
+  .desk .topbar nav {order:0;flex-basis:auto;gap:.7rem}
+  .desk .topbar nav a {font-size:.8rem}
+  .desk .header-tools select {max-width:126px}
+  .desk #paperStyle>span>span {width:9px!important}
+  .desk .workspace-switch {gap:.6rem}
+  .desk .workspace-switch p {font-size:.75rem}
+}
+@media(max-height:700px) {
+  .desk #workspace #tabs button {font-size:.78rem;padding:.24rem .41rem}
+  .desk #workspace #tabs {padding:5px 0}
+  .desk #workspace>.bar {padding-block:7px;gap:4px}
+  .desk #workspace .plotbar {margin:5px 0}
+  .desk .workspace-output .output-empty {padding-block:10px}
+  .desk .workspace-output .empty-plot {width:144px}
+  .desk .workspace-output .output-empty h3 {margin-top:.25rem}
+}
+@media(max-width:990px) {
+  .workbench .workspace-header {min-height:6rem;padding:1rem 1.15rem;border-radius:12px}
+  .workbench .workspace-header h1 {font-size:clamp(1.16rem,4vw,1.55rem)}
+  .workbench .workspace-switch {padding:.6rem 0;gap:8px}
+  .workbench .workspace-tabs button {font-size:.83rem;padding:.54rem .4rem}
+  .workspace-controls .import-card>details>summary {min-height:2.75rem}
+  .workbench #inputs .studies {gap:5px}
+  .workbench #inputs .studies button {font-size:.8rem;overflow-wrap:anywhere}
+  .workbench #inputs .studies span {font-size:.685rem}
+}

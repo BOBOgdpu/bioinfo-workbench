@@ -166,16 +166,19 @@ function senFigureGroups(d){
   panel('sen-mcp',d.mcp,'细胞标志物评分','MCP-counter marker scores','MCP-counter 标志基因平均表达量，按行标准化。','Mean MCP-counter marker expression standardized within each row.');
   const contrast=d.labels[1]+' − '+d.labels[0];
   panel('sen-xcell',d.plots['immune-xCell'],'细胞富集差异','xCell enrichment','按 P 值排序前 14 项 xCell 细胞或综合评分的均值差（'+contrast+'）。星号表示 BH 校正 P < 0.05。','Mean differences ('+contrast+') for the 14 xCell signatures or composite scores with the lowest P values. Stars mark BH-adjusted P < 0.05.');
-  page(d.k?'研究设计与衰老相关表达聚类':'研究设计',d.k?'Study design and CellAge expression clusters':'Study design',
-    'sen-workflow','sen-consensus','sen-pac','sen-cdf','sen-specimens');
+  const design=['sen-workflow','sen-consensus','sen-pac','sen-cdf','sen-specimens'];
+  if(design.every(key=>map.has(key))){
+    page('研究设计与样本组成','Study design and specimen composition','sen-workflow','sen-specimens');
+    page('衰老相关表达聚类与稳定性','CellAge expression clusters and stability','sen-consensus','sen-pac','sen-cdf');
+  }else{
+    page(d.k?'研究设计与衰老相关表达聚类':'研究设计',d.k?'Study design and CellAge expression clusters':'Study design',...design);
+  }
   page('共表达模块与表达簇','Co-expression modules and expression clusters','sen-power','sen-tree','sen-modules');
   page('模型筛选、风险分层与总生存','Model selection, risk stratification and survival',
     'sen-models','sen-weights','sen-risk','sen-survival');
   page('折外预测性能','Out-of-fold performance','sen-roc','sen-calibration','sen-decision','sen-clinical');
-  const pathways=d.gsea||d.gsva||d.terms.length;
-  page(pathways?'转录差异、功能富集与通路活性':'组间转录差异',
-    pathways?'Transcriptional differences, enrichment and pathway activity':'Transcriptional differences',
-    'sen-pca','sen-volcano','sen-de-heat','sen-enrichment','sen-gsea','sen-gsva');
+  page('组间转录差异','Transcriptional differences','sen-pca','sen-volcano','sen-de-heat');
+  page('功能富集与通路活性','Enrichment and pathway activity','sen-enrichment','sen-gsea','sen-gsva');
   if(map.has('sen-ici-response')&&map.has('sen-markers')){
     page('免疫细胞组成','Immune cell composition','sen-immune','sen-lm22');
     page('检查点表达与免疫治疗结局','Checkpoint expression and immunotherapy outcomes','sen-markers','sen-ici-response');
@@ -195,22 +198,19 @@ function senFigureGroups(d){
     const p=g.panels[0];
     const related={
       'sen-workflow':['sen-models','sen-pca'],
+      'sen-enrichment':['sen-de-heat','sen-volcano'],
+      'sen-gsea':['sen-de-heat','sen-volcano'],
+      'sen-gsva':['sen-de-heat','sen-volcano'],
       'sen-risk-clinical':['sen-clinical','sen-roc','sen-risk'],
       'sen-nomogram':['sen-clinical','sen-roc','sen-weights'],
       'sen-clinical':['sen-risk-clinical','sen-nomogram','sen-weights'],
       'sen-modules':['sen-consensus','sen-pca']
     }[p.name]||['sen-immune','sen-lm22','sen-estimate','sen-mcp','sen-markers'];
-    const options=pages.filter(other=>other!==g);
+    const others=pages.filter(other=>other!==g);
+    const options=others.filter(other=>other.panels.length<4);
+    if(!options.length)continue;
     const target=related.map(key=>options.find(o=>o.panels.some(x=>x.name===key))).find(Boolean)
       ||options.reduce((best,o)=>o.panels.length<best.panels.length?o:best);
-    if(target.panels.length===6&&target.panels.some(item=>item.name==='sen-enrichment')){
-      // Leave space for a related result without compressing a six-panel sheet.
-      const start=target.panels.findIndex(item=>item.name==='sen-enrichment');
-      const pathways=target.panels.splice(start);
-      target.zh='组间转录差异';
-      target.en='Transcriptional differences';
-      pages.splice(pages.indexOf(target)+1,0,{zh:'功能富集与通路活性',en:'Enrichment and pathway activity',panels:pathways});
-    }
     if(p.name==='sen-workflow'){
       target.panels.unshift(p);
       target.zh='研究设计及'+target.zh;

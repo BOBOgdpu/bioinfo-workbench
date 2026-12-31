@@ -182,48 +182,79 @@ function figurePages(figures){
     return pages;
   });
 }
-// Every page is flattened as one image. Fit each source inside its own
-// rectangle, including a white margin for labels, even on single-panel pages.
-function composeFigurePage(panels,offset=0){
-  const single=panels.length===1;
-  const labeled=!single||offset>0;
-  const canvas=document.createElement('canvas'),tile=1440,pad=84,gap=64,heading=labeled?68:0;
-  const cols=single?1:2,rows=Math.ceil(panels.length/cols);
-  const cellWidth=single?panels[0].canvas.width:tile;
-  const cellHeight=single?panels[0].canvas.height:tile;
-  canvas.width=2*pad+cols*cellWidth+(cols-1)*gap;
-  // The unpaired last panel of a triptych gets the full row. Preserve each aspect ratio.
-  const largeLast=panels.length===3;
-  const lastHeight=largeLast?Math.round(tile*1.55):cellHeight;
-  canvas.height=2*pad+rows*(cellHeight+heading)+(rows-1)*gap+lastHeight-cellHeight;
+// Shared by the bulk, single-cell and study-specific galleries. Use a single
+// printable grid for the PNG, SVG and both manuscripts, in source order.
+function composeFigurePage(panels,offset=0,labeled=panels.length>1||offset>0){
+  const canvas=document.createElement('canvas');
+  const pad=40, gap=36, heading=labeled?58:0;
+  const width=2688, content=width-2*pad;
+  const aspect=p=>p.canvas.width/p.canvas.height;
+  const dense=p=>p.canvas.dataset.wide==='true'||['sen-lm22','immune-all-boxes'].includes(p.name);
+  const stack=panels.length===2&&(panels.every(p=>aspect(p)>=1.42)||panels.some(dense));
+  const firstWide=panels.length%2===1&&(
+    ['sen-workflow','tox-dock-scores'].includes(panels[0].name)||
+    dense(panels[0])||aspect(panels[0])>aspect(panels.at(-1))*1.25);
+  const rows=[];
+  for(let i=0;i<panels.length;){
+    const count=stack||(!i&&firstWide)||dense(panels[i])||panels[i+1]&&dense(panels[i+1])?1:2;
+    const cells=panels.slice(i,i+count);
+    const slot=(content-gap*(cells.length-1))/cells.length;
+    const height=Math.max(...cells.map(p=>slot/aspect(p)));
+    rows.push({cells,slot,height});
+    i+=cells.length;
+  }
+
+  // Limit oversized singleton rows in a triptych. Respect intrinsically tall
+  // standalone figures, which are scaled to the page only at Word insertion.
+  const rowBudget=width*1.08-2*pad-(rows.length-1)*gap-rows.length*heading;
+  const pairedHeight=rows.reduce((sum,r)=>sum+(r.cells.length>1?r.height:0),0);
+  const singles=rows.filter(r=>r.cells.length===1);
+  if(panels.length>1&&singles.length){
+    const limit=Math.max(content*.47,(rowBudget-pairedHeight)/singles.length);
+    for(const row of singles)row.height=Math.min(row.height,limit);
+  }
+  canvas.width=width;
+  canvas.height=Math.ceil(2*pad+rows.reduce((total,row)=>total+heading+row.height+gap,0)-gap);
   const ctx=canvas.getContext('2d');
-  ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
-  const scene={nodes:['<rect width="100%" height="100%" fill="white"/>'],adjustedLabels:0};
-  vectorScenes.set(canvas,scene);
-  const boxes=[];
-  panels.forEach(({canvas:panel},i)=>{
-    const wide=largeLast&&i===2;
-    const slotWidth=wide?canvas.width-2*pad:cellWidth,slotHeight=wide?lastHeight:cellHeight;
-    const x=pad+(i%cols)*(cellWidth+gap),y=pad+Math.floor(i/cols)*(cellHeight+heading+gap);
-    const scale=Math.min(slotWidth/panel.width,slotHeight/panel.height);
-    const w=panel.width*scale,h=panel.height*scale;
-    const tx=x+(slotWidth-w)/2,ty=y+heading+(slotHeight-h)/2;
-    if(!(w>0&&h>0&&tx>=pad-.1&&ty>=pad-.1&&tx+w<=canvas.width-pad+.1&&ty+h<=canvas.height-pad+.1))
-      throw Error('A panel exceeds the manuscript image area.');
-    if(boxes.some(b=>tx<b.right&&tx+w>b.left&&ty<b.bottom&&ty+h>b.top))
-      throw Error('Overlapping figure panels.');
-    boxes.push({left:tx,top:ty,right:tx+w,bottom:ty+h});
-    if(labeled){
-      const letter=figurePanelLetter(offset+i);
-      ctx.fillStyle='#16283e';ctx.font='bold 54px Arial';ctx.fillText(letter,tx+12,y+49);
-      scene.nodes.push('<text x="'+(tx+12)+'" y="'+(y+49)+'" font-size="54" font-weight="bold" fill="#16283e">'+letter+'</text>');
+  ctx.fillStyle='#fff';
+  ctx.fillRect(0,0,width,canvas.height);
+  ctx.imageSmoothingQuality='high';
+  ctx.font='bold 50px Arial, sans-serif';
+  ctx.fillStyle='#16283e';
+  const vector=typeof vectorScenes!=='undefined';
+  // Resolve palettes per panel, including molecular views with fixed element colors.
+  const scene={nodes:['<rect width="100%" height="100%" fill="white"/>'],adjustedLabels:0,fixedColors:true};
+  if(vector)vectorScenes.set(canvas,scene);
+
+  let y=pad,index=0;
+  for(const row of rows){
+    for(const [j,{canvas:panel}] of row.cells.entries()){
+      const scale=Math.min(row.slot/panel.width,row.height/panel.height);
+      const w=panel.width*scale,h=panel.height*scale;
+      const left=pad+j*(row.slot+gap);
+      const x=left+(row.slot-w)/2,top=y+heading+(row.height-h)/2;
+      if(!(w>0&&h>0&&x>=left-.01&&x+w<=left+row.slot+.01&&top>=y+heading-.01&&
+          top+h<=y+heading+row.height+.01&&top+h<=canvas.height-pad+.01)){
+        throw Error('A panel exceeds the manuscript image area.');
+      }
+      if(labeled){
+        const letter=figurePanelLetter(offset+index);
+        const labelX=x+6,baseline=top-13;
+        ctx.fillText(letter,labelX,baseline);
+        scene.nodes.push('<text x="'+labelX+'" y="'+baseline+'" font-size="50" font-weight="bold" fill="#16283e">'+letter+'</text>');
+      }
+      ctx.drawImage(panel,x,top,w,h);
+      if(vector){
+        const source=vectorScenes.get(panel);
+        const content=source?vectorMarkup(panel):
+          '<image width="'+panel.width+'" height="'+panel.height+'" href="'+panel.toDataURL('image/png')+'"/>';
+        scene.nodes.push('<g transform="translate('+x+' '+top+') scale('+scale+')">'+content+'</g>');
+        scene.adjustedLabels+=source?.adjustedLabels||0;
+      }
+      index++;
     }
-    ctx.drawImage(panel,0,0,panel.width,panel.height,tx,ty,w,h);
-    if(vectorScenes.has(panel)){
-      scene.nodes.push('<g transform="translate('+tx+' '+ty+') scale('+scale+')">'+vectorMarkup(panel)+'</g>');
-      scene.adjustedLabels+=vectorScenes.get(panel).adjustedLabels;
-    }
-  });
+    y+=heading+row.height+gap;
+  }
   return {canvas,tiles:panels.length,gutter:pad};
 }
 
@@ -246,21 +277,34 @@ function wordRaster(page,label){
   return raster;
 }
 
-// The figure section has half-inch margins on a letter page. Reserve room
-// for the longer of the two editable captions before sizing the artwork.
+// Both languages share the same dimensions. Reserve editable title and
+// caption space using the longer layout, including mixed Chinese/Latin text.
 function plateHeight(plate){
+  if(!plate)return 650*12700;
   const ctx=document.createElement('canvas').getContext('2d');
-  ctx.font='10px Arial, sans-serif';
-  const lines=Object.values(plate).map(({caption})=>{
+  function lines(value,points,bold){
+    ctx.font=(bold?'bold ':'')+points+'px Arial, sans-serif';
     let rows=1,width=0;
-    for(const word of caption.match(/[\x21-\x7e]+\s*|./gu)||[]){
-      const advance=ctx.measureText(word).width;
-      if(width+advance>480){rows++;width=0;}
+    for(const word of String(value).match(/[!-~]+[ \t]*|[\s\S]/gu)||[]){
+      if(word==='\n'){rows++;width=0;continue;}
+      const advance=word.codePointAt(0)>0x2fff?points:ctx.measureText(word).width;
+      if(width+advance>488){rows++;width=0;}
       width+=advance;
     }
     return rows;
-  });
-  return (720-75-14*Math.max(...lines))*12700;
+  }
+  const reserves=Object.values(plate).map(({title,caption})=>
+    41+21*lines('Figure 10. '+title,13,true)+14*lines(caption,10,false));
+  return Math.max(260,720-Math.max(...reserves))*12700;
+}
+
+function wordImageSize(raster,plate){
+  const pageWidth=528*12700,pageHeight=plateHeight(plate);
+  const scale=Math.min(pageWidth/raster.width,pageHeight/raster.height);
+  const cx=Math.min(pageWidth,Math.round(scale*raster.width));
+  const cy=Math.min(pageHeight,Math.round(scale*raster.height));
+  if(!(cx>0&&cy>0))throw Error('Invalid image dimensions.');
+  return {cx,cy,pageWidth,pageHeight};
 }
 
 // Rasterize each page once. The two manuscripts share the same ordered images,
@@ -270,18 +314,14 @@ async function docx(sections,figures,pageExport,chineseSections,study) {
   const pages=figurePages(figures);
   for (const [i, {panels,offset,label}] of pages.entries()) {
     const plate=panels.length===1&&panels[0].plate;
-    const {canvas,tiles,gutter}=plate?panels[0]:composeFigurePage(panels,offset);
+    const assembled=plate||panels.length===1&&panels[0].composed;
+    const {canvas,tiles,gutter}=assembled?panels[0]:composeFigurePage(panels,offset);
     const raster=wordRaster(canvas,label);
-    // Twips to EMUs. Reserve space for the heading, gutters and inline baseline.
-    const pageWidth=plate?528*12700:(12240-2*1440-240)*635;
-    const pageHeight=plate?plateHeight(plate):(15840-2*1440-1800)*635;
-    const scale=Math.min(pageWidth/raster.width,pageHeight/raster.height);
-    const cx=Math.floor(scale*raster.width),cy=Math.floor(scale*raster.height);
-    if(!(cx>0&&cy>0&&cx<=pageWidth&&cy<=pageHeight))throw Error('Invalid page size for '+label);
+    const {cx,cy,pageWidth,pageHeight}=wordImageSize(raster,plate);
     if(pageExport)pageExport(canvas,label,i,{members:panels.map(p=>p.canvas),offset,cx,cy,pageWidth,pageHeight,tiles,gutter,edges:'clear',embeddedWidth:raster.width,embeddedHeight:raster.height});
     images.push({label,cx,cy,plate,png:raster.toDataURL('image/png').split(',')[1]});
     raster.width=0;
-    if(!pageExport&&!plate)canvas.width=0;
+    if(!pageExport&&!assembled)canvas.width=0;
   }
   const english=englishParagraphs(sections);
   const en=await wordFile(study?prepareArticle(english,study,false):english,images);
@@ -290,22 +330,44 @@ async function docx(sections,figures,pageExport,chineseSections,study) {
   return {en,zh};
 }
 
-// Native Word tables retain editable cell text, keep each test family on
-// one row, and repeat the column headings when a page break is required.
-function testFamilyTable(table){
-  const widths=[3090,1830,1500,2940];
+// Keep compact tables with their notes. Longer tables can paginate, repeating
+// the heading and never splitting the text inside a single data row.
+function testFamilyTable(table,options={}){
+  if(!table?.[0]?.length)return '';
+  const count=table[0].length;
+  const textWidth=value=>Array.from(String(value??'')).reduce((n,c)=>n+(c.codePointAt(0)>0x2fff?2:1),0);
+  const preferred=options.widths;
+  const weights=preferred?.length===count&&preferred.every(n=>Number.isFinite(n)&&n>0)?preferred:
+    table[0].map((heading,col)=>{
+      const widest=table.reduce((max,row)=>Math.max(max,textWidth(row[col])),0);
+      return Math.max(9,Math.min(34,widest),Math.min(20,textWidth(heading)));
+    });
+  const sum=weights.reduce((a,b)=>a+b,0);
+  const widths=weights.map(w=>Math.floor(9360*w/sum));
+  widths[0]+=9360-widths.reduce((a,b)=>a+b,0);
   const grid=widths.map(width=>'<w:gridCol w:w="'+width+'"/>').join('');
+  const threeLine=options.threeLine!==false;
+  const rule=(edge,size)=>'<w:'+edge+' w:val="single" w:sz="'+size+'" w:color="222222"/>';
+  const bare=edge=>'<w:'+edge+' w:val="nil"/>';
+  const borders=threeLine?'<w:tblBorders>'+rule('top',12)+bare('left')+rule('bottom',12)+
+    bare('right')+bare('insideH')+bare('insideV')+'</w:tblBorders>':'';
+  const properties='<w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:jc w:val="center"/>'+borders+
+    '<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="75" w:type="dxa"/><w:right w:w="75" w:type="dxa"/></w:tblCellMar></w:tblPr>';
   const body=table.map((row,i)=>{
-    const cells=row.map((text,j)=>{
-      const fill=i===0?'DDE9EF':i%2?'FFFFFF':'F3F6F8';
-      const cell='<w:tcPr><w:tcW w:w="'+widths[j]+'" w:type="dxa"/><w:shd w:fill="'+fill+'"/></w:tcPr>';
-      const layout='<w:pPr>'+(i<table.length-1||i===0?'<w:keepNext/>':'')+'<w:snapToGrid w:val="0"/><w:spacing w:before="40" w:after="40" w:line="228" w:lineRule="auto"/></w:pPr>';
-      const font='<w:rPr>'+(i?'':'<w:b/>')+'<w:sz w:val="18"/></w:rPr>';
-      return '<w:tc>'+cell+'<w:p>'+layout+'<w:r>'+font+'<w:t>'+xml(text)+'</w:t></w:r></w:p></w:tc>';
+    const keepNext=i===0||(table.length<=(options.compact?10:8)&&(i<table.length-1||options.keepNote));
+    const cells=widths.map((width,j)=>{
+      const value=row[j]??'';
+      const edge=threeLine&&i===0?'<w:tcBorders>'+rule('bottom',6)+'</w:tcBorders>':'';
+      const fill=threeLine?'':'<w:shd w:fill="'+(i===0?'DDE9EF':i%2?'FFFFFF':'F3F6F8')+'"/>';
+      const cell='<w:tcPr><w:tcW w:w="'+width+'" w:type="dxa"/>'+edge+fill+'<w:vAlign w:val="center"/></w:tcPr>';
+      const layout='<w:pPr>'+(keepNext?'<w:keepNext/>':'')+
+        '<w:snapToGrid w:val="0"/><w:spacing w:before="66" w:after="66" w:line="240" w:lineRule="auto"/></w:pPr>';
+      const font='<w:rPr>'+(i?'':'<w:b/>')+'<w:sz w:val="'+(count>6?16:18)+'"/></w:rPr>';
+      const text=xml(value).replace(/\r?\n/g,'</w:t><w:br/><w:t xml:space="preserve">');
+      return '<w:tc>'+cell+'<w:p>'+layout+'<w:r>'+font+'<w:t xml:space="preserve">'+text+'</w:t></w:r></w:p></w:tc>';
     });
     return '<w:tr><w:trPr><w:cantSplit/>'+(i?'':'<w:tblHeader/>')+'</w:trPr>'+cells.join('')+'</w:tr>';
   });
-  const properties='<w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>';
   return '<w:tbl>'+properties+'<w:tblGrid>'+grid+'</w:tblGrid>'+body.join('')+'</w:tbl>';
 }
 
@@ -327,13 +389,22 @@ async function wordFile(sections,images,chinese=false) {
   </w:p></w:ftr>`);
   const style=(id,name,properties,runs='')=>`<w:style w:type="paragraph" w:styleId="${id}"${id==='Normal'?' w:default="1"':''}><w:name w:val="${name}"/>${id==='Normal'?'':'<w:basedOn w:val="Normal"/><w:next w:val="Normal"/>'}<w:pPr>${properties}</w:pPr><w:rPr>${runs}</w:rPr></w:style>`;
   zip.file('word/styles.xml',`<w:styles xmlns:w="${wordNS}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="SimSun" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault></w:docDefaults>${style('Normal','Normal','<w:widowControl/><w:spacing w:after="120" w:line="300" w:lineRule="auto"/>')}${style('Title','Title','<w:keepNext/><w:spacing w:after="280"/>','<w:b/><w:sz w:val="36"/>')}${style('Heading1','heading 1','<w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/>','<w:b/><w:sz w:val="26"/>')}${style('Heading2','heading 2','<w:keepNext/><w:spacing w:before="180" w:after="80"/><w:outlineLvl w:val="1"/>','<w:b/><w:sz w:val="22"/>')}${style('Reference','Reference','<w:keepLines/><w:ind w:left="360" w:hanging="360"/><w:spacing w:after="72" w:line="260" w:lineRule="auto"/>')}${style('Caption','Caption','<w:keepLines/><w:spacing w:before="120" w:after="160"/>','<w:sz w:val="20"/>')}</w:styles>`);
-  const paragraph=(value,styleId='Normal',breakBefore=false)=>`<w:p><w:pPr><w:pStyle w:val="${styleId}"/>${breakBefore?'<w:pageBreakBefore/>':''}</w:pPr><w:r><w:t xml:space="preserve">${xml(value)}</w:t></w:r></w:p>`;
-  let body=sections.map(([title,...lines],i)=>paragraph(title,i===0?'Title':'Heading1')+
-    lines.map(line=>line?.table?testFamilyTable(line.table):line?.heading?paragraph(line.heading,'Heading2'):paragraph(line,['References','参考文献'].includes(title)?'Reference':['Figure Legends','图注'].includes(title)?'Caption':'Normal')).join('')).join('');
-  const plates=images.length>0&&images.every(image=>image.plate);
+  const paragraph=(value,styleId='Normal',keepNext=false)=>`<w:p><w:pPr><w:pStyle w:val="${styleId}"/>${keepNext?'<w:keepNext/>':''}</w:pPr><w:r><w:t xml:space="preserve">${xml(value)}</w:t></w:r></w:p>`;
+  let body=sections.map(([title,...lines],i)=>{
+    const styleId=['References','参考文献'].includes(title)?'Reference':['Figure Legends','图注'].includes(title)?'Caption':'Normal';
+    const paragraphs=lines.map((line,j)=>{
+      const next=lines[j+1];
+      if(line?.table)return testFamilyTable(line.table,{keepNote:typeof next==='string'&&next.length<=360,...line});
+      if(line?.heading)return paragraph(line.heading,'Heading2');
+      return paragraph(line,styleId,!!next?.table);
+    });
+    return paragraph(title,i===0?'Title':'Heading1')+paragraphs.join('');
+  }).join('');
+  const plates=images.length>0;
   const section=margin=>`<w:sectPr><w:footerReference w:type="default" r:id="rFooter"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="${margin}" w:bottom="${margin}" w:left="${margin}" w:right="${margin}" w:footer="${margin===720?320:720}"/></w:sectPr>`;
   if(plates){
     // End the text section on its last paragraph, avoiding an extra blank line.
+    if(!body.endsWith('</w:p>'))body+=paragraph('');
     const end=body.lastIndexOf('</w:pPr>');
     body=body.slice(0,end)+section(1440)+body.slice(end);
   }
@@ -349,11 +420,14 @@ async function wordFile(sections,images,chinese=false) {
       const title=label+(chinese?'　':'. ')+legend.title;
       const start=i===0&&plates?'':'<w:pageBreakBefore/>';
       body+=`<w:p><w:pPr><w:pStyle w:val="Heading1"/>${start}<w:spacing w:before="0" w:after="120"/><w:jc w:val="center"/></w:pPr><w:r><w:t>${xml(title)}</w:t></w:r></w:p>`;
-    }else body+=paragraph(label,'Heading1',true);
+    }else{
+      const start=i?'<w:pageBreakBefore/>':'';
+      body+='<w:p><w:pPr><w:pStyle w:val="Heading1"/>'+start+'<w:spacing w:before="0" w:after="120"/><w:jc w:val="center"/></w:pPr><w:r><w:t>'+xml(label)+'</w:t></w:r></w:p>';
+    }
     body += `<w:p><w:pPr>${legend?'<w:keepNext/>':''}<w:keepLines/><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${id}" name="${xml(label)}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="${ns}/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rImage${id}"/><a:srcRect l="0" t="0" r="0" b="0"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
     if(legend){
       const style='<w:pPr><w:pStyle w:val="Caption"/><w:keepLines/><w:snapToGrid w:val="0"/><w:spacing w:before="100" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>';
-      const runs=legend.caption.split(/(\([A-Z]\))/g).map((text,j)=>
+      const runs=legend.caption.split(/([（(][A-Z][）)])/g).map((text,j)=>
         '<w:r>'+(j%2?'<w:rPr><w:b/></w:rPr>':'')+'<w:t xml:space="preserve">'+xml(text)+'</w:t></w:r>').join('');
       body+='<w:p>'+style+runs+'</w:p>';
     }

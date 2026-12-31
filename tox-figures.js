@@ -464,7 +464,7 @@ function toxDockFigures(d){
   const {runs,cid,ligand,separate}=d.structures;
   if(!runs.length)return [];
   const figures=[];
-  const ink='#193447',muted='#4D6575',teal='#146F74',blue='#35679B',orange='#CF7225';
+  const ink='#193447',muted='#4D6575',teal='#146F74',blue='#35679B';
   const width=1240,height=920;
   let ctx;
   function text(value,x,y,size,color=ink,bold=false,max=width-80,align='center'){
@@ -531,75 +531,13 @@ function toxDockFigures(d){
   text('Vina score (kcal/mol)',632,832,39,ink,true);
   text(repeated?'Filled: primary seed       Open: repeat seed':'Primary search',625,885,32,muted);
   for(const [i,run] of runs.entries()){
-    const {gene,record:r,contacts,pose}=run;
-    const qc=run.validation.rmsd[0];
-    const search=r.prediction?'P2Rank · low confidence ('+r.prediction.probability+')':
-      r.blind?'Blind search':qc==null?'No redocking validation':'Redocking RMSD '+qc.toFixed(2)+' Å';
-    panel('tox-dock-pose-'+(i+1),[gene+' 预测构象',gene+' pose'],gene+'   ·   PDB '+r.pdb+'  '+r.chain,
-      (separate?'Styrene dimer   ·   ':'')+search+'     /     '+run.best.toFixed(3)+' kcal/mol',
-      (separate?'苯乙烯二聚体与 ':'')+gene+' 的首位构象与邻近残基（PDB '+r.pdb+'，链 '+r.chain+'）。'+(r.prediction?'P2Rank 低置信预测位点。':''),
-      'Top '+(separate?'styrene dimer ':'')+'pose and nearby residues for '+gene+' (PDB '+r.pdb+', chain '+r.chain+').'+(r.prediction?' Low-confidence P2Rank site.':''));
-    const near=contacts.filter(([,dist])=>dist<5);
-    const ids=new Set(near.map(([id])=>id));
-    const neighbors=structureAtoms(run.protein).filter(a=>ids.has(a.residue));
-    // Select an orthographic view with little superposition between ligand atoms.
-    const center=[0,1,2].map(j=>avg(pose.map(a=>a.xyz[j])));
-    let best=-Infinity,project;
-    for(let i=0;i<48;i++){
-      const a=i*2.399963,b=Math.acos(1-2*(i+.5)/48);
-      const view=atom=>{
-        const [x,y,z]=atom.xyz.map((v,k)=>v-center[k]);
-        const u=x*Math.cos(a)-y*Math.sin(a),v=x*Math.sin(a)+y*Math.cos(a);
-        return {...atom,x:u,y:v*Math.cos(b)-z*Math.sin(b),z:v*Math.sin(b)+z*Math.cos(b)};
-      };
-      const points=pose.map(view);
-      let score=0;
-      for(const [j,p] of points.entries())for(const q of points.slice(j+1)){
-        score+=Math.min(1.7,Math.hypot(p.x-q.x,p.y-q.y));
-      }
-      if(score>best){best=score;project=view;}
-    }
-    const atoms=[...neighbors,...pose].map(project);
-    const scale=Math.min(353/Math.max(...atoms.map(p=>Math.abs(p.x))),304/Math.max(...atoms.map(p=>Math.abs(p.y))));
-    function draw(list,isLigand){
-      const size=isLigand?15:7;
-      const color=atom=>{
-        const element=atom.atom.slice(0,2);
-        if(isLigand&&/^(BR|CL)/i.test(element))return '#559659';
-        return {O:'#CB493E',N:'#345EAC',S:'#C49C31',P:'#92549F',F:'#459350'}[element[0]]||(isLigand?orange:'#74A9AE');
-      };
-      const points=list.map(project).sort((a,b)=>a.z-b.z);
-      for(const p of points){
-        p.x=397+scale*p.x;
-        p.y=484-scale*p.y;
-      }
-      for(const [j,p] of points.entries())for(const q of points.slice(j+1)){
-        if(!isLigand&&p.residue!==q.residue)continue;
-        const distance=Math.hypot(...p.xyz.map((v,k)=>v-q.xyz[k]));
-        if(distance>1.96)continue;
-        for(const atom of [p,q])line(atom,{x:(p.x+q.x)/2,y:(p.y+q.y)/2},color(atom),size*1.14);
-      }
-      for(const p of points){
-        dot(p.x,p.y,size,color(p));
-        dot(p.x-size*.32,p.y-size*.32,size*.3,'#FFFFFF98');
-      }
-    }
-    draw(neighbors,false);
-    draw(pose,true);
-    text('Closest residues',995,241,38,ink,true,402);
-    text('Min. distance (Å)',995,294,32,muted);
-    for(const [j,[id,dist]] of near.slice(0,5).entries()){
-      const y=388+80*j;
-      text(id,793,y,33,ink,true,252,'left');
-      text(dist.toFixed(2),1186,y,34,teal,true,130,'right');
-      line({x:794,y:y+23},{x:1187,y:y+23},'#DCE7EA',2);
-    }
-    dot(123,861,14,orange);
-    text('Ligand carbon',155,873,33,ink,false,273,'left');
-    dot(468,861,14,'#74A9AE');
-    text('Receptor carbon',500,873,33,ink,false,285,'left');
-    if(!near.length)text('None within 5 Å',995,388,32,muted);
-    text('Residues < 5 Å',995,873,30,muted,false,423);
+    const {gene,record:r,view}=run;
+    const key='tox-dock-pose-'+(i+1);
+    figureNames[key]=[gene+' 预测构象',gene+' pose'];
+    const source=view.image?view.source:'浏览器坐标投影';
+    figures.push({key,canvas:DockScene.panel(run),
+      zh:gene+'（'+r.pdb+'，链 '+r.chain+'）首位构象及 4.5 Å 内最近残基的最小重原子距离。'+source+'。'+DockTables.review(run,true)+'。',
+      en:'First pose of '+gene+' ('+r.pdb+', chain '+r.chain+') and minimum heavy-atom distances within 4.5 Å. '+view.source+'. '+DockTables.review(run,false)+'.'});
   }
   return figures;
 }

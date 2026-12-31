@@ -33,9 +33,14 @@ function toxFigureGroups(previews) {
   dock.sort((a,b) => a.localeCompare(b, 'en', {numeric:true}));
   const scores = dock.indexOf('tox-dock-scores');
   if (scores > 0) dock.unshift(...dock.splice(scores,1));
-  const split = dock.length > 6 ? Math.ceil(dock.length / 2) : dock.length;
-  group('探索性分子对接', 'Exploratory molecular docking', dock.slice(0,split));
-  group('其余预测构象', 'Additional predicted poses', dock.slice(split));
+  const pages = Math.ceil(dock.length / 4);
+  let start = 0;
+  for(let i=0; i<pages; i++){
+    const count = Math.ceil((dock.length-start)/(pages-i));
+    group(i?'其余预测构象':'探索性分子对接',
+      i?'Additional predicted poses':'Exploratory molecular docking', dock.slice(start,start+count));
+    start += count;
+  }
   group('补充分析', 'Additional analyses', [...pending.keys()]);
 
   // Sparse runs, e.g. enrichment without a STRING network, may yield just
@@ -48,7 +53,7 @@ function toxFigureGroups(previews) {
       'Hub-expression':'tox-network', 'tox-regulators':'tox-network',
       'tox-immune':'tox-correlations', 'tox-dock-scores':'Hub-expression'
     }[key];
-    const target = groups.find(x => x.panels.some(p => p.name === anchor))
+    const target = groups.find(x => x.panels.length<4 && x.panels.some(p => p.name === anchor))
       || groups.findLast(x => x !== g && x.panels.length < 4 &&
         !x.panels[0].name.startsWith('tox-dock-'));
     if (!target || target === g) continue;
@@ -61,58 +66,7 @@ function toxFigureGroups(previews) {
 }
 
 function toxFigureCanvas(panels,labelPanels=true) {
-  // Two long panels fit best stacked. Reserve a larger row for dense heatmaps
-  // or LM22 plots, and put the score summary above pairs of docking poses.
-  const columns = panels.length < 3 ? 1 : 2;
-  const width = columns === 1 ? 1840 : 2480;
-  const margin = 24, gap = 32, heading = 64;
-  const tiles = [];
-  let y = margin;
-  for (let i=0; i<panels.length;) {
-    const workflow = i===0 && panels[i].name==='sen-workflow' && panels.length%2===1;
-    const summary = workflow || (i===0 && panels[i].name==='tox-dock-scores' && panels.length%2===1);
-    const row = panels.slice(i,i+(summary ? 1 : columns));
-    i += row.length;
-    const slot = (width - 2*margin - gap*(row.length-1)) / row.length;
-    const wide = row.length === 1 && columns === 2;
-    const height = Math.min(workflow ? width*.47 : wide ? width*.71 : width*1.14,
-      Math.max(...row.map(({canvas}) => slot * canvas.height / canvas.width)));
-    for (const [j,{canvas,name}] of row.entries()) {
-      const scale = Math.min(slot/canvas.width, height/canvas.height);
-      const w = canvas.width*scale, h = canvas.height*scale;
-      const x = margin + j*(slot+gap) + (slot-w)/2;
-      const top = y + heading + (height-h)/2;
-      const letterX=name?.startsWith('sen-')?margin+j*(slot+gap):x;
-      tiles.push({canvas, x, top, w, h, scale, letterX, baseline:y+48});
-    }
-    y += heading + Math.ceil(height) + gap;
-  }
-  const page = document.createElement('canvas');
-  page.width = width;
-  page.height = y - gap + margin;
-  const ctx = figureContext(page), scene = vectorScenes.get(page);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0,0,page.width,page.height);
-  ctx.imageSmoothingQuality = 'high';
-  ctx.fillStyle = '#16283e';
-  ctx.font = 'bold 52px Arial, sans-serif';
-  for (const [i,{canvas,x,top,w,h,scale,letterX,baseline}] of tiles.entries()) {
-    if (!(w>0 && h>0 && x>=margin-.1 && top>=baseline &&
-          x+w<=page.width-margin+.1 && top+h<=page.height-margin+.1)) {
-      throw Error('Invalid panel bounds for '+panels[i].name);
-    }
-    if(labelPanels)ctx.fillText(figurePanelLetter(i),letterX+6,baseline);
-    ctx.drawImage(canvas,x,top,w,h);
-    // Embed unmodified drawing commands. vectorFile applies the paper palette
-    // once to the complete sheet, preserving panel-specific color edits.
-    const source = vectorScenes.get(canvas);
-    const style = source?.palette ? ' style="filter:'+xml(source.palette)+'"' : '';
-    const content = source ? source.nodes.join('') :
-      '<image width="'+canvas.width+'" height="'+canvas.height+'" href="'+canvas.toDataURL()+'"/>';
-    scene.nodes.push('<g transform="translate('+x+' '+top+') scale('+scale+')"'+style+'>'+content+'</g>');
-    scene.adjustedLabels += source?.adjustedLabels || 0;
-  }
-  return page;
+  return composeFigurePage(panels,0,labelPanels).canvas;
 }
 
 async function toxCompositeFigures(d, previews) {
@@ -120,13 +74,13 @@ async function toxCompositeFigures(d, previews) {
     const {panels} = group;
     const keys = panels.map(p => p.name);
     function legend(zh) {
-      const heading = zh ? group.zh : group.en;
+      const title = zh ? group.zh || '联合分析结果' : group.en || 'Combined results';
       const descriptions = panels.map(({name,caption},i) => {
         const label = d.labels[name]?.[zh ? 0 : 1] || caption || name;
         return '('+figurePanelLetter(i)+') '+label.trim();
       });
-      return (heading ? heading+(zh ? '。' : '. ') : '') + descriptions.join(' ');
+      return {title,caption:descriptions.join(' ')};
     }
-    return {canvas:toxFigureCanvas(panels), keys, en:legend(false), zh:legend(true)};
+    return {canvas:toxFigureCanvas(panels), composed:true, keys, plate:{en:legend(false),zh:legend(true)}};
   });
 }

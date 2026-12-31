@@ -159,7 +159,7 @@ async function selectionFigures(r,genes,ranking,protocol,outputs){
   ctx.fillText('Each column counts one exact membership pattern   ·   '+cols.length+' of '+sets.length+' patterns shown',720,1355);
   ctx.font='25px Arial';
   ctx.fillText(topologyName(protocol.algorithms),720,1390,1320);
-  await outputs.figure(canvas,'Hub-UpSet','UpSet of '+topologyName(protocol.algorithms)+'. Each column is an exclusive pattern. Red shows the strict intersection ('+intersection.length+' genes). Ranks, membership and retention decisions are tabulated for all shared genes.');
+  await outputs.figure(canvas,'Hub-UpSet','UpSet of '+topologyName(protocol.algorithms)+'. Each column is an exclusive pattern. The strict intersection contains '+intersection.length+' genes. Ranks, membership and retention decisions are tabulated for all shared genes.');
   if(!selected.length)return;
   const stats=new Map(genes.map(row=>[row.gene,row]));
   const rows=planExpression(r,r.indices,selected).map(row=>({...row,p:stats.get(row.name).p,q:stats.get(row.name).q}));
@@ -200,8 +200,7 @@ async function modelWeights(weights,outputs){
       ctx.fillText(row?(v>0?'+':'')+v.toFixed(3):'–',x(k),y+9);
     }
   });
-  ctx.font='27px Arial';ctx.fillStyle='#38556b';
-  ctx.fillText('Blue   negative      /      Rust   positive      /      Dash   omitted from the fold',720,1340);
+  plotLegend(ctx,[['Negative coefficient','#19648c'],['Positive coefficient','#b84932'],['Omitted from fold (–)','#ecf0f3']],1340,76,1364,true);
   await outputs.figure(canvas,'CV-weights','Standardized ridge coefficients and training-fold selection counts. Coefficients describe model direction, not separate contributions to AUC.');
   return ' Fold-specific predictors were '+counts.join(', ')+'.';
 }
