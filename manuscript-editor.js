@@ -487,11 +487,19 @@ const manuscriptCellNames={
   'Eosinophils':['嗜酸性粒细胞','eosinophils'],
   'Neutrophils':['中性粒细胞','neutrophils']
 };
+function figureRange(ids,separator){
+  const first=ids[0],prefix=first.startsWith('S')?'S':'';
+  const start=Number(first.slice(prefix.length));
+  if(ids.length>1&&ids.every((id,i)=>id===prefix+(start+i)))return first+'–'+ids.at(-1);
+  return ids.join(separator);
+}
+
 function linkChineseFigures(section,c){
   const locations=new Map(c.figures.flatMap(fig=>fig.panels.map(p=>[p.key,fig.number])));
+  const profiles=[...locations.keys()].filter(key=>key?.startsWith('GSEA-'));
   const topics={
     '差异表达与样本特征':['volcano','pca','heat'],
-    '差异表达的功能背景':['DEG-bp','DEG-kegg','GSEA-hallmark','GSVA-phenotype'],
+    '差异表达的功能背景':['DEG-bp','DEG-kegg','GSVA-phenotype'],
     '微环境差异':['immune-differences','immune-heat','immune-MCP','immune-ssGSEA','immune-xCell'],
     '从共表达模块到候选基因':['WGCNA-networkTrait','STRING-PPI','Hub-expression'],
     '表达差异与基因名单的稳定性':['bootstrap','bootstrap-full'],
@@ -507,6 +515,10 @@ function linkChineseFigures(section,c){
     '预设表型评分':['Focused-phenotype']
   };
   return section.map((item,i)=>{
+    if(typeof item==='string'&&item.startsWith('GSEA ')&&profiles.length){
+      const ids=profiles.map(key=>String(locations.get(key)));
+      return item.replace(/。$/,'（图 '+figureRange(ids,'、')+'）。');
+    }
     const keys=topics[section[i-1]?.heading];
     if(!keys||typeof item!=='string')return item;
     const ids=new Set(keys.map(key=>locations.get(key)).filter(Boolean));
@@ -515,6 +527,8 @@ function linkChineseFigures(section,c){
 }
 
 function articleNotation(value,zh){
+  if(!zh)value=value.replace(/Figure S?\d+(?:(?: and |, )Figure S?\d+)+/g,
+    labels=>'Figures '+figureRange(labels.match(/S?\d+/g),', '));
   for(const [label,names] of Object.entries(manuscriptCellNames)){
     value=value.replaceAll(label,names[zh?0:1]);
   }

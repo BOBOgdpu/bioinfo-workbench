@@ -1187,7 +1187,9 @@ async function buildManuscript({download=true,pageExport,plan}={}){
     heading(methods,title);
     methods.push(report.method+' '+cite(report.reference||key)+(report.hubRanking?' '+cite('hub'):''));
     heading(result,title);
-    const label=figure($(key+'AdvancedPlot'),advancedNames[key][1]+'. '+report.caption,(['gsva','immune'].includes(key)||report.hubPlot)?key:undefined);
+    const label=key==='gsea'
+      ? report.plots.map(plot=>figure($(plot.id),plot.caption)).join(', ')
+      : figure($(key+'AdvancedPlot'),advancedNames[key][1]+'. '+report.caption,(['gsva','immune'].includes(key)||report.hubPlot)?key:undefined);
     if(report.hubPlot)figure(report.hubPlot,'Top-list membership across the six network rankings. A count of six identifies the strict intersection.',key,'hubRanking');
     if(key==='deletion'&&report.extra)figure($('deletionEnrichmentPlot'),'Overrepresentation among the top 20 genes by lost network weight.');
     if(key==='gsva'){

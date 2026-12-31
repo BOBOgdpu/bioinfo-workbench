@@ -157,6 +157,7 @@ async function runResearchProtocol(id,profile,files){
         figure.width=canvas.width;
         figure.height=canvas.height;
         figure.dataset.figureKey='protocol-'+name;
+        if(canvas.dataset.gseaTitle)figure.dataset.gseaTitle=canvas.dataset.gseaTitle;
         figure.getContext('2d').drawImage(rawPlots.get(canvas)||canvas,0,0);
         copyScene(figure,canvas);
         paintPalette(figure,figure.dataset.figureKey);

@@ -84,7 +84,7 @@ function availableFigures(){
     const view=moduleView(canvas);
     const alias=view==='network'?'WGCNA-'+(name==='networkPowerPlot'?'power':name):name;
     const label=figureNames[alias]||advancedNames[view];
-    const title=ora?enrichmentLabel(ora):label?lng(...label):name;
+    const title=canvas.dataset.gseaTitle||(ora?enrichmentLabel(ora):label?lng(...label):name);
     entries.push({name,canvas,source,ora,title,view});
   }
   if(state.result){
@@ -246,7 +246,7 @@ function showFigure(item,scroll){
   }
   $('figureName').textContent=title;
   $('rpFigureImage').setAttribute('aria-label',title);
-  $('rpFigureImage').dataset.exportName=item.name.replace(/[^A-Za-z0-9._-]/g,'-');
+  $('rpFigureImage').dataset.exportName=canvas.dataset.exportName||item.name.replace(/[^A-Za-z0-9._-]/g,'-');
   copyFigure($('rpFigureImage'),canvas);
   clearDownload(galleryDownload);
   const panel=createPlotTools(canvas,canvas.id||canvas.dataset.figureKey);
@@ -315,17 +315,18 @@ function showPlanShortcuts(view){
     genetics:['MR-forest'],immune:['immune-differences','immune-heat','immune-boxes','estimate','immune-correlations']
   };
   planShortcuts.replaceChildren();
-  const items=state.planExport?.previews.filter(row=>shortcuts[view]?.includes(row.name))||[];
+  const items=state.planExport?.previews.filter(row=>
+    shortcuts[view]?.includes(row.name)||(view==='gsea'&&row.name.startsWith('GSEA-'))) || [];
   planShortcuts.hidden=!items.length;
   if(!items.length)return;
   const title=document.createElement('span');
   title.textContent=lng('方案已出图','Plan results');
   planShortcuts.append(title);
-  for(const {name} of items){
+  for(const {name,canvas} of items){
     const button=document.createElement('button');
     button.type='button';
     button.className='secondary';
-    button.textContent=figureNames[name]?lng(...figureNames[name]):name;
+    button.textContent=canvas.dataset.gseaTitle||(figureNames[name]?lng(...figureNames[name]):name);
     button.onclick=()=>{
       selectedFigure=name;
       selectView('gallery');

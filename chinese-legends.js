@@ -3,6 +3,15 @@
 // The caller assigns figure numbers and panel letters after pagination. Use the
 // exported tests and plotting parameters, including the actual resampling scope.
 function chineseLegend(key,caption,{rows=()=>[],settings={},ref,test,r={}}){
+  if(gseaPlotIds.includes(key)){
+    return state.advancedReports.gsea?.plots.find(plot=>plot.id===key)?.captionZh;
+  }
+  const profileKey=/^GSEA-(hallmark|kegg|reactome)-([123])$/.exec(key);
+  if(profileKey){
+    const [,lib,rank]=profileKey;
+    const pathway=rows('GSEA-'+lib)[Number(rank)-1]?.pathway;
+    if(pathway)return gseaCaption(lib,pathway,false,true);
+  }
   const {cuts={},profile={},cohort=r.cohort||{}}=settings;
   const contrast=`${test}减去${ref}`;
   const boxKey='星号按 BH 校正后的 P 值标注（* P < 0.05，** P < 0.01，*** P < 0.001）。';

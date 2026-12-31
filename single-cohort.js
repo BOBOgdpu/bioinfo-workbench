@@ -495,7 +495,7 @@ async function cohortGsea(r,genes,library,outputs){
   const rows=report.rows.slice(1),hits=rows.filter(x=>x[5]<cutoff);
   outputs.tsv('GSEA-'+library,report.rows);
   if(library==='hallmark')outputs.tsv('GSEA-ranking',report.extra);
-  await outputs.figure($('gseaAdvancedPlot'),'GSEA-'+library,report.caption+' '+libraries[library][0]+'; BH adjustment within this library.');
+  for(const plot of report.plots)await outputs.figure($(plot.id),plot.key,plot.caption);
   // Describe the shared method once, listing only libraries that actually ran.
   if(!outputs.gseaMethod){
     outputs.gseaMethod={libraries:[],references:['gsea','bh'],

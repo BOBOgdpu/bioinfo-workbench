@@ -48,8 +48,8 @@ for(const [kind,[zh,en]] of Object.entries(advancedNames)){
   <p id="${kind}AdvancedHint"></p><form class="settings">${fields}<button data-zh="运行分析" data-en="Run analysis"></button></form>
   <p id="${kind}AdvancedStatus" role="status"></p><div id="${kind}AdvancedResult" hidden>
   ${kind==='ppi'?'<label><span data-zh="图表样式" data-en="Plot style"></span><select id="ppiLayout"><option value="circle">环形网络 / Circular</option><option value="force">力导向网络 / Force-directed</option><option value="degree">枢纽度数条形图 / Hub degree</option></select></label>':''}
-  <div class="plot"><canvas id="${kind}AdvancedPlot" width="1440" height="1440"></canvas></div>
-  <div class="actions" data-plot="${kind}AdvancedPlot"></div>
+  ${kind==='gsea'?gseaPlotSlots():`<div class="plot"><canvas id="${kind}AdvancedPlot" width="1440" height="1440"></canvas></div>
+  <div class="actions" data-plot="${kind}AdvancedPlot"></div>`}
   ${['gsva','immune'].includes(kind)?['Heatmap','Boxplots'].map((suffix,index)=>`<div class="plot"><canvas id="${kind}${suffix}" width="1440" height="1440" aria-label="${index?'Group score distributions':'Sample score heatmap'}"></canvas></div><div class="actions" data-plot="${kind}${suffix}"></div>`).join(''):''}
   ${kind==='immune'?'<div id="lm22Panel" hidden><div class="plot"><canvas id="lm22All" width="1440" height="1440" aria-label="All 22 LM22 cell types and BH-adjusted P values"></canvas></div><div class="actions" data-plot="lm22All"></div></div>':''}
   ${kind==='deletion'?'<p id="deletionEnrichmentStatus" role="status"></p><div id="deletionEnrichment" hidden><div class="plot"><canvas id="deletionEnrichmentPlot" width="1440" height="1440"></canvas></div><div class="actions" data-plot="deletionEnrichmentPlot"></div></div>':''}
@@ -125,13 +125,16 @@ function advancedGmt(text){
     return [name,new Set(genes.filter(Boolean))];
   });
 }
-function enrichmentWalk(indices,weights){
+function enrichmentWalk(indices,weights,profile){
   const n=weights.length, denom=indices.reduce((sum,i)=>sum+weights[i],0), miss=1/(n-indices.length);
   let score=0,previous=-1,high=0,low=0,peak=0,trough=0;
   for(const [offset,i] of indices.entries()){
     score-=(i-previous-1)*miss;
+    // Between two hits the running score declines linearly.
+    if(i>previous+1)profile?.push([i,score]);
     if(score<low){low=score;trough=offset;}
     score+=denom?weights[i]/denom:1/indices.length;
+    profile?.push([i+1,score]);
     if(score>high){high=score;peak=offset;}
     previous=i;
   }
@@ -163,15 +166,14 @@ async function runPreranked(r,genes,criteria=null){
   reports.sort((a,b)=>a.q-b.q||Math.abs(b.nes)-Math.abs(a.nes));
   const top=reports[0];
   const passes=criteria?.strict ? t=>t.q<r.alpha : t=>t.q<=r.alpha;
-  const rule='BH FDR '+(criteria?.strict?'<':'≤')+' '+r.alpha;
-  drawTopGsea(reports.slice(0,3),weights,libraries[lib][0],byEffect,passes,rule);
+  const plots=drawGseaProfiles(reports,ranked,weights,lib,byEffect,passes);
   const significant=reports.filter(passes);
   const towardsTest=significant.filter(t=>t.nes>0).length;
   const towardsRef=significant.length-towardsTest;
   const leading=significant.slice(0,2).map(t=>[t.name,fmt(t.nes),fmt(t.q)]);
   const leadingZh=leading.map(([name,nes,q])=>`${name}（NES ${nes}，FDR ${q}）`).join('、');
   const leadingEn=leading.map(([name,nes,q])=>`${name} (NES ${nes}, FDR ${q})`).join(' and ');
-  return {fdr:r.alpha,flow:ranked.length+' ranked genes → '+reports.length+' gene sets',library:lib,method:`Preranked GSEA used ${libraries[lib][0]} and a ${byEffect?'log2 fold change':'signed −log10 nominal P'} ranking. Gene sets with 15–500 mapped genes were assessed using 999 same-size random sets, with sign-specific normalization and BH correction across eligible sets.`,caption:'Running enrichment scores and gene-hit positions for up to three top-ranked sets.',rows:[['pathway','size','ES','NES','p','BH_FDR','leading_edge'],...reports.map(o=>[o.name,o.k,o.es,o.nes??'',o.p,o.q,o.leading.map(i=>ranked[i].gene).join(';')])],
+  return {fdr:r.alpha,flow:ranked.length+' ranked genes → '+reports.length+' gene sets',library:lib,method:`Preranked GSEA used ${libraries[lib][0]} and a ${byEffect?'log2 fold change':'signed −log10 nominal P'} ranking. Gene sets with 15–500 mapped genes were assessed using 999 same-size random sets, with sign-specific normalization and BH correction across eligible sets.`,plots,rows:[['pathway','size','ES','NES','p','BH_FDR','leading_edge'],...reports.map(o=>[o.name,o.k,o.es,o.nes??'',o.p,o.q,o.leading.map(i=>ranked[i].gene).join(';')])],
     extra:[['gene',byEffect?'log2fc':'signed_neg_log10_p'],...ranked.map(row=>[row.gene,row.rank])],
     summary:[`检验了 ${reports.length} 个基因集，${significant.length} 个通过 FDR ${criteria?.strict?'<':'≤'} ${r.alpha}。 `+
       (leading.length?`其中 ${towardsTest} 个偏向 ${r.test}、${towardsRef} 个偏向 ${r.ref}，排名靠前的包括 ${leadingZh}。`:`排名第一的 ${top.name} 未达到阈值（FDR ${fmt(top.q)}）。`),
@@ -179,43 +181,7 @@ async function runPreranked(r,genes,criteria=null){
       (leading.length?`Enrichment favored ${r.test} for ${towardsTest} sets and ${r.ref} for ${towardsRef}. The leading sets included ${leadingEn}.`:`The top set, ${top.name}, had FDR ${fmt(top.q)}.`)],
     next:['导出核心富集基因，核对候选基因表达，或与 WGCNA 模块取交集。','Export leading-edge genes and inspect expression or intersect with WGCNA modules.']};
 }
-function drawTopGsea(pathways,weights,library,byEffect,passes,rule){
-  const ctx=frame('gseaAdvancedPlot','Preranked GSEA · '+library,
-    `Top ${pathways.length} pathways · BH FDR ascending, then absolute NES descending`);
-  const left=165,right=1300,gap=366;
-  const x=i=>left+(right-left)*i/Math.max(1,weights.length-1);
-  const palette=['#176c83','#78519a','#b35345'];
-  for(const [index,pathway] of pathways.entries()){
-    const color=palette[index], top=190+index*gap;
-    const hits=new Set(pathway.hits), miss=1/(weights.length-pathway.k);
-    const denominator=pathway.hits.reduce((sum,i)=>sum+weights[i],0);
-    let running=0;
-    const points=weights.map((w,i)=>running+=hits.has(i)?(denominator?w/denominator:1/pathway.k):-miss);
-    const y=value=>top+152-value*99;
-    ctx.fillStyle='#182a47';ctx.textAlign='center';ctx.font='bold 29px Arial';
-    ctx.fillText(`${index+1}. ${pathway.name}`,(left+right)/2,top-13,right-left);
-    const pass=passes(pathway);
-    ctx.font='23px Arial';
-    ctx.fillText('NES '+fmt(pathway.nes)+'   ·   P '+fmt(pathway.p)+'   ·   BH FDR '+fmt(pathway.q)+(pass?'   ✓ ': '   × ')+rule,(left+right)/2,top+18,right-left);
-    ctx.fillStyle='#f6f9fc';ctx.fillRect(left,top+43,right-left,215);
-    ctx.strokeStyle='#c2cfde';ctx.lineWidth=2;ctx.beginPath();
-    ctx.moveTo(left,y(0));ctx.lineTo(right,y(0));ctx.stroke();
-    ctx.fillStyle='#576980';ctx.textAlign='right';ctx.font='21px Arial';
-    for(const tick of [-1,0,1])ctx.fillText(String(tick),left-13,y(tick)+7);
-    ctx.strokeStyle=color;ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(left,y(0));
-    points.forEach((v,i)=>ctx.lineTo(x(i),y(v)));ctx.stroke();
-    ctx.fillStyle=color;
-    for(const i of pathway.hits)ctx.fillRect(x(i),top+269,2,23);
-  }
-  ctx.fillStyle='#182a47';ctx.textAlign='center';ctx.font='27px Arial';
-  ctx.fillText(byEffect?'Genes ranked by log₂FC  →':'Genes ranked by signed −log₁₀(P)  →',720,1330);
-  ctx.save();
-  ctx.translate(62,342+(pathways.length-1)*gap/2);
-  ctx.rotate(-Math.PI/2);
-  ctx.fillText('Running enrichment score',0,0);
-  ctx.restore();
-  ctx.textAlign='left';
-}
+
 function rankedCandidates(genes,limit){
   return genes.filter(row=>row.call).sort((a,b)=>a.q-b.q||a.p-b.p).slice(0,limit);
 }
