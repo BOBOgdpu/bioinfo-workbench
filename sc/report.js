@@ -320,10 +320,15 @@ function browserNarrative(zh){
     ?t('以 '+c.neighbors+' 个近邻构建对称加权图，对归一化邻接矩阵作谱分解，在归一化特征向量空间进行 k 均值聚类（k = '+c.requested_clusters+'）。',
       'We symmetrized a weighted graph with '+c.neighbors+' neighbors per cell and applied k-means (k = '+c.requested_clusters+') to row-normalized eigenvectors of its normalized adjacency matrix.')
     :t('对近邻图进行谱嵌入与聚类。','We used spectral embedding and clustering of a nearest-neighbor graph.');
+  const u=c.umap;
+  const embedding=study.embedding==='umap'&&u
+    ?t('在主成分空间复用欧氏近邻，为所有质控后细胞联合计算二维 UMAP（'+u.method+' '+u.version+'，n_neighbors = '+u.n_neighbors+'，min_dist = '+u.min_dist+'，spread = '+u.spread+'，迭代 '+u.epochs+' 轮，种子 '+u.seed+'）。',
+       'We fitted a two-dimensional UMAP to all retained cells using the same Euclidean neighborhoods in principal component space ('+u.method+' '+u.version+', n_neighbors = '+u.n_neighbors+', min_dist = '+u.min_dist+', spread = '+u.spread+', '+u.epochs+' epochs, seed '+u.seed+').')
+    :'';
   const methods=[
     t('在 '+expressionUnit()+' 标度上选取方差最大的 '+fmt(c.hvg)+' 个特征，随机化主成分分析保留 '+c.pcs+' 个主成分。',
       'Randomized principal component analysis retained '+c.pcs+' components from the '+fmt(c.hvg)+' most variable features on the '+expressionUnit()+' scale.'),
-    graph,
+    graph,embedding,
     t('标记基因须在簇内至少 25% 的细胞中检出，且检出率高于簇外、表达均值差大于 0.25。以两项差值的乘积排序。',
       'We ranked markers by the product of detection and mean expression differences, requiring at least 25% detection within the cluster, greater detection than outside it and a mean difference above 0.25.'),
     t('优先使用原作者逐细胞标签，其次匹配可获得的作者标记集，再参考同物种同组织的 CellMarker_2024。带问号的类型为推断候选，证据不足时保留簇编号。',
@@ -601,6 +606,8 @@ function article(isZh){
 function manuscriptGroups(){
   const groups=[];
   const remaining=new Set(study.figures);
+  // Keep the alternate spectral view in the archive and use UMAP in the plate.
+  if(remaining.has('umap'))remaining.delete('spectral');
   function add(zh,en,keys){
     const panels=keys.filter(k=>remaining.delete(k));
     if(panels.length)groups.push({zh,en,panels});
@@ -645,6 +652,8 @@ function panelLegend(key,zh,options){
       'Sample-weighted mean percentages with equal weight per sample, up to 16 populations ranked by their maximum group mean. Overall P values were BH-adjusted across all evaluable fractions. Dashes indicate unavailable tests'),
     qc:t('各样本的质控留存与剔除比例','Retained and excluded cell fractions by sample'),
     pca:t('按细胞群着色的前两个主成分','First two principal components colored by population'),
+    umap:t('质控后全部细胞的联合 UMAP，按细胞群着色','Joint UMAP of all retained cells colored by cell population'),
+    spectral:t('质控后细胞的谱嵌入，按细胞群着色','Spectral embedding of retained cells colored by cell population'),
     marker_expression:t('点面积为检出率，颜色按各基因峰值缩放','Marker detection by area and gene-wise relative mean expression by color'),
     author_panel:t('每组原文标记选取检出率跨簇极差最大的至多两个基因，全图最多 30 个。点面积为检出率，颜色按各基因峰值缩放','Up to two published markers per lineage ranked by range of detection across clusters, up to 30 genes in total. Area denotes detection and color denotes expression relative to the peak for each gene'),
     composition:t('样本内相对组成','Relative composition within samples'),
@@ -660,7 +669,8 @@ function panelLegend(key,zh,options){
       (browserStudy()?t('平均表达差','the mean expression difference'):t('log₂ 倍数变化','log₂ fold change'))+
       ' ('+study.core.comparison+' vs '+study.core.reference+')'+
       t('，水平虚线为 BH 校正 P = 0.05，灰色点未达阈值','. The dashed horizontal line marks BH-adjusted P = 0.05. Gray points fall short of significance'),
-    feature:t('单基因表达分布','Single-gene expression map')+' · '+options.gene,
+    feature:(study.embedding==='umap'?t('同一 UMAP 上的基因表达','Gene expression on the same UMAP'):
+      t('单基因表达分布','Single-gene expression map'))+' · '+options.gene,
     branch_counts:t('各模块内 BEAM 校正 P < 0.05 的不同基因数','Distinct BEAM hits per module at BH-adjusted P < 0.05'),
     beam:t('分支依赖表达，极小 BH 校正 P 的负对数最多显示至 300','Branch-dependent expression with −log₁₀ BH-adjusted P capped at 300'),
     module_traits:t('模块与性状关联，星号为 BH 校正 P < 0.05','Module associations with traits. Stars denote BH-adjusted P < 0.05'),
@@ -775,6 +785,10 @@ async function downloadStudy(kind){
     check();
     let file;
     if(kind==='zip'){
+      if(token.figures.includes('umap')&&token.figures.includes('spectral')){
+        const spectral=await panelImage('spectral',options);
+        output.file('spectral.png',spectral.toDataURL('image/png').split(',')[1],{base64:true});
+      }
       for(const [name,item] of Object.entries(token.zip.files)){
         if(!/^[\w-]+\.(tsv|pdf|json|graphml)$/.test(name))continue;
         if(browserStudy()&&name.endsWith('.tsv'))continue;

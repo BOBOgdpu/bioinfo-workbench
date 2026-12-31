@@ -3,6 +3,28 @@ const runtime = 'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/';
 const progress = text => postMessage({progress: text});
 let resume;
 
+// PAIR-code/umap-js 1.4.0, Copyright Google LLC (vendor/umap-js-LICENSE.txt).
+// Reuse the exact PCA neighbors computed by SciPy, without another search.
+function fitUmap(pc,indices,distances,params){
+  const {seed,n_neighbors,min_dist,spread,epochs}=params.toJs({dict_converter:Object.fromEntries});
+  let state=seed;
+  function random(){
+    state^=state<<13;
+    state^=state>>>17;
+    state^=state<<5;
+    return (state>>>0)/4294967296;
+  }
+  const model=new UMAP.UMAP({nComponents:2,nNeighbors:n_neighbors,minDist:min_dist,
+    spread,nEpochs:epochs,random});
+  model.setPrecomputedKNN(indices.toJs(),distances.toJs());
+  model.initializeFit(pc.toJs());
+  for(let i=1;i<=epochs;i++){
+    model.step();
+    if(i%50===0)progress('优化 UMAP 布局 · '+i+' / '+epochs);
+  }
+  return new Float64Array(model.getEmbedding().flat());
+}
+
 async function response(url) {
   let reason;
   for (let attempt=0;attempt<2;attempt++) {
@@ -22,7 +44,7 @@ async function response(url) {
 
 async function start(accession) {
   progress('加载 Python、NumPy 和 SciPy，首次打开需要下载计算组件');
-  importScripts(runtime+'pyodide.js');
+  importScripts(runtime+'pyodide.js','vendor/umap-js-1.4.0.min.js');
   const [py, geo, stats, profiles, rds] = await Promise.all([
     loadPyodide({indexURL:runtime}),
     response('geo.py'+location.search).then(r=>r.text()),
@@ -34,6 +56,7 @@ async function start(accession) {
   py.globals.set('accession',accession);
   py.globals.set('profile',JSON.stringify(profiles[accession]||{}));
   py.globals.set('progress',progress);
+  py.globals.set('fit_umap',fitUmap);
   const compressed=typeof DecompressionStream==='function';
   py.globals.set('compress_rows',compressed);
   py.globals.set('send_rows',(table,bytes)=>{
@@ -79,6 +102,10 @@ async function start(accession) {
   const output=await py.runPythonAsync(`
 import zlib
 
+def project_umap(pc,indices,distances,params):
+    buffer = fit_umap(pc,indices,distances,params)
+    return np.frombuffer(buffer.to_py(),dtype=np.float64).reshape(-1,2)
+
 def emit(name,rows):
     for start in range(0,len(rows),2048):
         raw = json.dumps(rows[start:start+2048],allow_nan=False,separators=(',',':'),ensure_ascii=False).encode()
@@ -91,7 +118,7 @@ async def get(url):
     return bytes(data.to_py())
 async def compute():
     source = json.loads(profile)
-    result = await analyze(accession,source,*(await retrieve(accession,source,get,ask,progress)),ask,progress,emit)
+    result = await analyze(accession,source,*(await retrieve(accession,source,get,ask,progress)),ask,progress,emit,project_umap)
     progress("汇总细胞坐标、统计表与注释证据")
     # Keep names for skipped tables and tables already streamed by population.
     tables = result.pop('data')

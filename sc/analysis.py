@@ -142,7 +142,7 @@ def reduce_dimensions(x):
     return (basis @ (u[:,:k]*s[:k])).astype(float),len(idx),totals,detected
 
 
-def graph_clusters(pc,progress=None):
+def graph_clusters(pc,progress=None,on_neighbors=None):
     n = len(pc)
     k = min(15,max(4,n//5))
     # Symmetric adaptive neighbourhood weights. The tiny self-loop handles isolated nodes.
@@ -155,6 +155,16 @@ def graph_clusters(pc,progress=None):
         if progress and n>4096:
             progress(f'构建联合近邻图 · {end:,} / {n:,} 个细胞')
     del tree
+    # Tied distances can put another cell first or omit self from the query.
+    # UMAP expects self at index zero. Keep k distinct non-self neighbors.
+    for i in np.flatnonzero(indices[:,0]!=np.arange(n)):
+        found = np.flatnonzero(indices[i]==i)
+        end = found[0] if len(found) else k
+        indices[i,1:end+1] = indices[i,:end]
+        dist[i,1:end+1] = dist[i,:end]
+        indices[i,0],dist[i,0] = i,0.
+    if on_neighbors is not None:
+        on_neighbors(indices,dist)
     weights = np.exp(-(dist[:,1:]/np.maximum(dist[:,-1:],1e-7))**2)
     a = sparse.csr_matrix((weights.ravel(),(np.arange(n).repeat(k),indices[:,1:].ravel())),shape=(n,n))
     a = a.maximum(a.T)+sparse.eye(n)*1e-7
@@ -552,7 +562,7 @@ def summarize(x,genes,obs,groups,display,progress,emit=None):
     return tables,sizes
 
 
-async def analyze(accession,source,x,genes,obs,ask,progress,emit=None):
+async def analyze(accession,source,x,genes,obs,ask,progress,emit=None,project_umap=None):
     source['cells'] = len(obs)
     source['pubmed_ids'] = re.findall(r'PMID\s*(\d+)',source.get('reference',''))
     progress(f'质控与表达变换 · {len(obs):,} 个细胞')
@@ -563,8 +573,20 @@ async def analyze(accession,source,x,genes,obs,ask,progress,emit=None):
         raise ValueError('缺少选定组别的可用细胞：'+'、'.join(sorted(missing)))
     progress(f'随机化 PCA · 全部 {len(obs):,} 个合格细胞')
     pc,hvg,totals,detected = reduce_dimensions(x)
-    progress('构建近邻图并进行谱聚类')
-    coords,labels,neighbors,requested_clusters = graph_clusters(pc,progress)
+    umap = {}
+    def embed(indices,dist):
+        progress(f'计算 UMAP · 全部 {len(obs):,} 个质控后细胞')
+        umap.update(method='umap-js',version='1.4.0',metric='euclidean',seed=SEED,
+                    n_neighbors=indices.shape[1],min_dist=0.1,spread=1.0,
+                    epochs=500 if len(obs)<=10000 else 200)
+        points = project_umap(pc,indices,dist,umap)
+        if points.shape!=(len(obs),2) or not np.isfinite(points).all() or np.any(np.ptp(points,axis=0)==0):
+            raise ValueError('UMAP 坐标不完整或退化，无法绘制。')
+        for row,(u,v) in zip(obs,points):
+            row.update(UMAP1=float(u),UMAP2=float(v))
+
+    progress('在主成分空间构建联合近邻图')
+    coords,labels,neighbors,requested_clusters = graph_clusters(pc,progress,embed if project_umap else None)
     pca = []
     for i,r in enumerate(obs):
         r.update(cluster=str(labels[i]),DC1=float(coords[i,0]),DC2=float(coords[i,1]))
@@ -582,6 +604,8 @@ async def analyze(accession,source,x,genes,obs,ask,progress,emit=None):
                 neighbors=neighbors,requested_clusters=requested_clusters,
                 min_genes_exclusive=200,min_counts=0,max_counts=None,max_mito_exclusive=15,
                 mito_available=has_mt,scale=scale,min_cells=MIN_CELLS,hvg=hvg,pcs=pc.shape[1],seed=SEED)
+    if umap:
+        core['umap'] = umap
     source['author_cells'] = sum(bool(r['author']) for r in obs)
     config = dict(name=accession,plan=1,engine='browser',species=source['species'],tissue=source['tissue'])
     data = dict(qc=qc,cells=obs,pca=pca,markers=markers,marker_expression=bubble,annotation=annotations,

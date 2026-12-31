@@ -83,11 +83,11 @@ function activateContrast(cohort,key){
 
 el('contrastSelect').onchange=event=>{
   if(!study?.multi)return;
-  const chart=active;
+  const chart=active,color=el('colorBy').value;
   activateContrast(study,event.target.value);
   setPlan(plan);
   if(chart==='group_means'||!study.figures.includes(chart))showPlot('composition_tests');
-  else showPlot(chart);
+  else showPlot(chart,color);
 };
 
 function overallSummary(zh){

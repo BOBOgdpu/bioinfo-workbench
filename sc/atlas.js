@@ -23,7 +23,7 @@ const figureNames={qc:'质控留存',pca:'主成分分析',
   module_GO:'模块 GO',module_KEGG:'模块 KEGG',cellchat:'细胞通讯',regulon_network:'调控网络',regulon_heatmap:'调控子活性',
   regulon_umap:'调控子 UMAP',gene_switches:'状态开关',infercnv:'染色体表达趋势'
 };
-const plotNames={qc:'Cell retention after quality control',pca:'Principal component analysis',feature:'Marker expression',umap:'Single-cell map',composition:'Cell-type composition by sample',de:'Pseudobulk differential expression',
+const plotNames={qc:'Cell retention after quality control',pca:'Principal component analysis',feature:'Marker expression',umap:'UMAP',composition:'Cell-type composition by sample',de:'Pseudobulk differential expression',
   marker_expression:'Cluster marker expression',trajectory:'Monocle 2 · DDRTree'};
 // Keep display transformations separate from source tables and their adjusted P values.
 const contrasts={
@@ -115,7 +115,7 @@ function planSteps(id){
   if(browserStudy())return [
     ...(study.multi?[['全部组别','联合聚类，按统计单位比较细胞比例和群内表达。按重复取样情况采用单因素或完整区组方差分析，再分别比较每个研究组与对照组。']]:[]),
     ['细胞质控与变换','按输入标度进行过滤与变换，记录各样本的细胞留存。'],
-    ['降维、聚类与注释','随机化 PCA、近邻图和谱嵌入。优先保留作者注释，参考论文标记或 CellMarker 候选。'],
+    ['降维、聚类与注释','随机化 PCA、近邻图、'+(study.embedding==='umap'?'UMAP 可视化和':'')+'谱聚类。优先保留作者注释，参考论文标记或 CellMarker 候选。'],
     ['两组细胞组成','按样本汇总细胞比例。比较两组均值并在各类细胞间校正多重检验。'],
     ['各细胞群内表达差异','对样本均值进行 Welch 或完整配对 t 检验。各细胞群内分别进行 BH 校正。'],
     [browserPlans[id],['','按样本计算 Shannon 多样性与检出类型数，双侧置换比较两组。','计算样本间标记基因的 Pearson 相关。每组至少 4 个合格单位时，比较同一细胞群内的相关变化。','逐一剔除供者或样本，检查细胞比例和每群前 10 个可检验基因的表达差异方向。'][id]]
@@ -270,12 +270,18 @@ async function loadStudy(file,accession='GSE96583'){
     if(browser&&next.core.groups?.length>2)prepareGroups(next);
     const d=next.data,c=next.core;
     const levels=new Set(next.multi?c.groups:[c.reference,c.comparison]);
-    const coords=browser?hasCoordinates(d.cells,'DC1','DC2'):hasCoordinates(d.cells,'UMAP1','UMAP2');
+    const hasUmap=hasCoordinates(d.cells,'UMAP1','UMAP2');
+    // Earlier browser archives only contain spectral coordinates.
+    const legacy=file&&browser&&!c.umap&&!d.cells?.some(r=>'UMAP1' in r||'UMAP2' in r);
+    if(!hasUmap&&!(legacy&&hasCoordinates(d.cells,'DC1','DC2'))){
+      throw Error('UMAP 坐标不完整，请重新载入该队列计算。');
+    }
+    next.embedding=hasUmap?'umap':'spectral';
     if(browser){
       d.de_audit??=[];
       d.composition_tests??=[];
     }
-    if(!coords||!d.de_audit||!d.composition_tests||!d.composition?.length||!d.qc||!c.reference||!c.comparison||
+    if(!d.de_audit||!d.composition_tests||!d.composition?.length||!d.qc||!c.reference||!c.comparison||
        d.cells.length!==+c.cells||!d.cells.every(r=>r.cell_type&&r.cluster!=null&&r.cluster!==''&&levels.has(r.group)))throw Error('请检查细胞表、分组、降维坐标与结果包是否完整。');
     if(file&&![1,2,3].includes(+next.config.plan))throw Error('未找到有效的单细胞方案编号。');
     study=next;
@@ -401,11 +407,12 @@ function setPlan(id){
   images.sort((a,b)=>(order.indexOf(a)+1||Infinity)-(order.indexOf(b)+1||Infinity));
   const coordinates=d.pca;
   const hasPCA=coordinates?.length===d.cells.length&&coordinates.every((r,i)=>r.cell===d.cells[i].cell&&valid(r.PC1)&&valid(r.PC2));
-  const embedding=browserStudy()?'spectral':'umap';
+  const embedding=study.embedding;
   study.figures=[
     ...(study.multi?['group_means']:[]),
     ...(d.qc?.length&&d.qc.every(r=>valid(r.input)&&valid(r.retained))?['qc']:[]),
     ...(hasPCA?['pca']:[]),embedding,
+    ...(browserStudy()&&embedding==='umap'&&hasCoordinates(d.cells,'DC1','DC2')?['spectral']:[]),
     ...(d.author_panel?.length?['author_panel']:[]),
     ...(d.lineage_panel?.length||d.marker_expression?.length?['marker_expression']:[]),
     ...(Object.keys(study.markerMap).length?['feature']:[]),'composition',
@@ -415,10 +422,9 @@ function setPlan(id){
     ...images.filter(k=>!(k in plotNames)),...Object.keys(enrichmentNames).filter(k=>k in plotNames)
   ];
   if(study.online)study.figures=['pca','marker_expression','composition',...(d[liveKeys[id]].length?[liveKeys[id]]:[])];
-  const starting=study.online?'pca':browserStudy()?['','diversity',study.panels.network_shift?'network_shift':'browser_correlation',
-    study.panels.expression_stability?'expression_stability':'browser_stability'][plan]:
+  const starting=study.online?'pca':browserStudy()?embedding:
     plan===2?'module_preservation':plan===3&&study.panels.candidate_evidence?'candidate_evidence':plan===3?'module_traits':'umap';
-  const first=study.multi?'group_means':study.figures.includes(starting)?starting:plan===2&&images.includes('cellchat')?'cellchat':embedding;
+  const first=study.figures.includes(starting)?starting:plan===2&&images.includes('cellchat')?'cellchat':embedding;
   el('tabs').replaceChildren(...study.figures.map(key=>{
     const button=document.createElement('button');
     button.dataset.key=key;button.textContent=browserStudy()&&key==='de'?'样本均值差异':figureNames[key]||key;
@@ -443,7 +449,7 @@ function describe(){
   const zh=browserStudy()?browserNarrative(true).results:findings().zh;
   el('analysisTitle').textContent=browserStudy()?browserPlans[plan]:plans[plan];
   el('story').replaceChildren(...zh.map(s=>{const p=document.createElement('p');p.textContent=s;return p}));
-  const steps=[['细胞质控','qc'],['降维和聚类','cells'],['簇标记','markers'],['CellMarker 评分','marker_evidence'],['细胞组成','composition_tests']];
+  const steps=[['细胞质控','qc'],[study.embedding==='umap'?'UMAP 与聚类':'谱嵌入与聚类','cells'],['簇标记','markers'],['CellMarker 评分','marker_evidence'],['细胞组成','composition_tests']];
   if(study.multi)steps.push(['多组比例总体检验','omnibus_composition'],['多组表达总体检验','omnibus_de']);
   if(d.author_markers?.length)steps.splice(3,0,['原文标记复核','author_panel']);
   if(plan===1)steps.push(['细胞多样性','diversity'],['多样性检验','diversity_tests']);
@@ -501,7 +507,9 @@ function describe(){
 }
 function draw(canvas,key,color,group){
   const c=study.core;
-  const heading=browserStudy()&&key==='de'?'Sample-level expression differences':plotNames[key];
+  const view={cell_type:'Cell type',group:'Group',cluster:'Cluster',donor:sampleUnitsOnly()?'Sample':'Donor'};
+  const heading=key==='umap'?'UMAP · '+view[color]:
+    browserStudy()&&key==='de'?'Sample-level expression differences':plotNames[key];
   const title=heading+(key==='de'?' · '+group:key==='trajectory'?' · '+study.config.focus:'');
   if(key==='author_panel'){
     makePlot(canvas,'marker_expression',title,{rows:getRows('author_panel')});
@@ -519,12 +527,12 @@ function draw(canvas,key,color,group){
     const [indices,levels]=study.markerMap[gene];
     const expression=new Float32Array(study.data.cells.length);
     indices.forEach((v,i)=>expression[v]=levels[i]);
-    makePlot(canvas,browserStudy()?'spectral':'umap',title+' · '+gene,{color:'cell_type',expression,rows:study.data.cells});
+    makePlot(canvas,study.embedding,(study.embedding==='umap'?'UMAP':'Spectral embedding')+' · '+gene,{color:'cell_type',expression,rows:study.data.cells});
     return;
   }
   const points=key==='pca'&&getRows('pca').length?getRows('pca').map((r,i)=>({...getRows('cells')[i],...r})):null;
   const rows=study.panels?.[key]||points||getRows(['umap','spectral','pca'].includes(key)?'cells':key);
-  const all=study.multi&&['qc','composition','pca','spectral','group_means'].includes(key);
+  const all=study.multi&&['qc','composition','pca','umap','spectral','group_means'].includes(key);
   makePlot(canvas,key,title,{color,group,rows,labels:all?c.groups:[c.reference,c.comparison]});
 }
 function interpretPlot(){
@@ -565,7 +573,7 @@ function interpretPlot(){
   }
 }
 let imageUrl, imageRequest=0;
-async function showPlot(key){
+async function showPlot(key,selectedColor){
   const token=++imageRequest;
   active=key;
   const d=study.data,c=study.core;
@@ -576,7 +584,7 @@ async function showPlot(key){
     ['umap','spectral','pca'].includes(key)?[['cell_type','按细胞类型'],['group','按组别'],['cluster','按簇'],
       ...(key!=='pca'&&d.cells.every(r=>r.donor)?[['donor',sampleUnitsOnly()?'按样本':'按供者']]:[])]:
     key==='trajectory'?[['group','按组别'],['State','按状态']]:[];
-  selectList(select,colorsBy);
+  selectList(select,colorsBy,selectedColor);
   select.hidden=!colorsBy.length;pop.hidden=key!=='de';
   const img=el('image'), canvas=el('chart');
   canvas.hidden=!(key in plotNames);
@@ -611,11 +619,15 @@ async function showPlot(key){
   if(browserStudy())Object.assign(descriptions,{
     qc:inputSummary(true)+'柱形显示进入质控后的留存比例，按检出基因数'+(c.scale==='counts'&&c.mito_available?'和线粒体比例':'')+'过滤，排除作者标记的双细胞。',
     composition:'每根柱代表一个统计单位与条件的组合。差值为 '+c.comparison+' 减 '+c.reference+'，在细胞类型间进行 BH 校正。',
-    spectral:'高变基因经 PCA 和近邻构图后作谱嵌入。两轴用于展示局部邻域，方向不代表发育时间。',
+    umap:fmt(c.cells)+' 个质控后细胞 · '+c.pcs+' 个主成分'+
+      (c.umap?' · '+c.umap.method+' '+c.umap.version+' · n_neighbors = '+c.umap.n_neighbors+' · min_dist = '+c.umap.min_dist:'')+
+      '。各组共用同一套坐标，簇由近邻图谱聚类得到。',
+    spectral:(study.embedding==='spectral'?'此旧结果包仅含谱嵌入。重新载入 GSE 可计算 UMAP。':'')+
+      '高变基因经 PCA 和近邻构图后作谱嵌入。两轴用于展示局部邻域，方向不代表发育时间。',
     pca:'高变基因随机化 PCA 的前两个主成分。每点为一个细胞，可切换组别、细胞群或簇。',
     marker_expression:'按谱聚类结果汇总。点面积表示检出率，颜色按各基因在不同簇间的最高均值缩放。',
     author_panel:'原文每类标记按跨簇检出率极差选出最多两个基因，全图最多 30 个。点面积表示检出率，颜色按各基因峰值缩放。完整对应关系见原文标记表。',
-    feature:'谱嵌入上的单基因表达，色标与原始矩阵的变换方式一致。',
+    feature:(study.embedding==='umap'?'UMAP':'谱嵌入')+' 上的单基因表达，色标为 '+expressionUnit()+'。',
     de:'横坐标为两组样本平均表达之差（'+expressionUnit()+'），水平线表示 BH 校正 P = 0.05。灰色点未达阈值。',
     browser_correlation:'对不同样本的标记基因均值计算 Pearson 相关。按 |r| 展示至多 12 对。'+(+c.paired_donors?'存在配对，仅作描述。':'右侧为 BH 校正 P。'),
     browser_stability:'依次去掉一个供者或样本，计算细胞比例差与完整数据同向的百分比。最多展示 12 类细胞。'
@@ -643,7 +655,7 @@ async function showPlot(key){
   }
   if(study.source?.donor_note && key==='module_traits')el('caption').textContent='元细胞在样本内构建。按 GSM 汇总后检验模块与性状的关联，供者独立性待核实。';
   interpretPlot();
-  const target=contrasts[key]?.[2]||{diversity:d.diversity_tests?.length?'diversity_tests':'diversity',spectral:d.annotation?.length?'annotation':'cells',pca:study.online?'cellmarker_matches':'pca',marker_expression:d.lineage_panel?.length?'lineage_panel':'marker_expression',feature:'marker_expression',umap:'annotation',composition:'composition_tests',trajectory_group:'trajectory',trajectory_time:'trajectory',trajectory_genes:'trajectory'}[key]||key;
+  const target=contrasts[key]?.[2]||{diversity:d.diversity_tests?.length?'diversity_tests':'diversity',spectral:d.annotation?.length?'annotation':'cells',pca:study.online?'cellmarker_matches':'pca',marker_expression:d.lineage_panel?.length?'lineage_panel':'marker_expression',feature:'marker_expression',umap:browserStudy()?'cells':'annotation',composition:'composition_tests',trajectory_group:'trajectory',trajectory_time:'trajectory',trajectory_genes:'trajectory'}[key]||key;
   el('whichTable').value=study.multi&&key==='composition'?'composition':d[target]?.length?target:d.composition_tests?.length?'composition_tests':'cells';
   resetTable();
   if(!canvas.hidden){draw(canvas,key,select.value,pop.value);return}
@@ -700,7 +712,7 @@ el('saveFig').onclick=()=>{
 el('import').onchange=e=>{const file=e.target.files[0];e.target.value='';if(file)loadStudy(file)};
 el('demo').onclick=()=>loadStudy();
 initPlanPreview();
-window.addEventListener('paperchange',()=>{if(study)showPlot(active)});
+window.addEventListener('paperchange',()=>{if(study)showPlot(active,el('colorBy').value)});
 window.addEventListener('DOMContentLoaded',()=>{
   const params=new URLSearchParams(location.search);
   const studyId=params.get('gse')?.toUpperCase();
