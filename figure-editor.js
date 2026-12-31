@@ -54,7 +54,7 @@ function heatColor(value,options){
 
 // Repaint from unmodified pixels so repeated switches never accumulate color changes.
 function paintPalette(canvas,key){
-  const {hue,saturation,contrast}=plotOptions(key);
+  const {hue=0,saturation=100,contrast=100}=plotOptions(key);
   const scene=vectorScenes.get(canvas);
   if(scene)scene.palette=hue||saturation!==100||contrast!==100?'hue-rotate('+hue+'deg) saturate('+saturation+'%) contrast('+contrast+'%)':'';
   const ctx=canvas.getContext('2d');
@@ -99,7 +99,7 @@ function beginPlot(canvas){
   rawPlots.delete(canvas);
   const key=canvas.id||canvas.dataset.figureKey;
   if(key)queueMicrotask(()=>{
-    if(!customPlots.has(key))paintPalette(canvas,key);
+    if(Paper.active||!customPlots.has(key))paintPalette(canvas,key);
     if(canvas.isConnected)refreshFigurePixels(canvas);
   });
 }

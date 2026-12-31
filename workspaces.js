@@ -72,6 +72,8 @@
       $('researchHistory').hidden=personal;
       $('researchMode').setAttribute('aria-pressed',String(!personal));
       $('personalMode').setAttribute('aria-pressed',String(personal));
+      // The embedded workspace has its own figure palette.
+      $('paperStyle').style.display=personal?'none':'flex';
       frame.hidden=!personal;
       if(personal){
         if(!frame.getAttribute('src')){

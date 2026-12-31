@@ -4,7 +4,8 @@ const Paper=(()=>{
     '青柠鸢尾':'789E91 B5CEC0 EAF1E9 9A89B5 D0C1DF DFC996',
     '雾蓝赤陶':'637F9D A4BACD E5EDF2 C88F7A E9C9BA AABCA6',
     '杏露松影':'628F87 A3C6BC E6F0E9 D8AA80 EED5B9 ADABC9',
-    '莓雪浅湾':'8F799E C1AFCF F0E9F3 6BA5A9 B2D5D2 E8B7AD'};
+    '莓雪浅湾':'8F799E C1AFCF F0E9F3 6BA5A9 B2D5D2 E8B7AD',
+    '青瓷麦金':'6F9F9A A5C5BB D4E4D8 CDAA72 E4CDA9 D5A18E'};
   let name='原始配色',palette=[],rgb=[];
   try{const saved=localStorage.getItem('paperStyle');if(Object.hasOwn(choices,saved))name=saved}catch{}
   const host=document.getElementById('paperStyle');
@@ -68,7 +69,7 @@ const Paper=(()=>{
   }
   function series(fallback){
     if(!palette.length)return fallback;
-    const base=[0,3,5,1,4];
+    const base=name==='青瓷麦金'?[0,3,4,5,1,2]:[0,3,5,1,4];
     return [1,.67,.46,.85].flatMap(f=>base.map(i=>'rgb('+rgb[i].map(c=>Math.round(c*f)).join(',')+')'));
   }
   return {image,recolor,scale,series,tint,get active(){return palette.length>0},get name(){return name}};
