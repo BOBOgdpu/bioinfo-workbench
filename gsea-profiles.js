@@ -52,6 +52,29 @@ function gseaTickStep(span,count){
   return unit*[1,2,2.5,5,10].find(multiplier=>multiplier*unit>=target);
 }
 
+function drawGseaTitle(ctx,title,left,width){
+  const words=title.split(/\s+/);
+  for(const size of [54,50,46,42,38,34]){
+    ctx.font='bold '+size+'px Arial, sans-serif';
+    const lines=[];
+    let line='';
+    for(const word of words){
+      const next=line?line+' '+word:word;
+      if(line&&ctx.measureText(next).width>width){
+        lines.push(line);
+        line=word;
+      }else line=next;
+    }
+    lines.push(line);
+    if(size>34&&(lines.length>2||lines.some(s=>ctx.measureText(s).width>width)))continue;
+    if(lines.length>3)lines.splice(2,lines.length-2,lines.slice(2).join(' '));
+    const spacing=size*1.12;
+    const baseline=83+size*.35-spacing*(lines.length-1)/2;
+    lines.forEach((s,i)=>ctx.fillText(s,left,baseline+i*spacing,width));
+    break;
+  }
+}
+
 function drawGseaProfile(canvas,pathway,points,ranked,library,byEffect,significant){
   const ctx=frame(canvas,'','');
   const left=184,right=1740,width=right-left,n=ranked.length;
@@ -68,17 +91,9 @@ function drawGseaProfile(canvas,pathway,points,ranked,library,byEffect,significa
   }
 
   // Reserve space above the curve for statistics, including for negative enrichment.
-  const title=gseaPathwayTitle(pathway.name);
   ctx.fillStyle=ink;
-  ctx.font='bold 54px Arial, sans-serif';
   const titleWidth=870;
-  const words=title.split(' ');
-  let split=words.length;
-  if(ctx.measureText(title).width>titleWidth){
-    while(split>1&&ctx.measureText(words.slice(0,split).join(' ')).width>titleWidth)split--;
-  }
-  ctx.fillText(words.slice(0,split).join(' '),left,split<words.length?73:102,titleWidth);
-  if(split<words.length)ctx.fillText(words.slice(split).join(' '),left,133,titleWidth);
+  drawGseaTitle(ctx,gseaPathwayTitle(pathway.name),left,titleWidth);
   ctx.font='30px Arial, sans-serif';
   ctx.fillStyle=muted;
   const metric=byEffect?'log₂FC':'signed −log₁₀(P)';
