@@ -79,68 +79,338 @@
       ]
     },
     "annotationSource": "Published liver marker panels and GEO patient identifiers. Nuclei from multiple liver lobes were pooled within patient and group",
-    "annotationSourceZh": "采用原文公开的肝脏标记基因表推断候选细胞类型，同组内同一患者的多份肝叶文库合并统计"
+    "annotationSourceZh": "采用原文公开的肝脏标记基因表推断候选细胞类型，同组内同一患者的多份肝叶文库合并统计",
+    "reviewed_profile": true,
+    "marker_references": [
+      {
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11153150/",
+        "note": "Gribben 等，Fig. 1e、Methods 的 Annotation of cells、Supplementary Table 3 与 Extended Data Fig. 3e。原文描述肝细胞和胆管细胞标记共表达。"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/Core-Bioinformatics/MASLD-NASH/main/pre-processing/marker_genes_v4.tsv",
+        "note": "作者分析仓库的九列 marker 面板。Bcells.pop1 与 Bcells.pop2 共享 IGKC、FCRL5。Neutrophils 列仅含 FCN1，单独命中时应待核实。"
+      },
+      {
+        "url": "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE202379",
+        "note": "GEO 分文库原始计数与 2.6 GB 的 Seurat 对象单独提供。浏览器按原始计数和作者 marker 复核。"
+      }
+    ],
+    "panel_labels": {
+      "Bcells.pop1": "B cell",
+      "Bcells.pop2": "B cell"
+    },
+    "lineage_names": {
+      "Hepatic Cell": "Hepatocyte"
+    }
   },
   "GSE84465": {
     "file": "GSE84465_GBM_All_data.csv.gz",
     "group": "tissue",
     "donor": "patient id",
     "label": "cell type",
-    "groups": ["Periphery", "Tumor"],
+    "groups": [
+      "Periphery",
+      "Tumor"
+    ],
     "scale": "counts",
     "tissue": "Brain",
     "reference": "PMID 29091775",
     "annotationSource": "GEO cell type, matched by plate id and well",
-    "annotationSourceZh": "按孔板和孔位关联 GEO 中作者提供的细胞类型"
+    "annotationSourceZh": "按孔板和孔位关联 GEO 中作者提供的细胞类型",
+    "reviewed_profile": true,
+    "markers": {
+      "Immune cell": [
+        "PTPRC"
+      ],
+      "Neoplastic": [
+        "EGFR",
+        "SOX9"
+      ],
+      "Oligodendrocyte": [
+        "MOG"
+      ],
+      "Astrocyte": [
+        "AGXT2L1"
+      ],
+      "Vascular": [
+        "DCN"
+      ],
+      "OPC": [
+        "GPR17"
+      ],
+      "Neuron": [
+        "STMN2"
+      ],
+      "Microglia": [
+        "TMEM119",
+        "P2RY12",
+        "GPR34",
+        "OLFML3",
+        "SLC2A5",
+        "SALL1",
+        "ADORA3"
+      ],
+      "Macrophage": [
+        "CRIP1",
+        "S100A8",
+        "S100A9",
+        "ANXA1",
+        "CD14"
+      ]
+    },
+    "marker_references": [
+      {
+        "url": "https://www.sciencedirect.com/science/article/pii/S2211124717314626",
+        "note": "Darmanis 等，Fig. 2B 的七类标记、Fig. S1D 的 EGFR 与 SOX9 联合表达。作者还使用 CNV 辅助判定肿瘤细胞。Fig. 5D 髓系亚群面板用于复核 Immune cell 内的细分倾向。"
+      },
+      {
+        "url": "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE84465",
+        "note": "逐细胞 cell type 随 GEO 记录提供，使用 plate id 与 well 匹配。原始 Astocyte 统一显示为 Astrocyte，保留原始标签。"
+      }
+    ],
+    "label_aliases": {
+      "Astocyte": "Astrocyte"
+    },
+    "marker_source": "PMID 29091775 · https://www.sciencedirect.com/science/article/pii/S2211124717314626",
+    "retain_unassigned": true
   },
   "GSE81608": {
     "file": "GSE81608_human_islets_rpkm.txt.gz",
     "group": "condition",
     "donor": "donor id",
     "label": "cell subtype",
-    "groups": ["non-diabetic", "T2D"],
+    "groups": [
+      "non-diabetic",
+      "T2D"
+    ],
     "scale": "normalized",
     "tissue": "Pancreatic islets",
     "reference": "PMID 27667665",
-    "annotationSource": "GEO cell subtype, matched by sample number",
-    "annotationSourceZh": "根据样本编号匹配 GEO 中的细胞亚型"
+    "annotationSource": "GEO cell subtype labels were matched by sample. This uses the deposited population and the workbench QC, which differ from the final paper subset",
+    "annotationSourceZh": "逐样本匹配 GEO 的 cell subtype。采用公开矩阵与工作台质控，细胞范围与原文最终子集有差异",
+    "reviewed_profile": true,
+    "markers": {
+      "alpha": [
+        "GCG",
+        "DPP4",
+        "FAP",
+        "PLCE1"
+      ],
+      "beta": [
+        "INS",
+        "IAPP",
+        "DLK1"
+      ],
+      "delta": [
+        "SST",
+        "HHEX",
+        "BCHE"
+      ],
+      "PP": [
+        "PPY",
+        "CHRM3",
+        "SLC6A4"
+      ]
+    },
+    "marker_references": [
+      {
+        "url": "https://ars.els-cdn.com/content/image/1-s2.0-S155041311630434X-mmc1.pdf",
+        "note": "Xin 等，图 S2A 验证 GCG、INS、SST 和 PPY。图 S2B 说明 1600 个细胞中另剔除 108 个后分析 1492 个；GEO 中 1600 个均有 cell subtype。"
+      },
+      {
+        "url": "https://ars.els-cdn.com/content/image/1-s2.0-S155041311630434X-mmc2.xlsx",
+        "note": "表 S2A、B 提取在非糖尿病和 2 型糖尿病供者中同时富集的基因用于交叉核对。FAP 在该胰岛研究中富集于 α 细胞。"
+      }
+    ],
+    "marker_source": "PMID 27667665 · https://ars.els-cdn.com/content/image/1-s2.0-S155041311630434X-mmc1.pdf",
+    "retain_unassigned": true,
+    "lineage_names": {
+      "PP": "Pancreatic Polypeptide Cell"
+    }
   },
   "GSE115978": {
     "file": "GSE115978_counts.csv.gz",
     "group": "treatment-group",
     "donor": "tumor-of-origin",
     "label": "cell type",
-    "groups": ["treatment.naive", "post.treatment"],
+    "groups": [
+      "treatment.naive",
+      "post.treatment"
+    ],
     "scale": "counts",
     "tissue": "Melanoma",
     "reference": "PMID 30388455",
     "unit": "tumor sample",
-    "annotationSource": "GEO cell type, matched by title",
-    "annotationSourceZh": "通过样本标题匹配 GEO 中的细胞类型"
+    "annotationSource": "Author cell types were retained. Skin and lymph node signatures were contextual references with incomplete coverage of metastatic sites",
+    "annotationSourceZh": "保留作者逐细胞分类。CellMarker 以皮肤和淋巴结作为辅助参考，无法覆盖所有转移部位",
+    "reviewed_profile": true,
+    "markers": {
+      "T cell": [
+        "CD2",
+        "CD3D",
+        "CD3E",
+        "CD3G"
+      ],
+      "CD8 T cell": [
+        "CD8A",
+        "CD8B"
+      ],
+      "CD4 T cell": [
+        "CD4"
+      ],
+      "B cell": [
+        "CD19",
+        "CD79A",
+        "CD79B",
+        "BLK",
+        "CD22"
+      ],
+      "Macrophage": [
+        "CD163",
+        "CD14",
+        "CSF1R"
+      ]
+    },
+    "marker_references": [
+      {
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6410377/",
+        "note": "Jerby-Arnon 等，STAR Methods 免疫细胞分类与图 S1F–G。选取作者明确列出的复核标记，CD4/CD8 仅在 T 细胞背景下判读。恶性细胞采用作者分类，未定细胞保留不确定性。"
+      }
+    ],
+    "label_aliases": {
+      "T.cell": "T cell",
+      "T.CD8": "CD8 T cell",
+      "T.CD4": "CD4 T cell",
+      "B.cell": "B cell",
+      "Endo.": "Endothelial",
+      "Mal": "Malignant"
+    },
+    "marker_source": "PMID 30388455 · https://pmc.ncbi.nlm.nih.gov/articles/PMC6410377/",
+    "retain_unassigned": true,
+    "cellmarker_tissues": [
+      "Skin",
+      "Lymph Node"
+    ],
+    "lineage_names": {
+      "CD4+ T Cell": "CD4 T cell",
+      "CD8+ T Cell": "CD8 T cell",
+      "Natural Killer Cell": "NK"
+    }
   },
   "GSE75367": {
     "file": "GSE75367_readCounts.txt.gz",
     "group": "er",
     "donor": "donor",
     "label": "source",
-    "groups": ["negative", "positive"],
+    "groups": [
+      "negative",
+      "positive"
+    ],
     "scale": "counts",
     "tissue": "Blood",
     "reference": "PMID 27556950",
-    "annotationSource": "GEO candidate circulating tumor cells, grouped by donor ER status",
-    "annotationSourceZh": "采用 GEO 中的候选循环肿瘤细胞标签，按供者雌激素受体状态分组"
+    "annotationSource": "GEO candidate CTCs with low PTPRC were retained following the author screen. EpCAM and HER2 were protein readouts in the paper. Their transcripts are displayed for context only",
+    "annotationSourceZh": "按原文保留 GEO 标注为 PTPRC 低表达的候选循环肿瘤细胞。原文 EpCAM 和 HER2 为蛋白读出，转录本仅供参考",
+    "reviewed_profile": true,
+    "markers": {
+      "Candidate CTC": [
+        "EPCAM",
+        "ERBB2"
+      ],
+      "Leukocyte QC": [
+        "PTPRC"
+      ]
+    },
+    "marker_references": [
+      {
+        "url": "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE75367",
+        "note": "GEO 总体设计。作者剔除 PTPRC 高于 10 RPM 的疑似白细胞，候选循环肿瘤细胞只能按候选身份解释。"
+      },
+      {
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5161614/",
+        "note": "Jordan 等，方法与图 1。EpCAM 和 HER2 用于蛋白染色，PTPRC 用于排除白细胞污染。ERBB2 反映状态，不能单独证明肿瘤谱系。"
+      }
+    ],
+    "label_aliases": {
+      "candidate CTC": "Candidate CTC"
+    },
+    "marker_source": "PMID 27556950 · https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE75367",
+    "retain_unassigned": true,
+    "author_filter": {
+      "field": "ptprc",
+      "keep": [
+        "low"
+      ]
+    },
+    "control_panel": true,
+    "context_panels": [
+      "Candidate CTC",
+      "Leukocyte QC"
+    ]
   },
   "GSE81861": {
     "file": "GSE81861_CRC_NM_all_cells_COUNT.csv.gz",
-    "files": ["GSE81861_CRC_NM_all_cells_COUNT.csv.gz", "GSE81861_CRC_tumor_all_cells_COUNT.csv.gz"],
+    "files": [
+      "GSE81861_CRC_NM_all_cells_COUNT.csv.gz",
+      "GSE81861_CRC_tumor_all_cells_COUNT.csv.gz"
+    ],
     "group": "tissue type",
     "donor": "patient id",
-    "groups": ["Normal Mucosa", "Colorectal Tumor"],
+    "groups": [
+      "Normal Mucosa",
+      "Colorectal Tumor"
+    ],
     "scale": "counts",
     "tissue": "Colorectum",
     "reference": "PMID 28319088",
     "annotationSource": "Cell identities embedded in the two CRC all-cell column headers, matched to GEO by RHC or RHL identifier",
-    "annotationSourceZh": "读取两份矩阵列名中的作者细胞标签，以 RHC 或 RHL 编号核对 GEO 元数据"
+    "annotationSourceZh": "读取两份矩阵列名中的作者细胞标签，以 RHC 或 RHL 编号核对 GEO 元数据",
+    "reviewed_profile": true,
+    "markers": {
+      "Epithelial": [
+        "EPCAM",
+        "CDH1",
+        "KRT8",
+        "KRT18",
+        "KRT20",
+        "VIL1",
+        "CLDN3",
+        "CLDN4",
+        "CLDN7"
+      ],
+      "Fibroblast": [
+        "COL1A1",
+        "COL1A2",
+        "COL3A1",
+        "LUM",
+        "FAP",
+        "SPARC",
+        "SFRP2",
+        "COL5A1"
+      ]
+    },
+    "marker_references": [
+      {
+        "url": "https://static-content.springer.com/esm/art%3A10.1038%2Fng.3818/MediaObjects/41588_2017_BFng3818_MOESM18_ESM.pdf",
+        "note": "Li 等，补图 15、补充说明 1 比较正常及肿瘤中上皮和成纤维标记。该面板仅覆盖这两类，其他群保留作者矩阵列名的注释。"
+      },
+      {
+        "url": "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE81861",
+        "note": "从两份 all_cells_COUNT 矩阵列名提取标签，按 RHC/RHL 编号与供者和组织类型匹配，NA 视为未注释。"
+      }
+    ],
+    "marker_source": "PMID 28319088 · https://static-content.springer.com/esm/art%3A10.1038%2Fng.3818/MediaObjects/41588_2017_BFng3818_MOESM18_ESM.pdf",
+    "retain_unassigned": true,
+    "cellmarker_tissues": [
+      "Colorectum",
+      "Colon",
+      "Rectum"
+    ],
+    "label_aliases": {
+      "MastCell": "Mast cell",
+      "Bcell": "B cell",
+      "Tcell": "T cell"
+    }
   },
   "GSE75688": {
     "file": "GSE75688_GEO_processed_Breast_Cancer_raw_TPM_matrix.txt.gz",
@@ -148,29 +418,177 @@
     "group": "cell type",
     "donor": "patient id",
     "label": "index3",
-    "groups": ["primary breast cancer", "metastatic breast cancer"],
+    "groups": [
+      "primary breast cancer",
+      "metastatic breast cancer"
+    ],
     "scale": "normalized",
     "tissue": "Breast and lymph node",
     "reference": "PMID 28474673",
     "markers": {
-      "Immune": ["PTPRC", "LAPTM5", "IL2RG"],
-      "Stromal": ["HTRA1", "FBN1", "FAP"],
-      "Epithelial": ["KRT19", "CDH1", "EPCAM"],
-      "Myeloid": ["CD14", "CD68"]
+      "Immune": [
+        "PTPRC",
+        "LAPTM5",
+        "IL2RG"
+      ],
+      "Stromal": [
+        "HTRA1",
+        "FBN1",
+        "FAP"
+      ],
+      "Epithelial": [
+        "KRT19",
+        "CDH1",
+        "EPCAM"
+      ],
+      "Myeloid": [
+        "CD14",
+        "CD68",
+        "C1QB",
+        "CD163",
+        "FCGR3A",
+        "TYROBP"
+      ],
+      "Bcell": [
+        "CD79A",
+        "MS4A1",
+        "CD79B"
+      ],
+      "Tcell": [
+        "CD3D",
+        "TRAC",
+        "CD3E"
+      ]
     },
-    "marker_source": "PMCID PMC5424158, author marker panels and monocyte/macrophage markers",
-    "annotationSource": "Author sample information, single cells only, index3 matched by sample",
-    "annotationSourceZh": "按样本编号关联作者样本表中的 index3 字段，仅纳入单细胞文库"
+    "marker_source": "PMID 28474673 · https://www.nature.com/articles/ncomms15081",
+    "annotationSource": "Only single cells listed as SC in the final author table were included. The index3 calls include CNV-supported tumor labels",
+    "annotationSourceZh": "仅纳入作者最终注释表中标记为 SC 的单细胞，采用 index3 字段。肿瘤身份沿用作者结合拷贝数作出的判定",
+    "reviewed_profile": true,
+    "marker_references": [
+      {
+        "url": "https://www.nature.com/articles/ncomms15081",
+        "note": "Chung 等，图 2e 给出免疫、基质和上皮标记。图 6 及正文描述免疫亚群及 CD14/CD68。肿瘤细胞判定依赖作者推断的 CNV，单独上皮标记不能证实恶性。"
+      },
+      {
+        "url": "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE75688",
+        "note": "作者共测 549 个单细胞，515 个通过原文质控；final_sample_information 表中仅 type=SC 的 515 行对应原文单细胞的 index3 标签。"
+      },
+      {
+        "url": "https://static-content.springer.com/esm/art%3A10.1038%2Fncomms15081/MediaObjects/41467_2017_BFncomms15081_MOESM464_ESM.pdf",
+        "note": "补表 4a–c 中的 B 细胞、T 细胞和巨噬细胞富集基因。复核髓系时采用作者巨噬细胞标记，标签沿用 index3。"
+      }
+    ],
+    "retain_unassigned": true,
+    "author_filter": {
+      "field": "type",
+      "keep": [
+        "SC"
+      ]
+    },
+    "cellmarker_tissues": [
+      "Breast",
+      "Lymph Node"
+    ],
+    "label_aliases": {
+      "Bcell": "B cell",
+      "Tcell": "T cell"
+    },
+    "lineage_names": {
+      "Tcell": "T cell",
+      "Bcell": "B cell"
+    }
   },
   "GSE103322": {
     "file": "GSE103322_HNSCC_all_data.txt.gz",
     "group": "tumor site",
-    "groups": ["Primary (oral cavity)", "Lymph node"],
+    "groups": [
+      "Primary (oral cavity)",
+      "Lymph node"
+    ],
     "scale": "log",
     "tissue": "Oral cavity and lymph node",
     "reference": "PMID 29198524",
     "annotationSource": "Cancer classification and non-cancer cell type in author matrix headers",
-    "annotationSourceZh": "读取作者矩阵表头中的恶性细胞分类与非恶性细胞类型"
+    "annotationSourceZh": "读取作者矩阵表头中的恶性细胞分类与非恶性细胞类型",
+    "reviewed_profile": true,
+    "markers": {
+      "T cell": [
+        "CD2",
+        "CD3D",
+        "CD3E",
+        "CD3G"
+      ],
+      "Fibroblast": [
+        "FAP",
+        "PDPN",
+        "COL1A2",
+        "DCN",
+        "COL3A1",
+        "COL6A1"
+      ],
+      "Macrophage": [
+        "CD14",
+        "CD163",
+        "CD68",
+        "FCGR2A",
+        "CSF1R"
+      ],
+      "Dendritic": [
+        "CD40",
+        "CD80",
+        "CD83",
+        "CCR7"
+      ],
+      "Mast": [
+        "CMA1",
+        "MS4A2",
+        "TPSAB1",
+        "TPSB2"
+      ],
+      "Myocyte": [
+        "ACTA1",
+        "ACTN2",
+        "MYL2",
+        "MYH2"
+      ],
+      "Endothelial": [
+        "PECAM1",
+        "VWF",
+        "ENG"
+      ],
+      "B/plasma cell": [
+        "SLAMF7",
+        "CD79A",
+        "BLNK",
+        "FCERL5"
+      ],
+      "Epithelial": [
+        "EPCAM",
+        "SFN",
+        "KRT16",
+        "KRT17"
+      ]
+    },
+    "marker_references": [
+      {
+        "url": "https://www.weizmann.ac.il/mcb/tirosh/sites/mcb.tirosh/files/uploads/HNSCC_Tirosh.pdf#page=26",
+        "note": "Puram 等，图 S1F。作者用八类非恶性细胞的标记集复核聚类，B 细胞与浆细胞合并展示。"
+      },
+      {
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5878932/",
+        "note": "图 1C–D、图 S3A 与方法。上皮标记用于复核上皮特征，恶性分类还依赖拷贝数等证据，以原始表头为准。"
+      }
+    ],
+    "label_aliases": {
+      "-Fibroblast": "Fibroblast",
+      "myocyte": "Myocyte"
+    },
+    "marker_source": "PMID 29198524 · https://www.weizmann.ac.il/mcb/tirosh/sites/mcb.tirosh/files/uploads/HNSCC_Tirosh.pdf#page=26",
+    "retain_unassigned": true,
+    "cellmarker_tissues": [
+      "Oral Cavity",
+      "Lymph Node"
+    ]
   },
   "GSE138852": {
     "file": "GSE138852_counts.csv.gz",
@@ -178,13 +596,87 @@
     "group": "disease state",
     "donor": "individuals",
     "label": "oupSample.cellType",
-    "groups": ["control", "AD"],
+    "groups": [
+      "control",
+      "AD"
+    ],
     "scale": "counts",
     "tissue": "Entorhinal Cortex",
     "reference": "PMID 31768052",
     "unit": "two-person library pool",
     "annotationSource": "Author covariates matched by nucleus barcode, library suffix matched to GEO individuals",
-    "annotationSourceZh": "根据细胞核条码关联作者协变量表，以文库后缀映射 GEO 记录中的个体"
+    "annotationSourceZh": "根据细胞核条码关联作者协变量表，以文库后缀映射 GEO 记录中的个体",
+    "reviewed_profile": true,
+    "markers": {
+      "Microglia": [
+        "DOCK8",
+        "CD74",
+        "PLXDC2",
+        "APBB1IP",
+        "HLA-DRA"
+      ],
+      "Astrocyte": [
+        "ADGRV1",
+        "SLC1A2",
+        "GPC5",
+        "AQP4",
+        "DTNA"
+      ],
+      "Neuron": [
+        "ROBO2",
+        "CNTNAP2",
+        "SYT1",
+        "RBFOX1",
+        "NRXN3"
+      ],
+      "Oligodendrocyte": [
+        "ST18",
+        "TMEM144",
+        "PLP1",
+        "MBP",
+        "CLDN11"
+      ],
+      "OPC": [
+        "LHFPL3",
+        "PCDH15",
+        "TNR",
+        "PTPRZ1",
+        "VCAN"
+      ],
+      "Endothelial": [
+        "CEMIP",
+        "CLDN5",
+        "FLT1",
+        "ABCB1",
+        "ARHGAP29"
+      ]
+    },
+    "marker_references": [
+      {
+        "url": "https://static-content.springer.com/esm/art%3A10.1038%2Fs41593-019-0539-4/MediaObjects/41593_2019_539_MOESM4_ESM.xlsx",
+        "note": "Grubman 等，图 1 源数据 panels f 工作表。选取作者报告的六类细胞差异标记用于复核，这些标记也来自本队列。"
+      },
+      {
+        "url": "https://www.nature.com/articles/s41593-019-0539-4",
+        "note": "依据作者逐核协变量表保留六类细胞标识。unID 为未识别细胞核，doublet 需剔除。"
+      }
+    ],
+    "label_aliases": {
+      "mg": "Microglia",
+      "astro": "Astrocyte",
+      "neuron": "Neuron",
+      "oligo": "Oligodendrocyte",
+      "endo": "Endothelial"
+    },
+    "marker_source": "PMID 31768052 · https://static-content.springer.com/esm/art%3A10.1038%2Fs41593-019-0539-4/MediaObjects/41593_2019_539_MOESM4_ESM.xlsx",
+    "retain_unassigned": true,
+    "cellmarker_tissues": [
+      "Entorhinal Cortex",
+      "Brain"
+    ],
+    "lineage_names": {
+      "Microglial Cell": "Microglia"
+    }
   },
   "GSE130148": {
     "file": "GSE130148_raw_counts.csv.gz",
@@ -192,17 +684,125 @@
     "group": "location",
     "donor": "ID",
     "label": "celltype",
-    "groups": ["Dropseq_lower", "Dropseq_resection"],
+    "groups": [
+      "Dropseq_lower",
+      "Dropseq_resection"
+    ],
     "scale": "counts",
     "tissue": "Lung",
     "reference": "PMID 31209336",
     "unit": "Drop-seq sample",
     "annotationSource": "Author barcode table matched by cell.barcode",
-    "annotationSourceZh": "通过 cell.barcode 匹配作者提供的条码和细胞类型表"
+    "annotationSourceZh": "通过 cell.barcode 匹配作者提供的条码和细胞类型表",
+    "reviewed_profile": true,
+    "markers": {
+      "Macrophages": [
+        "APOC1",
+        "MARCO",
+        "C1QB",
+        "FABP4"
+      ],
+      "Type 2": [
+        "SFTPB",
+        "SFTPC",
+        "SFTPA2",
+        "NAPSA"
+      ],
+      "B cell": [
+        "IGHA1",
+        "IGHM",
+        "IGHG3",
+        "IGHG1",
+        "IGKC"
+      ],
+      "T cell": [
+        "TRBC2",
+        "CD2",
+        "IL32",
+        "TRAC",
+        "CD3D"
+      ],
+      "Secretory": [
+        "SCGB1A1",
+        "SCGB3A1",
+        "SCGB3A2",
+        "BPIFB1",
+        "WFDC2"
+      ],
+      "Mast cell": [
+        "TPSAB1",
+        "CPA3",
+        "HPGDS",
+        "KIT",
+        "TPSD1"
+      ],
+      "Transformed epithelium": [
+        "PRG4",
+        "KRT19",
+        "SLC6A14"
+      ],
+      "Ciliated": [
+        "TPPP3",
+        "RSPH1",
+        "FOXJ1",
+        "PIFO"
+      ],
+      "Type 1": [
+        "EMP2",
+        "AGER",
+        "CAV1",
+        "RTKN2"
+      ],
+      "Endothelium": [
+        "EPAS1",
+        "EMP1",
+        "VWF",
+        "SERPINE1",
+        "PECAM1"
+      ],
+      "NK cell": [
+        "GNLY",
+        "NKG7",
+        "GZMA",
+        "FGFBP2"
+      ],
+      "Fibroblast": [
+        "DCN",
+        "COL1A2",
+        "LUM",
+        "COL3A1"
+      ],
+      "Lymphatic": [
+        "CCL21",
+        "GNG11",
+        "MMRN1",
+        "LYVE1"
+      ]
+    },
+    "marker_references": [
+      {
+        "url": "https://www.nature.com/articles/s41591-019-0468-5/figures/8",
+        "note": "Vieira Braga 等，扩展数据图 2B。按 Drop-seq 热图选择标记，图中 Club 对应条码表较宽的 Secretory 标签，保留作者原始条码分类。"
+      },
+      {
+        "url": "https://www.nature.com/articles/s41591-019-0468-5",
+        "note": "扩展数据图 1D–E、5C–D 明确使用 FOXJ1、PIFO、CD3D、PECAM1。上皮转化相关标记不足以判定恶性。"
+      }
+    ],
+    "marker_source": "PMID 31209336 · https://www.nature.com/articles/s41591-019-0468-5/figures/8",
+    "retain_unassigned": true,
+    "lineage_names": {
+      "Endothelium": "Endothelial",
+      "NK cell": "Natural Killer Cell",
+      "Type 2": "Alveolar Cell Type 2"
+    }
   },
   "GSE125449": {
     "file": "GSE125449_Set1_matrix.mtx.gz",
-    "files": ["GSE125449_Set1_matrix.mtx.gz", "GSE125449_Set2_matrix.mtx.gz"],
+    "files": [
+      "GSE125449_Set1_matrix.mtx.gz",
+      "GSE125449_Set2_matrix.mtx.gz"
+    ],
     "metadata": {
       "GSE125449_Set1_matrix.mtx.gz": "GSE125449_Set1_samples.txt.gz",
       "GSE125449_Set2_matrix.mtx.gz": "GSE125449_Set2_samples.txt.gz"
@@ -210,19 +810,83 @@
     "group": "cancer type",
     "donor": "Sample",
     "label": "Type",
-    "groups": ["Hepatocellular carcinoma", "Intrahepatic cholangiocarcinoma"],
+    "groups": [
+      "Hepatocellular carcinoma",
+      "Intrahepatic cholangiocarcinoma"
+    ],
     "scale": "counts",
     "tissue": "Liver",
     "reference": "PMID 31588021",
     "unit": "tumor sample",
     "annotationSource": "Author Type linked by Cell Barcode and Sample within each platform (GPL18573 and GPL20301)",
-    "annotationSourceZh": "在 GPL18573 和 GPL20301 平台内分别按细胞条码与样本匹配作者 Type 字段"
+    "annotationSourceZh": "在 GPL18573 和 GPL20301 平台内分别按细胞条码与样本匹配作者 Type 字段",
+    "reviewed_profile": true,
+    "markers": {
+      "T cell": [
+        "CD2",
+        "CD3E",
+        "CD3D",
+        "CD3G"
+      ],
+      "B cell": [
+        "CD79A",
+        "SLAMF7",
+        "BLNK",
+        "FCRL5"
+      ],
+      "TEC": [
+        "PECAM1",
+        "VWF",
+        "ENG",
+        "CDH5"
+      ],
+      "CAF": [
+        "COL1A2",
+        "FAP",
+        "PDPN",
+        "DCN",
+        "COL3A1",
+        "COL6A1"
+      ],
+      "TAM": [
+        "CD14",
+        "CD163",
+        "CD68",
+        "CSF1R"
+      ],
+      "HPC-like": [
+        "EPCAM",
+        "KRT19",
+        "PROM1",
+        "ALDH1A1",
+        "CD24"
+      ]
+    },
+    "marker_references": [
+      {
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6801104/",
+        "note": "Ma 等，Methods 的 Identification of non-malignant cell types 与 Fig. 2B、Fig. S1D。六组标记用于非恶性细胞。作者另结合拷贝数与肝、上皮标记判读恶性细胞。"
+      },
+      {
+        "url": "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE125449",
+        "note": "Set1 和 Set2 的 samples.txt.gz 均提供作者 Type 标签。unclassified 保留为未定，仅提供候选。"
+      }
+    ],
+    "marker_source": "PMID 31588021 · https://pmc.ncbi.nlm.nih.gov/articles/PMC6801104/",
+    "retain_unassigned": true,
+    "lineage_names": {
+      "CAF": "Cancer-associated Fibroblast",
+      "TAM": "Tumor Associated Macrophage"
+    }
   },
   "GSE120575": {
     "file": "GSE120575_Sade_Feldman_melanoma_single_cells_TPM_GEO.txt.gz",
     "group": "response",
     "donor": "patient id (pre=baseline; post=on treatment)",
-    "groups": ["Non-responder", "Responder"],
+    "groups": [
+      "Non-responder",
+      "Responder"
+    ],
     "scale": "log",
     "tissue": "Melanoma",
     "reference": "PMID 30388456",
@@ -231,43 +895,212 @@
   },
   "GSE84133": {
     "file": "GSE84133_RAW.tar",
-    "include": {"organism": ["Homo sapiens"]},
+    "include": {
+      "organism": [
+        "Homo sapiens"
+      ]
+    },
     "group": "sex",
     "donor": "gsm",
     "label": "assigned_cluster",
-    "groups": ["male", "female"],
+    "groups": [
+      "male",
+      "female"
+    ],
     "scale": "counts",
     "tissue": "Pancreas",
     "reference": "PMID 27667365",
     "annotationSource": "Author assigned_cluster in each human UMI table (GPL16791)",
-    "annotationSourceZh": "读取 GPL16791 人源 UMI 矩阵中作者给出的 assigned_cluster 字段"
+    "annotationSourceZh": "读取 GPL16791 人源 UMI 矩阵中作者给出的 assigned_cluster 字段",
+    "reviewed_profile": true,
+    "markers": {
+      "alpha": [
+        "GCG"
+      ],
+      "beta": [
+        "INS"
+      ],
+      "delta": [
+        "SST"
+      ],
+      "gamma": [
+        "PPY"
+      ],
+      "epsilon": [
+        "GHRL"
+      ],
+      "acinar": [
+        "CPA1",
+        "PRSS1"
+      ],
+      "ductal": [
+        "KRT19",
+        "MUC1",
+        "CFTR"
+      ],
+      "endothelial": [
+        "VWF",
+        "PECAM1",
+        "CD34"
+      ],
+      "quiescent_stellate": [
+        "RGS5",
+        "ADIRF",
+        "FABP4"
+      ],
+      "activated_stellate": [
+        "PDGFRA",
+        "SPARC"
+      ],
+      "macrophage": [
+        "CD163",
+        "CD68",
+        "SDS"
+      ],
+      "mast": [
+        "TPSAB1",
+        "KIT",
+        "CPA3"
+      ],
+      "t_cell": [
+        "TRAC"
+      ],
+      "schwann": [
+        "SOX10",
+        "S100B",
+        "PLP1",
+        "PMP22",
+        "CRYAB",
+        "NGFR"
+      ]
+    },
+    "marker_references": [
+      {
+        "url": "https://ars.els-cdn.com/content/image/1-s2.0-S2405471216302666-mmc1.pdf",
+        "note": "Baron 等，表 S2 列出细胞标记。采用作者 assigned_cluster 人源标签。PDGFRB 为星状细胞共用标记，不能区分激活状态。"
+      },
+      {
+        "url": "https://ars.els-cdn.com/content/image/1-s2.0-S2405471216302666-gr1.jpg",
+        "note": "图 1B 及细胞示意图给出人源标记，包括 PRSS1、RGS5、PDGFRA、SOX10、SDS 和 TRAC。"
+      },
+      {
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5228327/",
+        "note": "图 4、图 5 及正文补充静息星状、施万和导管细胞标记。"
+      }
+    ],
+    "marker_source": "PMID 27667365 · https://ars.els-cdn.com/content/image/1-s2.0-S2405471216302666-mmc1.pdf",
+    "retain_unassigned": true,
+    "label_aliases": {
+      "activated_stellate": "Activated stellate",
+      "quiescent_stellate": "Quiescent stellate",
+      "t_cell": "T cell"
+    },
+    "lineage_names": {
+      "gamma": "Pancreatic Polypeptide Cell"
+    }
   },
   "GSE118828": {
     "file": "GSE118828_RAW.tar",
-    "include": {"diagnosis": ["HGSOC", "LGSOC"]},
+    "include": {
+      "diagnosis": [
+        "HGSOC",
+        "LGSOC"
+      ]
+    },
     "group": "site",
     "donor": "subject id",
-    "groups": ["Primary", "Metastatic"],
+    "groups": [
+      "Primary",
+      "Metastatic"
+    ],
     "scale": "counts",
     "tissue": "Ovary",
     "reference": "PMID 30383866",
     "marker_source": "S1 Fig, https://doi.org/10.1371/journal.pone.0206785.s001",
     "markers": {
-      "Epithelial/mesothelial": ["EPCAM", "KRT8", "KRT18", "KRT19"],
-      "Lymphocytes": ["PTPRC", "CD3E", "CD19", "MS4A1"],
-      "Endothelial": ["PECAM1", "CD34"],
-      "Fibroblasts": ["ACTA2", "DCN", "ACTB"],
-      "Stromal": ["THY1", "ENG", "VIM", "CD44"]
+      "Epithelial/mesothelial": [
+        "EPCAM",
+        "KRT8",
+        "KRT18",
+        "KRT19"
+      ],
+      "Lymphocytes": [
+        "PTPRC",
+        "CD3E",
+        "CD19",
+        "MS4A1"
+      ],
+      "Endothelial": [
+        "PECAM1",
+        "CD34"
+      ],
+      "Fibroblasts": [
+        "ACTA2",
+        "DCN",
+        "ACTB"
+      ],
+      "Stromal": [
+        "THY1",
+        "ENG",
+        "VIM",
+        "CD44"
+      ],
+      "Myeloid": [
+        "PTPRC",
+        "CD14"
+      ],
+      "T cell": [
+        "CD3D",
+        "CD3E"
+      ]
     },
-    "annotationSource": "GEO specimen metadata restricted to high- or low-grade serous ovarian carcinoma",
-    "annotationSourceZh": "按 GEO 标本信息筛选高级别或低级别浆液性卵巢癌"
+    "annotationSource": "High- or low-grade serous ovarian carcinoma. Shared stromal markers were contextual only. Without a leading panel, provisional broad calls required at least three CellMarker hits including the corresponding published marker (PECAM1, PTPRC or CD14)",
+    "annotationSourceZh": "纳入高级别或低级别浆液性卵巢癌。共享间质标记仅供参考。若多基因面板未定，需 CellMarker 至少命中 3 个基因且包含相应原文标记（PECAM1、PTPRC 或 CD14），才标注宽泛候选",
+    "reviewed_profile": true,
+    "marker_references": [
+      {
+        "url": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0206785",
+        "note": "Shih 等，图 1 及补图 S1。作者在 CD45 阳性群中用 CD14 检查髓系，用 CD3D 等检查 T 细胞。共享间质标记只作背景。"
+      },
+      {
+        "url": "https://doi.org/10.1371/journal.pone.0206785.s001",
+        "note": "作者按已知 marker 展示 t-SNE。共享间质标记或单独 PTPRC 命中需谨慎。"
+      }
+    ],
+    "context_panels": [
+      "Stromal"
+    ],
+    "corroborating_markers": {
+      "Endothelial Cell": {
+        "gene": "PECAM1",
+        "panel": "Endothelial",
+        "type": "Endothelial"
+      },
+      "Immune Cell": {
+        "gene": "PTPRC",
+        "panel": "Lymphocytes",
+        "type": "Immune cell"
+      },
+      "Macrophage": {
+        "gene": "CD14",
+        "panel": "Myeloid",
+        "type": "Myeloid"
+      }
+    }
   },
   "GSE138266": {
     "file": "GSE138266_RAW.tar",
-    "include": {"source": ["Cerebrospinal fluid"]},
+    "include": {
+      "source": [
+        "Cerebrospinal fluid"
+      ]
+    },
     "group": "disease condition",
     "donor": "title",
-    "groups": ["idiopathic intracranial hypertension", "Multiple Sclerosis"],
+    "groups": [
+      "idiopathic intracranial hypertension",
+      "Multiple Sclerosis"
+    ],
     "scale": "counts",
     "tissue": "Cerebrospinal fluid",
     "reference": "PMID 31937773",
@@ -276,11 +1109,37 @@
   },
   "GSE116256": {
     "file": "GSE116256_RAW.tar",
-    "include": {"title": ["AML1012-D0", "AML210A-D0", "AML314-D0", "AML328-D0", "AML329-D0", "AML371-D0", "AML419A-D0", "AML420B-D0", "AML475-D0", "AML556-D0", "AML707B-D0", "AML722B-D0", "AML870-D0", "AML916-D0", "AML921A-D0", "AML997-D0", "BM1", "BM2", "BM3", "BM4"]},
+    "include": {
+      "title": [
+        "AML1012-D0",
+        "AML210A-D0",
+        "AML314-D0",
+        "AML328-D0",
+        "AML329-D0",
+        "AML371-D0",
+        "AML419A-D0",
+        "AML420B-D0",
+        "AML475-D0",
+        "AML556-D0",
+        "AML707B-D0",
+        "AML722B-D0",
+        "AML870-D0",
+        "AML916-D0",
+        "AML921A-D0",
+        "AML997-D0",
+        "BM1",
+        "BM2",
+        "BM3",
+        "BM4"
+      ]
+    },
     "group": "source",
     "donor": "title",
     "label": "CellType",
-    "groups": ["Bone marrow aspirate from healthy donor", "Bone marrow aspirate from AML patient"],
+    "groups": [
+      "Bone marrow aspirate from healthy donor",
+      "Bone marrow aspirate from AML patient"
+    ],
     "scale": "counts",
     "tissue": "Bone marrow",
     "reference": "PMID 30827681",
@@ -291,15 +1150,82 @@
     "reference": "PMID 39633049",
     "marker_source": "Onji et al., https://github.com/AsierUllate/Intestinal_Organoids/blob/main/data/Markers_Yum_Biton_epithelial.tsv",
     "markers": {
-      "Stem cells": ["Olfm4", "Slc12a2", "Cd44", "Axin2", "Lgr5", "Ascl2"],
-      "TA cells": ["Cdk4", "Lig1", "Pcna", "Mcm5", "Mcm6", "Stmn1", "H2afz", "Birc5", "Mki67"],
-      "Enterocytes Progenitor": ["Ccnb2", "Ube2c", "Top2a", "Rbp7"],
-      "Enterocytes": ["Fabp1", "Fabp2", "Adh6a", "Rbp2", "Alpi", "Apoa4", "Apoa1", "Il18", "Apoc3", "Anpep"],
-      "Paneth cells": ["Defa22", "Lyz2", "Lyz1", "Defa24", "Defa17", "Ang4"],
-      "Enteroendocrine cells": ["Chgb", "Tph1", "Neurog3", "Chga", "Tac1"],
-      "Tuft cells": ["Gfi1b", "Il25", "Dclk1", "Trpm5"],
-      "Goblet cells": ["Clca1", "Tff3", "Muc2", "Agr2"],
-      "Microfold cells": ["Anxa5", "Ccl20", "Ccl6", "Ccl9", "Marcksl1", "Pglyrp1", "Rac2", "Spib", "Tnfaip2", "Gp2"]
+      "Stem cells": [
+        "Olfm4",
+        "Slc12a2",
+        "Cd44",
+        "Axin2",
+        "Lgr5",
+        "Ascl2"
+      ],
+      "TA cells": [
+        "Cdk4",
+        "Lig1",
+        "Pcna",
+        "Mcm5",
+        "Mcm6",
+        "Stmn1",
+        "H2afz",
+        "Birc5",
+        "Mki67"
+      ],
+      "Enterocytes Progenitor": [
+        "Ccnb2",
+        "Ube2c",
+        "Top2a",
+        "Rbp7"
+      ],
+      "Enterocytes": [
+        "Fabp1",
+        "Fabp2",
+        "Adh6a",
+        "Rbp2",
+        "Alpi",
+        "Apoa4",
+        "Apoa1",
+        "Il18",
+        "Apoc3",
+        "Anpep"
+      ],
+      "Paneth cells": [
+        "Defa22",
+        "Lyz2",
+        "Lyz1",
+        "Defa24",
+        "Defa17",
+        "Ang4"
+      ],
+      "Enteroendocrine cells": [
+        "Chgb",
+        "Tph1",
+        "Neurog3",
+        "Chga",
+        "Tac1"
+      ],
+      "Tuft cells": [
+        "Gfi1b",
+        "Il25",
+        "Dclk1",
+        "Trpm5"
+      ],
+      "Goblet cells": [
+        "Clca1",
+        "Tff3",
+        "Muc2",
+        "Agr2"
+      ],
+      "Microfold cells": [
+        "Anxa5",
+        "Ccl20",
+        "Ccl6",
+        "Ccl9",
+        "Marcksl1",
+        "Pglyrp1",
+        "Rac2",
+        "Spib",
+        "Tnfaip2",
+        "Gp2"
+      ]
     },
     "annotationSource": "Organoid marker panels from the original study, excluding the pan-epithelial set",
     "annotationSourceZh": "采用原研究公开代码的类器官谱系标记，排除泛上皮标记组"

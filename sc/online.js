@@ -332,8 +332,10 @@ function loadBrowserStudy(accession,report,signal){
         }
         const {kind,payload}=data;
         if(kind==='markers'){
-          const {rows,tissue,species}=payload;
-          const matches=await cellReference.match(rows,tissue,species).catch(()=>[]);
+          const {rows,tissue,species,keys,tissues}=payload;
+          const matches=await cellReference.match(rows,tissue,species,{keys,tissues}).catch(()=>keys.map(cluster=>({
+            cluster,candidate:'Unresolved',status:'library unavailable',sets:0,genes:'',library:'Enrichr CellMarker_2024'
+          })));
           return reply(matches);
         }
         if(kind==='symbols')return reply(await resolveSymbols(payload.ids,payload.species));

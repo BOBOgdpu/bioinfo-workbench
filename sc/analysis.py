@@ -216,101 +216,206 @@ def sample_mean(x,rows):
     return total/len(rows)
 
 
-def marker_stats(x,genes,labels,panels,all_sum,all_detected):
-    markers,means,fractions = [],{},{}
-    display = []
-    for cluster in sorted(set(labels)):
-        rows = np.flatnonzero(labels==cluster)
+# Record all published genes, but keep common technical/housekeeping signals
+# out of the evidence used to identify a lineage and select display features.
+BACKGROUND = re.compile(r'^(?:MT-|RP[0-9]+-|(?:AC|AL)[0-9]{6}[.]|RP[SL]\d|ENS\w*G\d|\d+$|(?:ACTB|GAPDH|MALAT1|NEAT1|B2M|EEF1A1|TMSB4X|TMSB10|FOS|JUN|JUNB|HSP90AA1|HSP90AB1|HSPA1A|HSPA1B)$)',re.I)
+
+
+def marker_stats(x,genes,labels,all_sum,all_detected):
+    labels = np.asarray(labels)
+    result = {}
+    for value in sorted(set(labels)):
+        rows = np.flatnonzero(labels==value)
         n,rest = len(rows),x.shape[0]-len(rows)
         inside,freq = population_totals(x,rows)
         pct = freq/n
         outside = (all_detected-freq)/max(1,rest)
         effect = inside/n-(all_sum-inside)/max(1,rest)
-        means[cluster] = inside/n
-        fractions[cluster] = pct
-        candidates = np.flatnonzero((pct>=.25)&(pct>outside)&(effect>.25))
-        rank = candidates[np.argsort(-(pct[candidates]-outside[candidates])*effect[candidates])]
-        if not rest:
-            continue
-        selected = 0
-        for j in rank[:100]:
-            gene = genes[j]
-            markers.append(dict(cluster=str(cluster),gene=gene,difference=float(effect[j]),pct=float(pct[j]),pct_rest=float(outside[j])))
-            if selected<3 and j not in display and not re.match(r'^(?:MT-|RP[SL]\d|ENS\w*G\d|\d+$)',gene,re.I):
-                display.append(j)
-                selected += 1
-    bubble = [dict(cluster=str(c),gene=genes[j],pct=float(fractions[c][j]),mean=float(means[c][j]))
-              for c in means for j in display]
-    # Keep the published marker panel distinct from markers discovered in this cohort.
-    # The original cluster-based set still defines the coexpression screen.
-    author_panel, evidence, selected_genes = [], [], {}
-    if panels:
-        positions = {gene.upper():j for j,gene in enumerate(genes)}
-        for lineage,symbols in panels.items():
-            candidates = {}
-            for symbol in symbols:
-                j = positions.get(symbol.upper())
-                evidence.append(dict(lineage=lineage,marker=symbol,feature=genes[j] if j is not None else '',
-                                     detected_cells=int(all_detected[j]) if j is not None else 0))
-                if j is None or not all_detected[j]:
-                    continue
-                detected = [freq[j] for freq in fractions.values()]
-                candidates[j] = max(detected)-min(detected)
-            for j in sorted(candidates,key=candidates.get,reverse=True)[:2]:
-                selected_genes.setdefault(j,lineage)
-        # A compact dot plot remains legible even when the supplied table is long.
-        selected_genes = dict(list(selected_genes.items())[:30])
-        author_panel = [dict(cluster=str(c),lineage=lineage,gene=genes[j],
-                             pct=float(fractions[c][j]),mean=float(means[c][j]))
-                        for c in means for j,lineage in selected_genes.items()]
-    marker_map = {}
-    marker_indices = list(dict.fromkeys([*selected_genes,*display]))
-    subset = select_columns(x,marker_indices).tocsc()
-    for column,j in enumerate(marker_indices):
-        expr = subset[:,column].tocoo()
-        marker_map[genes[j]] = [expr.row.tolist(),np.round(expr.data.astype(float),5).tolist()]
-    return markers,bubble,marker_map,display,author_panel,evidence
+        gap = pct-outside
+        rank = []
+        if min(n,rest)>=MIN_CELLS:
+            ok = np.flatnonzero((pct>=.25)&(gap>=.10)&(effect>.25))
+            for j in ok[np.argsort(-gap[ok]*effect[ok],kind='stable')]:
+                if not BACKGROUND.match(genes[j]):
+                    rank.append(int(j))
+        result[str(value)] = dict(n=n,mean=inside/n,pct=pct,outside=outside,effect=effect,rank=rank)
+    return result
 
 
-def annotate(obs,markers,matches,panels):
-    evidence = {}
-    # Keep the original marker set name when a database label differs only by
-    # case or a regular plural. Retain the database evidence in the audit table.
-    def lineage_key(name):
-        return re.sub(r'(cell|cyte|phage|phil|blast|neuron)s?$',r'\1',name.strip().casefold())
-    aliases = defaultdict(list)
-    for name in panels:
-        aliases[lineage_key(name)].append(name)
-    for cluster in {r['cluster'] for r in obs}:
-        candidates = [m for m in markers if m['cluster']==cluster]
-        expressed = {m['gene'].upper() for m in candidates}
-        scores = []
-        for label,genes in panels.items():
-            overlap = expressed.intersection(g.upper() for g in genes)
-            if len(overlap)>=2:
-                scores.append((len(overlap)/np.sqrt(len(genes)),label,sorted(overlap)))
-        scores.sort(reverse=True)
-        label,source,hits = 'Cluster '+cluster,'unresolved',''
-        ref = next((r for r in matches if r['cluster']==cluster),{})
+def ranked_markers(stats,genes):
+    return [dict(cluster=key,gene=genes[j],difference=float(s['effect'][j]),
+                 pct=float(s['pct'][j]),pct_rest=float(s['outside'][j]))
+            for key,s in stats.items() for j in s['rank'][:100]]
+
+
+def published_support(stats,panels,positions,source):
+    # Evaluate the entire panel, even if a published marker ranks below 100.
+    support = {}
+    for key,s in stats.items():
+        rank = set(s['rank'])
+        hits = {}
+        for label,symbols in panels.items():
+            overlap = sorted({g.upper() for g in symbols if positions.get(g.upper()) in rank})
+            if overlap:
+                hits[label] = overlap
+        context = source.get('context_panels',[])
+        scores = sorted(((len(genes)/np.sqrt(len(panels[label])),label)
+                         for label,genes in hits.items() if len(genes)>=2 and label not in context),reverse=True)
+        best = ''
         if scores and (len(scores)==1 or scores[0][0]>1.1*scores[1][0]):
-            label,source,hits = scores[0][1]+'?','author markers',','.join(scores[0][2])
-        elif ref.get('candidate') and ref['candidate']!='Unresolved':
-            names = aliases[lineage_key(ref['candidate'])]
-            label = (names[0] if len(names)==1 else ref['candidate'])+'?'
-            source,hits = 'CellMarker_2024',ref['genes']
-        evidence[cluster] = dict(cluster=cluster,candidate=label,source=source,hits=hits,author_labels='',author_cells=0,cells=0)
+            best = scores[0][1]
+        support[key] = dict(best=best,hits=hits)
+    return support
+
+
+def lineage(name,source):
+    # Only declared equivalents and simple singular/plural forms are combined.
+    value = name.rstrip('?').strip()
+    value = source.get('lineage_names',{}).get(value,value)
+    value = re.sub(r'[ ._-]+',' ',value.lower()).strip()
+    value = re.sub(r'(cell|cyte|phage|phil|blast|neuron)s$',r'\1',value)
+    return re.sub(r' cell$','',value)
+
+
+def crosscheck(name,ref,source):
+    if ref.get('status')!='candidate':
+        return ref.get('status','no match')
+    if not name or name.startswith('Cluster ') or name=='Unresolved':
+        return 'no assigned identity'
+    if lineage(name,source)==lineage(ref['candidate'],source):
+        return 'same label'
+    return 'different label / review'
+
+
+def annotate(obs,stats,support,matches,source):
+    refs = {r['cluster']:r for r in matches}
     counts = defaultdict(Counter)
     for row in obs:
-        entry = evidence[row['cluster']]
-        entry['cells'] += 1
         if row['author']:
             counts[row['cluster']][row['author']] += 1
-            entry['author_cells'] += 1
-        row['cell_type'] = row['author'] or entry['candidate']
-        row['annotation_source'] = 'author annotation' if row['author'] else entry['source']
-    for cluster,count in counts.items():
-        evidence[cluster]['author_labels'] = ', '.join(f'{name} ({n})' for name,n in count.most_common())
-    return [evidence[k] for k in sorted(evidence,key=int)]
+    evidence = {}
+    for cluster,s in stats.items():
+        ref = refs.get(cluster,{})
+        panel = support[cluster]['best']
+        label = source.get('panel_labels',{}).get(panel,panel)
+        origin = 'author markers'
+        candidate = ref.get('candidate','Unresolved')
+        # A specific reference candidate can support a sparse paper panel.
+        # Require a published anchor and multiple measured reference hits.
+        anchor = source.get('corroborating_markers',{}).get(candidate)
+        if not label and anchor and ref.get('hits',0)>=3:
+            hit_genes = set(ref['genes'].split(','))
+            if anchor['gene'] in hit_genes and anchor['gene'] in support[cluster]['hits'].get(anchor['panel'],[]):
+                label,origin = anchor['type'],'author marker + CellMarker'
+                panel = anchor['panel']
+        if not label and not source.get('reviewed_profile') and candidate!='Unresolved':
+            label,origin = candidate,'CellMarker_2024'
+        if not label:
+            origin = 'unresolved'
+            label = 'Cluster '+cluster
+        else:
+            label += '?'
+        count = counts[cluster]
+        evidence[cluster] = dict(cluster=cluster,candidate=label,source=origin,
+            hits=','.join(support[cluster]['hits'].get(panel,[])),
+            author_labels=', '.join(f'{name} ({n})' for name,n in count.most_common()),
+            author_cells=sum(count.values()),cells=s['n'],cellmarker=ref.get('candidate',''),
+            cellmarker_genes=ref.get('genes',''),panel_check=crosscheck(label,ref,source),
+            published_hits=' | '.join(k+': '+','.join(v) for k,v in support[cluster]['hits'].items()))
+    for row in obs:
+        entry = evidence[row['cluster']]
+        if row['author']:
+            row.update(cell_type=row['author'],annotation_source='author annotation')
+        elif row.get('author_raw') and source.get('retain_unassigned'):
+            row.update(cell_type='Unresolved',annotation_source='unresolved')
+        else:
+            row.update(cell_type=entry['candidate'],annotation_source=entry['source'])
+    return list(evidence.values())
+
+
+def dot_panel(stats,genes,columns,kind):
+    return [dict(cell_type=key,gene=genes[j],pct=float(s['pct'][j]),mean=float(s['mean'][j]),
+                 target=target,basis=basis,level=kind)
+            for key,s in stats.items() for j,(target,basis) in columns.items()]
+
+
+def display_markers(stats,genes,panels,positions,support,refs,source,kind):
+    # Prefer genes that discriminate the target from its closest competitor,
+    # not just the cell-count-weighted background.
+    review,choices = [],{}
+    for key,s in stats.items():
+        ref = refs.get(key,{})
+        aligned = crosscheck(key,ref,source) if kind=='cell type' else 'within population'
+        author_hits = set()
+        for label,overlap in support[key]['hits'].items():
+            mapped = source.get('panel_labels',{}).get(label,label)
+            if kind=='cell type' and lineage(key,source)==lineage(mapped,source):
+                author_hits.update(overlap)
+        cm_hits = set(ref.get('genes','').split(',')) if aligned=='same label' else set()
+        others = [v for k,v in stats.items() if k!=key and v['n']>=MIN_CELLS]
+        choices[key] = []
+        if others:
+            next_mean = np.maximum.reduce([v['mean'] for v in others])
+            next_pct = np.maximum.reduce([v['pct'] for v in others])
+            for j in s['rank']:
+                if s['pct'][j]-next_pct[j]<.05 or s['mean'][j]*.8<next_mean[j]:
+                    continue
+                symbol = genes[j].upper()
+                basis = 'published' if symbol in author_hits else 'CellMarker' if symbol in cm_hits else 'observed'
+                score = (s['pct'][j]-next_pct[j])*(s['mean'][j]-next_mean[j])
+                choices[key].append((['published','CellMarker','observed'].index(basis),-score,j,basis))
+        choices[key].sort()
+        review.append(dict(population=key,cells=s['n'],level=kind,published_hits=','.join(sorted(author_hits)),
+                           panel_candidate=support[key]['best'],cellmarker=ref.get('candidate',''),
+                           comparison=aligned,signature=ref.get('signature',''),genes=ref.get('genes',''),
+                           markers='',sets=ref.get('sets',0),reference_tissue=ref.get('tissue',''),
+                           score=ref.get('score',''),alternative=ref.get('alternative','')))
+    display = {}
+    for i in range(2):
+        for key,order in choices.items():
+            if len(order)>i and len(display)<32:
+                _,_,j,basis = order[i]
+                display[j] = (key,basis)
+    order = {k:i for i,k in enumerate(stats)}
+    display = dict(sorted(display.items(),key=lambda item:order[item[1][0]]))
+    for row in review:
+        row['markers'] = ','.join(genes[j] for j,(name,_) in display.items() if name==row['population'])
+    # Show the original paper's discriminating genes separately, including
+    # genes shared by related cell types. All provided genes remain in the table.
+    published = {}
+    evidence = []
+    for label,symbols in panels.items():
+        candidates = []
+        for symbol in symbols:
+            j = positions.get(symbol.upper())
+            detected = sum(round(v['pct'][j]*v['n']) for v in stats.values()) if j is not None else 0
+            delta = float(np.ptp([s['pct'][j] for s in stats.values()])) if j is not None else 0.
+            qualified = any(symbol.upper() in v['hits'].get(label,[]) for v in support.values())
+            # Secreted hormones can be widely detected despite a large
+            # expression contrast. Show that evidence only in the paper panel.
+            enriched = j is not None and not BACKGROUND.match(genes[j]) and any(
+                v['n']>=MIN_CELLS and v['pct'][j]>=.25 and v['effect'][j]>=1. for v in stats.values())
+            evidence.append(dict(lineage=label,marker=symbol,feature=genes[j] if j is not None else '',
+                                 detected_cells=detected,detection_range=delta,eligible=qualified,
+                                 high_expression=enriched))
+            if qualified or enriched or (source.get('control_panel') and j is not None):
+                peak = max(float(s['effect'][j]) for s in stats.values())
+                candidates.append((-peak,-delta,j))
+        for _,_,j in sorted(candidates)[:2]:
+            if len(published)<32:
+                published.setdefault(j,(label,'published'))
+    return review,display,published,evidence
+
+
+def expression_map(x,genes,columns):
+    result = {}
+    if not columns:
+        return result
+    subset = select_columns(x,columns).tocsc()
+    for column,j in enumerate(columns):
+        expr = subset[:,column].tocoo()
+        result[genes[j]] = [expr.row.tolist(),np.round(expr.data.astype(float),5).tolist()]
+    return result
 
 
 def compare(samples,groups,paired):
@@ -592,11 +697,38 @@ async def analyze(accession,source,x,genes,obs,ask,progress,emit=None,project_um
         r.update(cluster=str(labels[i]),DC1=float(coords[i,0]),DC2=float(coords[i,1]))
         pca.append(dict(cell=r['cell'],PC1=float(pc[i,0]),PC2=float(pc[i,1])))
     panels = source.pop('markers',{})
-    progress('筛选各簇标记并核对原文标记表达')
-    markers,bubble,marker_map,display,author_panel,evidence = marker_stats(x,genes,labels,panels,totals,detected)
-    progress('优先匹配作者逐细胞注释和原文标记，复核 CellMarker 候选')
-    matches = await ask('markers',dict(rows=markers,tissue=source['tissue'],species=source['species']))
-    annotations = annotate(obs,markers,matches,panels)
+    positions = {gene.upper():j for j,gene in enumerate(genes)}
+
+    async def verify(stats,ranked):
+        return await ask('markers',dict(rows=ranked,keys=list(stats),tissue=source['tissue'],
+                                        tissues=source.get('cellmarker_tissues'),species=source['species']))
+
+    progress('按原文标记核对谱聚类，匹配 CellMarker 参考库')
+    stats = marker_stats(x,genes,labels,totals,detected)
+    markers = ranked_markers(stats,genes)
+    support = published_support(stats,panels,positions,source)
+    matches = await verify(stats,markers)
+    annotations = annotate(obs,stats,support,matches,source)
+    # Keep network screening cluster-based and independent of how many
+    # published genes are available for the annotation figures.
+    display = list(dict.fromkeys(j for s in stats.values() for j in s['rank'][:3]))
+    populations = [r['cell_type'] for r in obs]
+    by_type = len(set(populations))>1
+    kind = 'cell type' if by_type else 'cluster'
+    if by_type:
+        progress('按最终细胞群复核原文标记、CellMarker 匹配与检出率差')
+        stats = marker_stats(x,genes,populations,totals,detected)
+        support = published_support(stats,panels,positions,source)
+        population_matches = await verify(stats,ranked_markers(stats,genes))
+    else:
+        population_matches = matches
+    refs = {r['cluster']:r for r in population_matches}
+    review,specific,published,evidence = display_markers(stats,genes,panels,positions,support,refs,source,kind)
+    bubble = dot_panel(stats,genes,specific,kind)
+    author_panel = dot_panel(stats,genes,published,kind)
+    marker_map = expression_map(x,genes,list(dict.fromkeys([*specific,*published,*display])))
+    source.update(marker_level=kind,marker_rule='specificity-v1')
+    del stats,support
     groups = source['groups']
     tables,sizes = summarize(x,genes,obs,groups,display,progress,emit)
     core = dict(cells=len(obs),**sizes,reference=groups[0],comparison=groups[1],clusters=len(set(labels)),
@@ -609,7 +741,9 @@ async def analyze(accession,source,x,genes,obs,ask,progress,emit=None,project_um
     source['author_cells'] = sum(bool(r['author']) for r in obs)
     config = dict(name=accession,plan=1,engine='browser',species=source['species'],tissue=source['tissue'])
     data = dict(qc=qc,cells=obs,pca=pca,markers=markers,marker_expression=bubble,annotation=annotations,
-                cellmarker_matches=matches,**tables)
+                cellmarker_matches=matches,review=review,**tables)
+    if source.get('marker_references'):
+        data['marker_references'] = source['marker_references']
     if evidence:
         data.update(author_panel=author_panel,author_markers=evidence)
     return dict(data=data,config=config,core=core,source=source,markerMap=marker_map)

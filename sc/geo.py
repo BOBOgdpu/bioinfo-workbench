@@ -551,6 +551,8 @@ def validate_groups(field, groups, choices):
 
 
 def eligible_cell(row):
+    if row.get('_author_excluded'):
+        return False
     if 'cells in well' in row:
         if not re.fullmatch(r'1(?:\.0+)?',row['cells in well'].strip()):
             return False
@@ -889,6 +891,17 @@ async def retrieve(accession,source,get,ask,progress):
     source['file'] = f'{accession} · {len(names)} GSM matrices' if libraries else ', '.join(dict.fromkeys(used))
     source.setdefault('reference','PMID '+source['pmid'] if source.get('pmid') else accession)
     source.setdefault('tissue',sheet[0].get('tissue') or sheet[0].get('source',''))
+    if source.get('author_filter'):
+        field = key(source['author_filter']['field'])
+        allowed = set(source['author_filter']['keep'])
+        if not any(row.get(field) in allowed for row in attrs):
+            raise ValueError('未能匹配作者质控字段 '+field+'，请核查 GEO 元数据。')
+        excluded = 0
+        for row in attrs:
+            if eligible_cell(row) and row.get(field) not in allowed:
+                row['_author_excluded'] = True
+                excluded += 1
+        source['author_excluded'] = excluded
     field,groups,choices = select_groups(attrs,source)
     if choices:
         field,groups = await ask('groups',choices)
@@ -908,10 +921,11 @@ async def retrieve(accession,source,get,ask,progress):
         subject = a.get(donor) if donor else (a.get('gsm') if repeated.get(a.get('gsm'),0)>1 else group)
         if not subject or group not in groups or not eligible_cell(a):
             continue
-        author = a.get('author') or (a.get(label,'') if label else '')
-        if author.lower() in ('0','na','none','unknown','unassigned','unclassified','unid','?'):
+        raw = a.get('author') or (a.get(label,'') if label else '')
+        author = source.get('label_aliases',{}).get(raw,raw)
+        if raw.lower() in ('0','na','n/a','none','unknown','unassigned','unclassified','unid','undetermined','?'):
             author = ''
-        obs.append(dict(cell=cell,group=group,donor=subject,sample=subject+' / '+group,author=author,
+        obs.append(dict(cell=cell,group=group,donor=subject,sample=subject+' / '+group,author_raw=raw,author=author,
                         column=len(obs),gsm=a.get('gsm','')))
     missing_groups = set(groups)-{r['group'] for r in obs}
     if missing_groups:

@@ -12,6 +12,11 @@ function inputSummary(zh){
   const input=getRows('qc').reduce((n,r)=>n+Number(r.input),0);
   const before=valid(source.cells)?Number(source.cells):input;
   const excluded=valid(source.input_cells)?Number(source.input_cells)-before:Number(source.excluded);
+  if(excluded>0&&source.author_filter&&source.author_excluded>0){
+    const rule=source.author_filter.field+' = '+source.author_filter.keep.join(' / ');
+    return zh?'输入 '+fmt(before+excluded)+' 个细胞，质控前排除 '+fmt(excluded)+' 个，其中 '+fmt(source.author_excluded)+' 个不符合作者纳入条件（'+rule+'）。'+fmt(before)+' 个进入质控。':
+      'Of '+fmt(before+excluded)+' input cells, '+fmt(excluded)+' were excluded before quality control, including '+fmt(source.author_excluded)+' outside the author inclusion criterion ('+rule+'). '+fmt(before)+' cells entered quality control.';
+  }
   if(excluded>0)return zh?'输入 '+fmt(before+excluded)+' 个细胞，质控前按样本和作者标签排除 '+fmt(excluded)+' 个，'+fmt(before)+' 个进入质控。':
     'Of '+fmt(before+excluded)+' input cells, '+fmt(excluded)+' were excluded on the basis of sample or author labels before '+fmt(before)+' entered quality control.';
   if(!before)return '';
@@ -329,13 +334,28 @@ function browserNarrative(zh){
     t('在 '+expressionUnit()+' 标度上选取方差最大的 '+fmt(c.hvg)+' 个特征，随机化主成分分析保留 '+c.pcs+' 个主成分。',
       'Randomized principal component analysis retained '+c.pcs+' components from the '+fmt(c.hvg)+' most variable features on the '+expressionUnit()+' scale.'),
     graph,embedding,
+    source.annotationSource?t((source.annotationSourceZh||source.annotationSource)+'。','Annotation and sample mapping used the following information. '+source.annotationSource+'.'):''
+  ];
+  if(source.marker_rule){
+    const tissues=getRows('review')[0]?.reference_tissue||source.tissue;
+    methods.push(
+      t('优先保留作者逐细胞标签。标记筛选要求群内外各至少 5 个细胞，群内检出率至少 25%，高出群外至少 10 个百分点，表达均值差大于 0.25。排除常见管家、线粒体和核糖体信号后，以检出率差和表达均值差的乘积排序。',
+        'We prioritized author cell labels. Screening required at least five cells inside and outside each group, detection in at least 25% of the group, a detection advantage of at least 10 percentage points and a mean expression difference above 0.25. We excluded common housekeeping, mitochondrial and ribosomal signals and ranked genes by the product of the two differences.'),
+      t('按簇及可比较的细胞群分别复核。每群至多 100 个标记与 '+tissues+' 的同物种 Enrichr CellMarker_2024 基因集进行余弦匹配。要求至少两个重叠基因、分数至少 0.05，且比其他类型的最高分高出 10% 以上。',
+        'We checked clusters and evaluable populations against same-species Enrichr CellMarker_2024 sets for '+tissues+' using up to 100 markers each. A candidate required two or more overlaps, cosine similarity of at least 0.05 and a lead above 10% over any competing type.'));
+    if(getRows('author_markers').length&&!source.control_panel)methods.push(t(
+      '原文标记集以合格重叠基因数除以集合大小的平方根评分。至少命中两个基因且领先其他合格类型超过 10% 时才提出候选。问号表示推断，跨库同名仅作支持证据。',
+      'We scored each published panel by eligible overlap divided by the square root of panel size. Provisional calls required at least two hits and a lead above 10% over competing eligible panels. Question marks denote inferred labels. Agreement in name provides supporting evidence only.'));
+    methods.push(t('特异性图另要求检出率比其他各群（至少 5 个细胞）高至少 5 个百分点，其他群最高表达均值不超过本群的 80%。依次优先采用原文、同名数据库和数据内标记。',
+      'For the specificity plot, detection had to exceed each other group of at least five cells by at least five percentage points, with the highest competing mean at most 80% of the target mean. Published markers had priority, followed by matched database markers and cohort-derived genes.'));
+  }else{
+    methods.push(
     t('标记基因须在簇内至少 25% 的细胞中检出，且检出率高于簇外、表达均值差大于 0.25。以两项差值的乘积排序。',
       'We ranked markers by the product of detection and mean expression differences, requiring at least 25% detection within the cluster, greater detection than outside it and a mean difference above 0.25.'),
     t('优先使用原作者逐细胞标签，其次匹配可获得的作者标记集，再参考同物种同组织的 CellMarker_2024。带问号的类型为推断候选，证据不足时保留簇编号。',
-      'Author cell labels took priority, followed by available author marker panels and tissue- and species-matched CellMarker_2024 candidates. Question marks denote provisional calls. Unresolved cells retained cluster identifiers.'),
-    source.annotationSource?t((source.annotationSourceZh||source.annotationSource)+'。','Annotation and sample mapping used the following information. '+source.annotationSource+'.'):''
-  ];
-  if(getRows('author_markers').length){
+      'Author cell labels took priority, followed by available author marker panels and tissue- and species-matched CellMarker_2024 candidates. Question marks denote provisional calls. Unresolved cells retained cluster identifiers.'));
+  }
+  if(!source.marker_rule&&getRows('author_markers').length){
     methods.push(t('原文标记集与每簇前 100 个候选标记至少重叠两个基因时，按重叠数除以标记集大小的平方根评分。若存在多个候选，最高分须高出次高分 10% 以上。',
       'For each published panel with at least two matches among the top 100 cluster markers, we divided the overlap count by the square root of the panel size. When multiple candidates qualified, the leading score had to exceed the next score by more than 10%.'));
   }
@@ -407,12 +427,20 @@ function browserNarrative(zh){
   if(plan===3&&study.panels.expression_stability)limits.push(t('候选筛选与逐一剔除复核使用同一队列，方向一致率衡量内部敏感性。','Selection and omission analyses used the same cohort, so directional agreement measures internal sensitivity.'));
   const inferred=getRows('cells').filter(r=>r.annotation_source==='author markers').length;
   const unresolved=getRows('cells').filter(r=>r.annotation_source==='unresolved').length;
+  const checks=getRows('review');
+  const concordant=checks.filter(r=>r.comparison==='same label').length;
+  const different=checks.filter(r=>r.comparison==='different label / review').length;
+  const withMarkers=checks.filter(r=>r.markers).length;
   const annotation=join([
     t('聚类得到 '+c.clusters+' 个簇。','Clustering identified '+c.clusters+' groups.'),
     valid(source.author_cells)&&+source.author_cells>0?t(fmt(source.author_cells)+' 个合格细胞沿用作者标签。','Author labels were available for '+fmt(source.author_cells)+' retained cells.'):'',
     inferred?t(fmt(inferred)+' 个细胞依据原文标记获得候选注释。','Published marker sets provided provisional identities for '+fmt(inferred)+' cells.'):'',
     matched.length?t(unique(matched.map(x=>x.cluster)).length+' 个簇匹配到参考库候选。','Clusters with reference candidates numbered '+unique(matched.map(x=>x.cluster)).length+'.'):'',
-    unresolved?t(fmt(unresolved)+' 个细胞保留簇编号。','Cluster identifiers were retained for '+fmt(unresolved)+' unresolved cells.'):''
+    unresolved?t(fmt(unresolved)+' 个细胞身份未定。','Cell identity remained unresolved for '+fmt(unresolved)+' cells.'):'',
+    !checks.length?'':source.marker_level==='cluster'?t('只有一类作者标签，标记图展示内部各簇的差异，无法据此验证谱系。','With one reported population, marker plots describe within-population clusters and cannot establish lineage specificity.'):
+      checks.some(r=>r.comparison==='library unavailable')?t('CellMarker 参考库未载入，跨库复核缺失。','CellMarker was unavailable for this comparison.'):
+      t(checks.length+' 个细胞群中，'+withMarkers+' 群具有符合图示标准的标记。CellMarker 候选与 '+concordant+' 群名称相符，与 '+different+' 群名称有差异需复核，其余群无法明确比较。',
+        'Of '+checks.length+' populations, '+withMarkers+' had markers meeting the display criteria. CellMarker candidates agreed in name for '+concordant+' populations and differed for '+different+' requiring review. Other comparisons were inconclusive.')
   ]);
   const signal=tested.filter(hit).sort((a,b)=>a.padj-b.padj)[0];
   const interpretationLead=signal?t('与参照组相比，'+signal.cell_type+' 在比较组中所占比例'+(+signal.difference_pp>0?'升高':'降低')+'。这一相对变化也会受到其他细胞群回收数量的影响。',
@@ -613,7 +641,7 @@ function manuscriptGroups(){
     if(panels.length)groups.push({zh,en,panels});
   }
   add('细胞质控与降维','Quality control and embedding',['qc','pca','umap','spectral','feature']);
-  if(remaining.has('author_panel'))add('原文标记与聚类标记','Published and cluster-derived markers',['author_panel','marker_expression']);
+  if(remaining.has('author_panel'))add('原文标记与分群表达','Published markers and population expression',['author_panel','marker_expression']);
   if(study.multi)add('各组的细胞组成','Population fractions across groups',['group_means','composition']);
   add('细胞身份及组成','Cell identity and composition',['marker_expression','composition','composition_tests','diversity','fraction_change']);
   add(browserStudy()?['','细胞群内表达','细胞群内表达与样本共表达','表达与组成差异的稳健性'][plan]:'细胞群内伪批量表达',
@@ -680,6 +708,13 @@ function panelLegend(key,zh,options){
     browser_correlation:+study.core.paired_donors?t('样本间 Pearson 相关，仅作描述','Descriptive Pearson correlations across sample means'):t('样本间 Pearson 相关与 BH 校正 P','Pearson correlations across sample means with BH-adjusted P'),
     browser_stability:t('逐一剔除后的细胞比例差方向一致率','Directional agreement of fraction shifts after single-unit omissions')
   };
+  if(study.source?.marker_rule){
+    const single=study.source.marker_level==='cluster';
+    const scale=t('点面积表示检出率，颜色按各基因峰值均值缩放','Dot area denotes detection and color denotes mean expression relative to the gene maximum');
+    legends.marker_expression=t(single?'同一标签内的簇间标记。':'各细胞群的特异标记。',single?'Within-population cluster markers. ':'Population-enriched markers. ')+scale;
+    legends.author_panel=(study.source.control_panel?t('原文质控与状态基因。','Published control and state genes. '):
+      t('原文每类至多两个标记，允许纳入表达均值差至少为 1 的跨群检出基因。','Up to two genes per published panel, allowing widely detected genes with a mean expression difference of at least one. '))+scale;
+  }
   const pairPanel=study.multi&&['composition_tests','diversity','network_shift','expression_stability','de_summary','browser_correlation','browser_stability'].includes(key);
   const scope=pairPanel?study.core.comparison+' vs '+study.core.reference+' · ':'';
   return scope+(legends[key]||name)+t('。','. ');

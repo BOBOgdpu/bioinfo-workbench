@@ -46,7 +46,9 @@ plotNames.spectral='Neighborhood graph · spectral embedding';
 figureNames.diversity=tables.diversity='细胞多样性';
 tables.diversity_tests='多样性组间置换检验';
 tables.author_markers='原文标记 · 检出情况';
-tables.author_panel='原文标记 · 各簇表达';
+tables.review='细胞注释 · 原文与 CellMarker 交叉复核';
+tables.author_panel='原文标记 · 分群表达';
+tables.marker_references='原文标记依据与链接';
 figureNames.author_panel='原文标记复核';
 plotNames.author_panel='Published lineage markers across clusters';
 plotNames.diversity='Cell diversity across sampling units';
@@ -383,6 +385,23 @@ function setPlan(id){
     if(source.group)el('source').append('分组依据：'+source.group+'。');
     if(source.annotationSource)el('source').append('注释或映射依据：'+(source.annotationSourceZh||source.annotationSource)+'。');
     if(source.marker_source)el('source').append('作者标记来源：'+source.marker_source+'。');
+    if(d.review?.length){
+      const details=document.createElement('details'),summary=document.createElement('summary');
+      summary.textContent='查看注释依据与原文链接';
+      details.append(summary);
+      for(const row of d.marker_references||[]){
+        const p=document.createElement('p');
+        p.textContent=row.note+' ';
+        if(/^https:\/\//.test(row.url)){
+          const link=document.createElement('a');
+          link.href=row.url;link.target='_blank';link.rel='noopener noreferrer';
+          link.textContent='查阅来源';
+          p.append(link);
+        }
+        details.append(p);
+      }
+      el('source').append(details);
+    }
     const unresolved=getRows('cells').filter(r=>r.annotation_source==='unresolved').length;
     if(unresolved)el('source').append(fmt(unresolved)+' 个细胞缺少充分注释证据，保留簇编号。');
     if(sampleUnitsOnly())el('source').append('统计单位为'+browserUnit(true)+'，供者独立性待核实。');
@@ -451,7 +470,8 @@ function describe(){
   el('story').replaceChildren(...zh.map(s=>{const p=document.createElement('p');p.textContent=s;return p}));
   const steps=[['细胞质控','qc'],[study.embedding==='umap'?'UMAP 与聚类':'谱嵌入与聚类','cells'],['簇标记','markers'],['CellMarker 评分','marker_evidence'],['细胞组成','composition_tests']];
   if(study.multi)steps.push(['多组比例总体检验','omnibus_composition'],['多组表达总体检验','omnibus_de']);
-  if(d.author_markers?.length)steps.splice(3,0,['原文标记复核','author_panel']);
+  if(d.author_markers?.length)steps.splice(3,0,['原文标记复核','author_markers']);
+  if(d.review?.length)steps.splice(5,0,['细胞身份交叉复核','review']);
   if(plan===1)steps.push(['细胞多样性','diversity'],['多样性检验','diversity_tests']);
   if(browserStudy()){
     steps.push(['注释来源复核','annotation'],['样本均值差异','de']);
@@ -486,6 +506,12 @@ function describe(){
       done=evidence.some(x=>{const label=x.database_type??x.candidate??x.cell_type;return label&&!['Unresolved','NA'].includes(label)});
     }
     tag.textContent=done?(key==='marker_evidence'?'已匹配':'已计算'):(missing[key]||'无可用结果');
+    if(key==='marker_evidence'&&d.review?.length){
+      const refs=d.cellmarker_matches||[];
+      if(refs.some(row=>row.status==='library unavailable'))tag.textContent='参考库加载失败';
+      else if(!refs.some(row=>+row.sets>0))tag.textContent='无对应组织参考';
+      else tag.textContent=refs.filter(row=>row.status==='candidate').length+' / '+refs.length+' 簇有候选';
+    }
     const log=['advanced_status','cellchat_status','annotation_status','regulation_status','clinical_status'].flatMap(getRows);
     const failed=log.find(x=>x.status==='failed' && x.step?.toLowerCase().includes(name.split(' ')[0].toLowerCase()));
     if(failed){tag.textContent='计算失败，见日志';tag.title=failed.detail}
@@ -508,11 +534,16 @@ function describe(){
 function draw(canvas,key,color,group){
   const c=study.core;
   const view={cell_type:'Cell type',group:'Group',cluster:'Cluster',donor:sampleUnitsOnly()?'Sample':'Donor'};
+  const reviewed=study.source?.marker_rule;
+  const level=study.source?.marker_level==='cluster'?'cluster':'cell population';
   const heading=key==='umap'?'UMAP · '+view[color]:
+    reviewed&&key==='marker_expression'?'Specific markers by '+level:
     browserStudy()&&key==='de'?'Sample-level expression differences':plotNames[key];
   const title=heading+(key==='de'?' · '+group:key==='trajectory'?' · '+study.config.focus:'');
   if(key==='author_panel'){
-    makePlot(canvas,'marker_expression',title,{rows:getRows('author_panel')});
+    const panelTitle=study.source?.control_panel?'Published controls and state markers':
+      reviewed?'Published markers by '+level:title;
+    makePlot(canvas,'marker_expression',panelTitle,{rows:getRows('author_panel')});
     return;
   }
   if(key==='marker_expression'&&getRows('lineage_panel').length){
@@ -541,6 +572,17 @@ function interpretPlot(){
   const panel=study.panels?.[active];
   if(active==='group_means'){
     target.textContent=overallSummary(true);
+  }else if(getRows('review').length&&['umap','marker_expression','author_panel'].includes(active)){
+    const rows=getRows('review');
+    const agreed=rows.filter(r=>r.comparison==='same label').length;
+    const different=rows.filter(r=>r.comparison==='different label / review').length;
+    const weak=rows.filter(r=>!r.markers).map(r=>r.population);
+    const missing=rows.some(r=>r.comparison==='library unavailable');
+    const note=study.source.marker_level==='cluster'?'只有一个细胞类型标签，图中比较其内部各簇。簇间差异不能验证细胞谱系。':
+      missing?'CellMarker 加载失败，本次只有表达与作者证据。':
+      '共 '+rows.length+' 群，CellMarker 候选与标签同名或同义 '+agreed+' 群，名称不同需核查 '+different+' 群。其余群见交叉复核表。';
+    target.textContent=note+(weak.length?' 未选出特异标记的群：'+weak.join('、')+'。':'')+
+      ' 问号表示推断候选。可在下方结果表选择“细胞注释 · 原文与 CellMarker 交叉复核”。';
   }else if(active==='author_panel'){
     const markers=getRows('author_markers');
     const support=getRows('cells').filter(r=>r.annotation_source==='author markers');
@@ -643,6 +685,12 @@ async function showPlot(key,selectedColor){
     candidate_evidence:'按表达变化绝对值展示至多 12 条基因、细胞群和候选角色记录。右侧为对应伪批量检验的 BH 校正 P。',
     branch_counts:'在各网络和非灰色模块内，统计 BEAM 检验 BH 校正 P < 0.05 的不同基因。最多展示 12 项。'
   });
+  if(study.source?.marker_rule){
+    const dot='点面积表示检出率，颜色表示该基因相对峰值的平均表达。';
+    descriptions.marker_expression='每群最多两个区分度较高的标记，优先使用原文基因，其次为同名 CellMarker 命中和本次筛选。'+dot;
+    descriptions.author_panel=(study.source.control_panel?'原文质控与状态相关基因，仅作表达复核。':
+      '每套原文标记按最高群内外表达均值差选取至多两个，完整记录见原文标记表。')+dot;
+  }
   if(+c.paired_donors)descriptions.diversity+='仅显示完整配对。全部样本的组成见堆叠图。';
   if(browserStudy())descriptions.de+='默认展示含最低显著校正 P 的细胞群，无显著结果时展示有效检验最多的细胞群。可在上方切换。';
   if(!getRows('composition_tests').some(r=>valid(r.padj)))descriptions.composition='每根堆叠柱代表一个样本，仅展示细胞群的相对组成。';

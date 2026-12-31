@@ -398,6 +398,7 @@ function makePlot(canvas,key,title,options){
     label('BH-adjusted P < 0.05',560,77,17,'center',dim);
   }else if(key==='marker_expression'){
     const annotated=!!rows[0]?.cell_type;
+    const reviewed=!!rows[0]?.level;
     const rowKey=annotated?'cell_type':'cluster';
     const types=[...new Set(rows.map(r=>r[rowKey]))];
     const allGenes=[...new Set(rows.map(r=>r.gene))];
@@ -413,18 +414,35 @@ function makePlot(canvas,key,title,options){
     }
     const genes=[...new Set([...firstByCluster,...allGenes])].slice(0,60);
     const left=annotated?222:91, dx=(1048-left)/genes.length,dy=392/types.length;
-    const peak=new Map();
-    for(const row of rows)peak.set(row.gene,Math.max(peak.get(row.gene)||1e-8,+row.mean));
+    const peak=new Map(),targets=new Map();
+    for(const row of rows){
+      peak.set(row.gene,Math.max(peak.get(row.gene)||1e-8,+row.mean));
+      if(reviewed)targets.set(row.gene,row.target);
+    }
+    const groupColors=[...types].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+    const groupColor=type=>colors[groupColors.indexOf(type)%colors.length];
     const radius=Math.min(19,.43*dx,.43*dy);
     const shade=value=>Paper.active?Paper.scale(value):'rgb('+[0,1,2].map(i=>Math.round([226,232,248][i]*(1-value)+[56,38,168][i]*value)).join(',')+')';
     types.forEach((type,i)=>{
       const y=76+i*dy;
       if(i%2===0){c.fillStyle='#f7f8fc';c.fillRect(left,y,dx*genes.length,dy)}
-      label(type,left-12,y+dy/2,Math.min(18,dy*.76),'right',ink,500,left-30);
+      if(reviewed){
+        c.fillStyle=groupColor(type);
+        c.fillRect(left-7,y+2,5,dy-4);
+      }
+      const name=rows[0].level==='cluster'?'Cluster '+type:type;
+      label(name,left-15,y+dy/2,Math.min(18,dy*.76),'right',ink,500,left-30);
     });
     genes.forEach((gene,j)=>{
       const x=left+(j+.5)*dx;
-      if(annotated&&j%2===0){
+      if(reviewed){
+        const target=targets.get(gene);
+        if(groupColors.includes(target)){
+          c.fillStyle=groupColor(target);
+          c.fillRect(x-dx/2+2,68,dx-4,4);
+        }
+        if(j&&target!==targets.get(genes[j-1]))line(x-dx/2,76,x-dx/2,468,'#e1e6ef');
+      }else if(annotated&&j%2===0){
         c.fillStyle=colors[j/2%colors.length];c.fillRect(x-dx/2+3,68,2*dx-6,4);
         line(x-dx/2,76,x-dx/2,468);
       }
