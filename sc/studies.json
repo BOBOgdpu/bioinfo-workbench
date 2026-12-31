@@ -171,6 +171,9 @@
     "label_aliases": {
       "Astocyte": "Astrocyte"
     },
+    "lineage_names": {
+      "OPC": "Oligodendrocyte Precursor Cell"
+    },
     "marker_source": "PMID 29091775 · https://www.sciencedirect.com/science/article/pii/S2211124717314626",
     "retain_unassigned": true
   },
@@ -675,7 +678,8 @@
       "Brain"
     ],
     "lineage_names": {
-      "Microglial Cell": "Microglia"
+      "Microglial Cell": "Microglia",
+      "OPC": "Oligodendrocyte Precursor Cell"
     }
   },
   "GSE130148": {

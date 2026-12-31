@@ -576,13 +576,24 @@ function interpretPlot(){
     const rows=getRows('review');
     const agreed=rows.filter(r=>r.comparison==='same label').length;
     const different=rows.filter(r=>r.comparison==='different label / review').length;
-    const weak=rows.filter(r=>!r.markers).map(r=>r.population);
+    const rare=rows.filter(r=>+r.cells<5).map(r=>r.population+' (n='+r.cells+')');
+    const weak=rows.filter(r=>+r.cells>=5&&!r.markers).map(r=>r.population);
     const missing=rows.some(r=>r.comparison==='library unavailable');
     const note=study.source.marker_level==='cluster'?'只有一个细胞类型标签，图中比较其内部各簇。簇间差异不能验证细胞谱系。':
       missing?'CellMarker 加载失败，本次只有表达与作者证据。':
       '共 '+rows.length+' 群，CellMarker 候选与标签同名或同义 '+agreed+' 群，名称不同需核查 '+different+' 群。其余群见交叉复核表。';
-    target.textContent=note+(weak.length?' 未选出特异标记的群：'+weak.join('、')+'。':'')+
-      ' 问号表示推断候选。可在下方结果表选择“细胞注释 · 原文与 CellMarker 交叉复核”。';
+    const details=[note];
+    if(rare.length)details.push(rare.join('、')+' 少于 5 个细胞，仅展示表达，身份需另行核实。');
+    if(weak.length)details.push(weak.join('、')+' 未筛出达标的特异标记。');
+    if(active==='marker_expression'){
+      const comparable=new Set(rows.filter(r=>+r.cells>=5).map(r=>String(r.population)));
+      const frequent=getRows('marker_expression').filter(r=>r.target&&r.cell_type!==r.target&&comparable.has(String(r.cell_type))&&+r.pct>=.6);
+      const shared=unique(frequent.map(r=>r.gene));
+      if(shared.length)details.push(shared.join('、')+' 在其他至少含 5 个细胞的群中也有检出率达到 60% 的情况，需结合多个标记判断。');
+    }
+    if(rows.some(r=>String(r.population).endsWith('?')))details.push('问号表示推断候选。');
+    details.push('逐群证据见下方结果表“细胞注释 · 原文与 CellMarker 交叉复核”。');
+    target.textContent=details.join(' ');
   }else if(active==='author_panel'){
     const markers=getRows('author_markers');
     const support=getRows('cells').filter(r=>r.annotation_source==='author markers');

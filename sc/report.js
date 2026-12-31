@@ -344,8 +344,11 @@ function browserNarrative(zh){
       t('按簇及可比较的细胞群分别复核。每群至多 100 个标记与 '+tissues+' 的同物种 Enrichr CellMarker_2024 基因集进行余弦匹配。要求至少两个重叠基因、分数至少 0.05，且比其他类型的最高分高出 10% 以上。',
         'We checked clusters and evaluable populations against same-species Enrichr CellMarker_2024 sets for '+tissues+' using up to 100 markers each. A candidate required two or more overlaps, cosine similarity of at least 0.05 and a lead above 10% over any competing type.'));
     if(getRows('author_markers').length&&!source.control_panel)methods.push(t(
-      '原文标记集以合格重叠基因数除以集合大小的平方根评分。至少命中两个基因且领先其他合格类型超过 10% 时才提出候选。问号表示推断，跨库同名仅作支持证据。',
-      'We scored each published panel by eligible overlap divided by the square root of panel size. Provisional calls required at least two hits and a lead above 10% over competing eligible panels. Question marks denote inferred labels. Agreement in name provides supporting evidence only.'));
+      '原文标记集以合格重叠基因数除以集合大小的平方根评分。依据原文单独提出候选时，要求至少命中两个基因且领先其他合格类型超过 10%。问号表示推断，跨库同名仅作支持证据。',
+      'We scored each published panel by eligible overlap divided by the square root of panel size. Calls based on a published panel alone required at least two hits and a lead above 10% over competing eligible panels. Question marks denote inferred labels. Agreement in name provides supporting evidence only.'));
+    if(source.corroborating_markers)methods.push(t(
+      '若原文面板无法区分类型，另要求 CellMarker 候选至少命中三个标记，且包含该类型预设的原文标记。共享间质标记只提供背景信息。',
+      'When the published panels were inconclusive, a provisional call required at least three CellMarker hits including a prespecified marker from the corresponding paper panel. Shared stromal markers provided context only.'));
     methods.push(t('特异性图另要求检出率比其他各群（至少 5 个细胞）高至少 5 个百分点，其他群最高表达均值不超过本群的 80%。依次优先采用原文、同名数据库和数据内标记。',
       'For the specificity plot, detection had to exceed each other group of at least five cells by at least five percentage points, with the highest competing mean at most 80% of the target mean. Published markers had priority, followed by matched database markers and cohort-derived genes.'));
   }else{
@@ -426,15 +429,20 @@ function browserNarrative(zh){
     'With limited replication, individual samples can materially change the estimates. Collecting additional cells from the same sample cannot resolve this limitation.'));
   if(plan===3&&study.panels.expression_stability)limits.push(t('候选筛选与逐一剔除复核使用同一队列，方向一致率衡量内部敏感性。','Selection and omission analyses used the same cohort, so directional agreement measures internal sensitivity.'));
   const inferred=getRows('cells').filter(r=>r.annotation_source==='author markers').length;
+  const corroborated=getRows('cells').filter(r=>r.annotation_source==='author marker + CellMarker').length;
   const unresolved=getRows('cells').filter(r=>r.annotation_source==='unresolved').length;
   const checks=getRows('review');
   const concordant=checks.filter(r=>r.comparison==='same label').length;
   const different=checks.filter(r=>r.comparison==='different label / review').length;
   const withMarkers=checks.filter(r=>r.markers).length;
+  const rare=checks.filter(r=>+r.cells<5).map(r=>r.population+' (n='+r.cells+')');
+  if(rare.length)limits.push(t('以下群体不足 5 个细胞，无法可靠评估标记特异性，包括 '+rare.join('、')+'。',
+    'Marker specificity could not be assessed reliably for groups containing fewer than five cells, including '+rare.join(', ')+'.'));
   const annotation=join([
     t('聚类得到 '+c.clusters+' 个簇。','Clustering identified '+c.clusters+' groups.'),
     valid(source.author_cells)&&+source.author_cells>0?t(fmt(source.author_cells)+' 个合格细胞沿用作者标签。','Author labels were available for '+fmt(source.author_cells)+' retained cells.'):'',
     inferred?t(fmt(inferred)+' 个细胞依据原文标记获得候选注释。','Published marker sets provided provisional identities for '+fmt(inferred)+' cells.'):'',
+    corroborated?t('另有 '+fmt(corroborated)+' 个细胞由原文标记与 CellMarker 联合提出候选身份。','Combined evidence from published markers and CellMarker provided provisional identities for '+fmt(corroborated)+' cells.'):'',
     matched.length?t(unique(matched.map(x=>x.cluster)).length+' 个簇匹配到参考库候选。','Clusters with reference candidates numbered '+unique(matched.map(x=>x.cluster)).length+'.'):'',
     unresolved?t(fmt(unresolved)+' 个细胞身份未定。','Cell identity remained unresolved for '+fmt(unresolved)+' cells.'):'',
     !checks.length?'':source.marker_level==='cluster'?t('只有一类作者标签，标记图展示内部各簇的差异，无法据此验证谱系。','With one reported population, marker plots describe within-population clusters and cannot establish lineage specificity.'):
