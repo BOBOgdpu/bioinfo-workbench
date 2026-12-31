@@ -1,0 +1,62 @@
+.step {
+  display:inline-grid;
+  place-items:center;
+  width:1.75rem;
+  height:1.75rem;
+  border-radius:50%;
+  font-size:.95rem;
+  color:white;
+  background:var(--accent);
+}
+#inputs h2, #plans h2, #manuscript h2, #summaryCard h2 {margin-bottom:1rem}
+#inputs .geo-entry input {margin:0}
+#geoResolve label {margin:0}
+#sectionCount {margin-left:8px}
+#geoResolve p,#advice,#downloadInfo {font-size:.86rem}
+#inputs #status {overflow-wrap:anywhere;line-height:1.55;font-size:.88rem}
+#status[aria-busy=true] {background:var(--tint);color:var(--accent)}
+#status[data-status=error], #saveStatus[data-status=error] {color:#96383c;background:#fff2ef}
+#plans .plans span {display:block}
+.plans button strong {padding-right:20px}
+#steps {margin:.75rem 0;padding-left:1.6rem;line-height:1.8;font-size:.87rem}
+#steps li::marker {color:var(--accent);font-weight:600}
+#steps li {padding-left:.2rem;margin:.25rem 0}
+#advice,#slideInfo,#downloadInfo {margin-top:.65rem}
+#advanced {margin-top:1rem;padding:1rem 0;border-top:1px solid var(--line)}
+#advanced summary {font-size:.9rem}
+#advanced .fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+#advanced .fields label {font-size:.85rem;margin:.55rem 0 0}
+#advanced .fields :is(select,input) {display:block;width:100%;margin-top:5px}
+#analyze {width:100%;padding-block:.8rem}
+#manuscript .actions {margin-top:.9rem}
+#saveStatus {padding-top:.6rem;overflow-wrap:anywhere}
+#pendingText {padding-block:1rem;line-height:1.8}
+#timeline div {padding:.8rem 0;border-top:1px solid var(--line)}
+#timeline p {margin-top:.25rem}
+#timeline strong {color:#363968;font-size:.98rem}
+#snapshot {margin-bottom:var(--gap);padding-block:1.1rem}
+#numbers {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.75rem;margin-top:1rem}
+#numbers div {border-left:1px solid var(--line);padding-left:1rem}
+#numbers div:first-child {border-left:0;padding-left:0}
+#numbers span {display:block;color:var(--muted);font-size:.81rem}
+#numbers strong {display:block;color:#303362;font-variant-numeric:tabular-nums;font-size:clamp(1.15rem,1.6vw,1.5rem)}
+#chart {cursor:zoom-in}
+#source a {margin-right:1rem}
+#cautions:not(:empty) {padding:1rem;background:#fff7e6;color:#82500f;border-radius:.65rem;margin-top:1rem}
+#lightbox {width:min(1460px,96vw);max-width:96vw;padding:16px;max-height:94vh}
+#lightbox .zoom {margin-top:10px;overflow:auto;max-height:calc(94vh - 100px)}
+#large {display:block;min-width:1120px;width:100%}
+#table {max-width:100%}
+#table th {color:#333a66;background:var(--soft)}
+#table td {text-align:left}
+#whichTable {min-width:0}
+#savePanel:not(:empty),#figureSave:not(:empty),#tableSave:not(:empty) {display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.7rem;overflow-wrap:anywhere}
+@media (max-width:700px) {
+  #numbers {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #numbers div:nth-child(odd) {border-left:none;padding-left:0}
+  .topbar nav {flex-wrap:wrap;gap:0 .9rem}
+  #tables .actions {max-width:100%}
+  #table td,#table th {padding:8px}
+  #saveFig,#expand {padding-inline:7px}
+  #format {width:80px}
+}

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>空间转录组 · 转录组分析工作台</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="sc/atlas.css?v=sc-2.26.2">
+  <link rel="stylesheet" href="assays.css?v=3">
+  <link rel="stylesheet" href="spatial/page.css?v=1.0.0">
+  <script defer src="jszip.min.js"></script>
+  <script defer src="export.js?v=bulk-2.21.2"></script>
+  <script defer src="paper-colors.js?v=2"></script>
+  <script defer src="spatial/plots.js?v=1.0.0"></script>
+  <script defer src="spatial/report.js?v=1.0.0"></script>
+  <script defer src="spatial/page.js?v=1.0.0"></script>
+</head>
+<body>
+<header><div class="topbar">
+  <div class="brand"><span class="mark" aria-hidden="true">∿</span>转录组分析工作台</div>
+  <nav aria-label="分析步骤"><a href="#inputs">数据导入</a><a href="#plans">研究方案</a><a href="#workspace">分析结果</a><a href="#manuscript">中英文手稿</a><a href="#method">方法与资源</a></nav>
+</div></header>
+<main class="workbench">
+  <nav class="assay-tabs" aria-label="转录组类型"><a href="./" id="bulkMode">Bulk 转录组</a><a href="singlecell.html" id="singleCellMode">单细胞转录组</a><a href="spatial.html" id="spatialMode" aria-current="page">空间转录组</a></nav>
+  <div class="workspace-header">
+    <h1>从组织切片到空间表达图谱</h1>
+    <p>识别组织分区，定位空间聚集的基因，生成带组合图的中英文 Word 初稿。</p>
+  </div>
+  <div class="workspace-grid">
+    <div class="workspace-controls">
+      <section id="inputs">
+        <h2><span class="step">1</span>数据导入</h2>
+        <form id="geoLive">
+          <label for="geoId">空间转录组 GEO 编号</label>
+          <div class="geo-entry"><input id="geoId" required maxlength="20" placeholder="输入 GSE 编号" autocomplete="off" spellcheck="false"><button class="primary" id="discover">读取切片</button></div>
+        </form>
+        <p>公开示例</p>
+        <div class="studies">
+          <button data-gse="GSE246518">人乳腺<span>GSE246518</span></button>
+          <button data-gse="GSE229877">胰腺 IPMN<span>GSE229877</span></button>
+          <button data-gse="GSE272564">小鼠肝损伤<span>GSE272564</span></button>
+        </div>
+        <div id="geoResolve" hidden>
+          <p><a id="geoLink" target="_blank" rel="noopener"></a><span id="sectionCount"></span></p>
+          <label>主分析切片<select id="section"></select></label>
+          <p id="slideInfo"></p>
+        </div>
+        <div class="notice" role="status" id="status"></div>
+        <button class="secondary" id="cancel" hidden>停止任务</button>
+        <a id="inspectGeo" hidden target="_blank" rel="noopener">核对 GEO 原始记录 ↗</a>
+      </section>
+      <section id="plans">
+        <h2><span class="step">2</span>研究方案推荐</h2>
+        <div class="plans">
+          <button data-plan="map" aria-pressed="true"><strong>组织分区与空间微环境</strong><span>在一张切片中寻找共定位的表达特征</span></button>
+          <button data-plan="repeat" aria-pressed="false" disabled><strong>跨切片空间信号复核</strong><span>在第二张切片上复测主切片的候选基因</span></button>
+        </div>
+        <label id="secondField" hidden>复核切片<select id="second"></select></label>
+        <p id="advice"></p>
+        <details id="planOutline" open>
+          <summary>查看分析步骤</summary>
+          <ol id="steps"></ol>
+        </details>
+        <form id="runForm">
+          <details id="advanced">
+            <summary>调整质控与分析参数</summary>
+            <div class="fields">
+              <label>最少检出基因<input id="minGenes" type="number" min="1" max="50000" value="200" required></label>
+              <label>线粒体上限 (%)<input id="maxMito" type="number" min="0" max="100" value="20" required></label>
+              <label>邻居数 k<input id="k" type="number" min="2" max="15" value="6" required></label>
+              <label>空间域个数<input id="domains" type="number" min="2" max="10" value="5" required></label>
+              <label>置换次数<select id="permutations"><option>499</option><option selected>999</option><option>1999</option></select></label>
+              <label>随机种子<input id="seed" type="number" min="1" max="9999999" value="42" required></label>
+            </div>
+          </details>
+          <button id="analyze" class="primary" disabled>运行分析并生成中英文手稿</button>
+        </form>
+      </section>
+      <section id="manuscript">
+        <h2><span class="step">3</span>手稿与下载</h2>
+        <div id="paperStyle"></div>
+        <p id="downloadInfo">分析完成后，可下载双语初稿、全部组图和统计表。</p>
+        <div class="actions">
+          <button id="wordZh" class="primary" disabled>中文 Word</button>
+          <button id="wordEn" class="primary" disabled>英文 Word</button>
+          <button id="archive" disabled>完整结果包</button>
+        </div>
+        <p id="saveStatus" role="status"></p>
+        <div id="savePanel"></div>
+      </section>
+    </div>
+    <div class="workspace-output" id="workspace">
+      <section id="pending" hidden>
+        <h2 id="pendingTitle">研究设计</h2>
+        <p id="pendingText"></p>
+        <div id="timeline"></div>
+      </section>
+      <div id="results" hidden>
+        <div class="card" id="snapshot">
+          <div class="bar"><h2 id="resultTitle"></h2><span id="runMode"></span></div>
+          <div id="numbers"></div>
+        </div>
+        <section class="viewer card">
+          <div id="tabs" role="group" aria-label="图表"></div>
+          <div class="plotbar">
+            <h2 id="figTitle"></h2>
+            <div class="actions">
+              <select id="format" aria-label="图件格式"><option>SVG</option><option>PNG</option><option>PDF</option><option>TIFF</option></select>
+              <button id="saveFig">下载本图</button>
+              <button id="expand">放大</button>
+            </div>
+          </div>
+          <img id="chart" alt="">
+          <p id="caption"></p>
+          <p id="interpretation"></p>
+          <div id="figureSave"></div>
+        </section>
+        <section class="card below" id="summaryCard">
+          <h2>研究发现</h2><div id="story"></div>
+          <p id="cautions"></p>
+          <div id="source"></div>
+        </section>
+        <section class="card below" id="tables">
+          <div class="bar"><h2>结果明细</h2><div class="actions"><select id="whichTable" aria-label="结果表"></select><button id="saveTable">下载 TSV</button></div></div>
+          <div id="table"></div>
+          <div id="pager"><span id="nrows"></span><button id="previous">上一页</button><button id="next">下一页</button></div>
+          <div id="tableSave"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+  <details id="method" class="card">
+    <summary>方法、支持的格式与计算范围</summary>
+    <div class="steps">
+      <section><h3>切片与坐标</h3><p>从 GEO 补充文件中识别可匹配的 10x Visium 计数矩阵和组织坐标。按条形码对齐，使用原始坐标作图。仅有测序读段、病理图片或缺少坐标的记录无法直接定位点位。</p></section>
+      <section><h3>统计与解释</h3><p>按点位归一化，在空间邻接图上计算 Moran’s I，分检验家族进行 BH 校正。空间域来自表达和近邻信息，域内标记与邻接结果用于提出假设。功能评分反映基因集信号，点位可包含多种细胞。</p></section>
+      <section><h3>计算与复核</h3><p>浏览器在后台线程计算。大矩阵建议使用桌面浏览器。复核方案逐张处理两张切片，重测主切片筛查的基因。样本、供者和组织芯片之间可能相关，组间结论还需要有生物学重复的研究设计。</p><a href="https://www.ncbi.nlm.nih.gov/geo/" target="_blank" rel="noopener">NCBI GEO ↗</a></section>
+    </div>
+  </details>
+</main>
+<dialog id="lightbox"><div class="bar"><h2 id="largeTitle"></h2><button id="dismiss">关闭</button></div><div class="zoom"><img alt="" id="large"></div></dialog>
+</body>
+</html>

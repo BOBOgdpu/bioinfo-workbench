@@ -125,6 +125,7 @@
       $('personalMode').textContent=lng('个性化分析模块','Personal analyses');
       $('bulkMode').textContent=lng('Bulk 转录组','Bulk RNA-seq');
       $('singleCellMode').textContent=lng('单细胞转录组','Single-cell RNA-seq');
+      $('spatialMode').textContent=lng('空间转录组','Spatial RNA-seq');
       $('researchHistory').textContent=lng('方案历史','Research history');
       if(ready&&frame.contentDocument.documentElement.lang!==root.lang)frame.contentDocument.getElementById('language').click();
     });

@@ -3,3 +3,8 @@
 .assay-tabs a:hover {background:var(--tint);color:var(--accent)}
 .assay-tabs [aria-current=page],.assay-tabs [aria-current=page]:hover {background:var(--accent);color:white}
 .embedded-workspace .assay-tabs {display:none}
+@media(max-width:570px){
+  .assay-tabs {width:100%;gap:2px;align-items:stretch}
+  .assay-tabs a {display:grid;place-items:center;min-width:0;flex:1;padding:.55rem .1rem;text-align:center;line-height:1.35;font-size:clamp(.72rem,3.2vw,.875rem)}
+  html:lang(en) .assay-tabs a {font-size:.77rem}
+}
